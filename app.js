@@ -351,12 +351,14 @@ function saveHash() {
     const p = new URLSearchParams();
     if (video) { p.set('v', video.id); if (video.start) p.set('t', video.start); }
     if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
+    if (document.body.classList.contains('big')) p.set('big', '1');
     history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
   }, 300);
 }
 function loadHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.get('g')) { try { applyState(JSON.parse(b64d(p.get('g')))); } catch (e) { console.warn('grade parse failed', e); } }
+  if (p.has('big')) setBig(p.get('big') === '1');
   const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: parseInt(p.get('t')) || 0 });
 }
 
@@ -377,12 +379,54 @@ function parseYT(s) {
   else { const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/); if (m) start = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0); }
   return { id, start };
 }
+// YouTube IFrame Player API: 再生位置の取得とコマ送り (一時停止 + 微小シーク) に使う
+let player = null, playerOK = false, apiReady = false, stepT = null, stepAt = 0;
+window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(); };
+{ const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.async = true; document.head.append(s); }
+function attachPlayer() {
+  if (!apiReady || player || !video) return;
+  try {
+    player = new YT.Player(yt, { events: {
+      onReady: () => { playerOK = true; },
+      onStateChange: e => { if (e.data === 1) stepT = null; },
+    } });
+  } catch (e) { console.warn('YT API attach failed', e); }
+}
 function loadVideo(v) {
-  video = v;
-  yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0${v.start ? '&start=' + v.start : ''}`;
+  video = v; stepT = null;
+  if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
+  else {
+    yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start ? '&start=' + v.start : ''}`;
+    attachPlayer();
+  }
   $('#empty').style.display = 'none';
   update();
 }
+function curTime() {
+  if (!playerOK) return null;
+  if (stepT != null && performance.now() - stepAt < 1500) return stepT;
+  const t = player.getCurrentTime(); return Number.isFinite(t) ? t : null;
+}
+function stepFrame(dir) {
+  if (!playerOK) return toast('プレイヤーの準備ができていません');
+  const fps = +$('#fps').value;
+  player.pauseVideo();
+  const t = Math.max(0, (curTime() || 0) + dir / fps);
+  stepT = t; stepAt = performance.now();
+  player.seekTo(t, true);
+}
+function togglePlay() {
+  if (!playerOK) return toast('プレイヤーの準備ができていません');
+  player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
+}
+$('#stepB').addEventListener('click', () => stepFrame(-1));
+$('#stepF').addEventListener('click', () => stepFrame(1));
+$('#playBtn').addEventListener('click', togglePlay);
+setInterval(() => {
+  const t = curTime(); if (t == null) return;
+  const fps = +$('#fps').value, m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.floor((t % 1) * fps + 1e-6);
+  $('#tc').textContent = `${m}:${String(s).padStart(2, '0')}.${String(f).padStart(2, '0')}`;
+}, 200);
 $('#urlForm').addEventListener('submit', e => {
   e.preventDefault();
   const v = parseYT($('#url').value);
@@ -401,9 +445,32 @@ $('#split').addEventListener('change', e => { split = e.target.checked; update()
 $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (!split) { split = $('#split').checked = true; } update(); });
 $('#reset').addEventListener('click', () => { $('#look').selectedIndex = 0; applyState({}); });
 $('#fs').addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => toast('全画面にできませんでした')); });
+function setBig(b) { document.body.classList.toggle('big', b); $('#big').classList.toggle('on', b); update(); }
+$('#big').addEventListener('click', () => setBig(!document.body.classList.contains('big')));
+function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本の URL に組み立てる
+  const p = new URLSearchParams();
+  if (video) {
+    p.set('v', video.id);
+    const t = $('#shareT').checked ? Math.floor(curTime() ?? video.start ?? 0) : 0;
+    if (t > 0) p.set('t', t);
+  }
+  if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
+  if ($('#shareBig').checked) p.set('big', '1');
+  return location.origin + location.pathname + (p.toString() ? '#' + p : '');
+}
+const refreshShare = () => { $('#shareUrl').value = shareURL(); };
 $('#share').addEventListener('click', () => {
-  clearTimeout(hashTimer); hashTimer = 0; render();
-  setTimeout(() => navigator.clipboard.writeText(location.href).then(() => toast('動画とグレードを含むリンクをコピーしました'), () => toast('コピーできませんでした。アドレスバーの URL を使ってください')), 350);
+  if (!video) toast('動画が未読み込みのため、グレード設定のみのリンクになります');
+  $('#shareBig').checked = document.body.classList.contains('big');
+  refreshShare(); $('#shareDlg').showModal(); $('#shareUrl').select();
+});
+$('#shareT').addEventListener('change', refreshShare);
+$('#shareBig').addEventListener('change', refreshShare);
+$('#shareClose').addEventListener('click', () => $('#shareDlg').close());
+$('#shareCopy').addEventListener('click', () => {
+  navigator.clipboard.writeText($('#shareUrl').value).then(
+    () => { toast('共有リンクをコピーしました'); $('#shareDlg').close(); },
+    () => { $('#shareUrl').select(); toast('コピーできませんでした。選択された URL を手動でコピーしてください'); });
 });
 $('#export').addEventListener('click', () => {
   const a = document.createElement('a');
@@ -418,7 +485,12 @@ $('#file').addEventListener('change', async e => {
 });
 addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === 'b' || e.key === 'B') setBypass(!bypass);
+  const k = e.key.toLowerCase();
+  if (k === 'b') setBypass(!bypass);
+  else if (k === 't') setBig(!document.body.classList.contains('big'));
+  else if (k === ',') stepFrame(-1);
+  else if (k === '.') stepFrame(1);
+  else if (k === 'k') togglePlay();
 });
 
 /* ---------- scopes (任意: タブキャプチャでグレーディング後の映像を解析) ---------- */
