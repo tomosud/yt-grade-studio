@@ -581,6 +581,65 @@ $('#export').addEventListener('click', () => {
   a.download = 'grade.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $('#import').addEventListener('click', () => $('#file').click());
+
+/* ---------- LUT export (Unreal Engine: 256x16, 16-bit PNG) ---------- */
+// SVG フィルタと同じ色処理を CPU で評価する。空間系 (ブルーム/シャープ/グレイン/色収差/ビネット) は LUT では表現できないので含めない
+function gradeColorFn() {
+  const S = state, nums = t => t.split(' ').map(Number);
+  const tbl = a => x => { const f = clamp01(x) * (a.length - 1), i = Math.min(Math.floor(f), a.length - 2); return a[i] + (a[i + 1] - a[i]) * (f - i); };
+  const mat = m => c => [0, 1, 2].map(i => clamp01(m[i * 5] * c[0] + m[i * 5 + 1] * c[1] + m[i * 5 + 2] * c[2] + m[i * 5 + 4]));
+  const lut = buildLUTs().map(t => tbl(nums(t)));
+  const cm = (S.sat !== 1 || S.hue !== 0) ? mat(nums(colorMatrix())) : null;
+  const ss = (a, b, x) => { const t = clamp01((x - a) / Math.max(b - a, 1e-4)); return t * t * (3 - 2 * t); };
+  const hiMin = Math.max(S.hiMin, S.shMax), ws = x => 1 - ss(0, S.shMax, x), wh = x => ss(hiMin, 1, x);
+  const regs = ['s', 'm', 'h'].every(k => regNeutral(S.regions[k])) ? null : ['s', 'm', 'h'].map(k => {
+    const r = S.regions[k]; if (regNeutral(r)) return c => c;
+    const l = regionLUT(r).map(t => tbl(nums(t))), sm = r.sat !== 1 ? mat(nums(satMat(r.sat))) : null;
+    return c => { const g = [l[0](c[0]), l[1](c[1]), l[2](c[2])]; return sm ? sm(g) : g; };
+  });
+  return c => {
+    c = [lut[0](c[0]), lut[1](c[1]), lut[2](c[2])];
+    if (cm) c = cm(c);
+    if (regs) {
+      const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], w = [clamp01(ws(y)), 0, clamp01(wh(y))];
+      w[1] = clamp01(1 - w[0] - w[2]);
+      const g = regs.map(f => f(c));
+      c = [0, 1, 2].map(i => clamp01(w[0] * g[0][i] + w[1] * g[1][i] + w[2] * g[2][i]));
+    }
+    return c;
+  };
+}
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function pngChunk(type, data) {
+  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i); out.set(data, 8);
+  let c = 0xFFFFFFFF; for (let i = 4; i < 8 + data.length; i++) c = CRC_T[(c ^ out[i]) & 255] ^ (c >>> 8);
+  dv.setUint32(8 + data.length, (c ^ 0xFFFFFFFF) >>> 0); return out;
+}
+async function makeLUTPng(N = 16) { // 横に N 枚のスライス (青)、各スライス内は x=赤, y=緑
+  const f = gradeColorFn(), W = N * N, H = N, raw = new Uint8Array(H * (1 + W * 6)), dv = new DataView(raw.buffer);
+  for (let g = 0; g < N; g++) {
+    const row = g * (1 + W * 6); // 行頭 1 バイトはフィルタ種別 (0 = なし)
+    for (let b = 0; b < N; b++) for (let r = 0; r < N; r++) {
+      const c = f([r / (N - 1), g / (N - 1), b / (N - 1)]), o = row + 1 + (b * N + r) * 6;
+      for (let k = 0; k < 3; k++) dv.setUint16(o + k * 2, Math.round(clamp01(c[k]) * 65535)); // ビッグエンディアン
+    }
+  }
+  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
+  const ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
+  hv.setUint32(0, W); hv.setUint32(4, H); ihdr[8] = 16; ihdr[9] = 2; // 16 bit / RGB
+  return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr), pngChunk('IDAT', z), pngChunk('IEND', new Uint8Array(0))], { type: 'image/png' });
+}
+$('#lut').addEventListener('click', async () => {
+  if (!window.CompressionStream) return toast('This browser cannot write PNG files (CompressionStream missing)');
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(await makeLUTPng(16)); a.download = 'grade_LUT_256x16.png'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || S.grain > 0 || S.ca > 0 || S.vig > 0;
+    toast(skipped ? 'LUT exported (bloom / sharpen / grain / CA / vignette are not part of a LUT)' : 'LUT exported: 256x16, 16-bit PNG');
+  } catch (e) { console.error(e); toast('LUT export failed'); }
+});
 $('#file').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   try { applyState(JSON.parse(await f.text())); toast('Grade loaded'); } catch (err) { toast('Could not read that JSON file'); }
