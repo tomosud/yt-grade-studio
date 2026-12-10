@@ -195,7 +195,7 @@ function render() {
   const bar = (!bypass && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
   $('#barT').style.height = $('#barB').style.height = bar + '%';
   const wipe = $('#wipe'); wipe.style.display = split && !bypass ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
-  saveHash();
+  saveHash(); saveSession();
 }
 setInterval(() => { // グレインを動かす
   if (state.grain <= 0 || bypass || document.hidden) return;
@@ -344,6 +344,34 @@ function applyState(o) {
 }
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+/* リロードしても動画・再生位置・グレード・表示状態が残るよう IndexedDB に保存する */
+const idb = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('yt-grade-studio', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const run = (mode, fn) => open().then(db => new Promise((res, rej) => {
+    const q = fn(db.transaction('kv', mode).objectStore('kv'));
+    q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+  }));
+  return { get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)) };
+})();
+let restored = false, sessTimer = 0;
+function saveSession(now) {
+  if (!restored) return; // 復元前に既定値で上書きしない
+  clearTimeout(sessTimer);
+  const write = () => {
+    const st = playerOK ? player.getPlayerState() : -1, t = (st === 1 || st === 2 || st === 3) ? curTime() : null;
+    idb.set('session', {
+      video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
+      state, split, splitPos, big: document.body.classList.contains('big'),
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash,
+    }).catch(e => console.warn('IndexedDB write failed', e));
+  };
+  if (now === true) write(); else sessTimer = setTimeout(write, 400);
+}
 let hashTimer = 0;
 function saveHash() {
   clearTimeout(hashTimer);
@@ -394,6 +422,7 @@ function attachPlayer() {
 }
 function loadVideo(v) {
   video = v; stepT = null;
+  $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
   if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
   else {
     yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start ? '&start=' + v.start : ''}`;
@@ -582,5 +611,28 @@ function drawScope() {
 }
 
 /* ---------- init ---------- */
-syncUI(); drawScopeIdle(); render(); loadHash();
+syncUI(); drawScopeIdle(); render();
+(async () => {
+  let s = null;
+  try { s = await idb.get('session'); } catch (e) { console.warn('IndexedDB read failed', e); }
+  if (s) {
+    if (s.fps) $('#fps').value = s.fps;
+    if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
+  }
+  const p = new URLSearchParams(location.hash.slice(1));
+  // URL に動画/グレードがあり、それが前回自分で書いたものと違えば共有リンクとして優先。それ以外は IndexedDB から復元
+  if ((p.has('v') || p.has('g')) && !(s && s.hash === location.hash)) loadHash();
+  else if (s) {
+    applyState(s.state);
+    split = !!s.split; $('#split').checked = split;
+    if (Number.isFinite(s.splitPos)) { splitPos = clamp01(s.splitPos); $('#splitPos').value = splitPos; }
+    setBig(!!s.big);
+    if (s.video && /^[\w-]{11}$/.test(s.video.id)) loadVideo({ id: s.video.id, start: Math.max(0, Math.floor(+s.video.start || 0)) });
+  }
+  restored = true; saveSession();
+})();
 addEventListener('hashchange', loadHash);
+setInterval(saveSession, 5000); // 再生位置を定期保存
+addEventListener('pagehide', () => saveSession(true));
+$('#fps').addEventListener('change', () => saveSession());
+$('#scopeMode').addEventListener('change', () => saveSession());
