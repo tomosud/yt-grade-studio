@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YT Grade Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>YT <span>Grade Studio</span></h1>
+  <form id="urlForm">
+    <input id="url" placeholder="YouTube の URL を貼り付け…" autocomplete="off" spellcheck="false">
+    <button type="submit" class="primary">読み込み</button>
+  </form>
+  <select id="look" title="ルック (プリセット)"></select>
+  <button id="bypass" title="グレーディングを一時的に無効化 (B)">バイパス</button>
+  <label class="chk" title="左:元映像 / 右:グレーディング後"><input type="checkbox" id="split">スプリット
+    <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
+  <button id="fs">全画面</button>
+  <button id="reset">リセット</button>
+  <button id="share">共有リンク</button>
+  <button id="export">保存</button>
+  <button id="import">開く</button>
+  <input type="file" id="file" accept=".json,application/json" hidden>
+</header>
+
+<main>
+  <section id="viewer">
+    <div id="stage">
+      <iframe id="yt" title="YouTube player"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+        allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      <div id="gradeOv" class="ov"></div>
+      <div id="vig" class="ov"></div>
+      <div id="barT" class="ov bar"></div>
+      <div id="barB" class="ov bar"></div>
+      <div id="wipe" class="ov"></div>
+      <div id="empty">
+        <p>YouTube の URL を上の欄に貼り付けて「読み込み」</p>
+        <small>動画はダウンロードせず、YouTube 公式プレイヤーのストリーミングにリアルタイムでグレーディングをかけます</small>
+      </div>
+    </div>
+  </section>
+
+  <aside id="scopes">
+    <div class="phead">
+      <b>スコープ</b>
+      <select id="scopeMode">
+        <option value="parade">RGB パレード</option>
+        <option value="wave">波形 (輝度)</option>
+        <option value="vector">ベクトルスコープ</option>
+        <option value="hist">ヒストグラム</option>
+      </select>
+      <button id="scopeBtn">開始</button>
+    </div>
+    <canvas id="scope" width="384" height="256"></canvas>
+    <p class="hint" id="scopeHint">「開始」を押して<b>このタブ</b>の共有を許可すると、グレーディング後の映像を解析します（Chrome / Edge）。映像はブラウザ内でのみ処理されます。</p>
+  </aside>
+</main>
+
+<section id="panels">
+  <div class="panel" id="pWheels">
+    <div class="phead"><b>カラーホイール</b><small>ダブルクリックでリセット</small></div>
+    <div id="wheels"></div>
+  </div>
+  <div class="panel" id="pPrim">
+    <div class="phead"><b>プライマリー</b></div>
+    <div id="prim" class="sliders"></div>
+  </div>
+  <div class="panel" id="pCurves">
+    <div class="phead"><b>カーブ</b>
+      <span id="curveTabs">
+        <button data-c="m" class="on">Y</button><button data-c="r">R</button><button data-c="g">G</button><button data-c="b">B</button>
+      </span>
+      <button id="curveReset">リセット</button>
+    </div>
+    <canvas id="curve" width="260" height="260"></canvas>
+    <small class="hint">クリックで点を追加 / ドラッグで移動 / ダブルクリックで削除</small>
+  </div>
+  <div class="panel" id="pFx">
+    <div class="phead"><b>ポストプロセス</b></div>
+    <div id="fx" class="sliders"></div>
+  </div>
+</section>
+
+<svg id="defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <filter id="grade0" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
+  <filter id="grade1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
+</svg>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>

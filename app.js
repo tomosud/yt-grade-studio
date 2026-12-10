@@ -1,0 +1,514 @@
+'use strict';
+/* YT Grade Studio
+ * YouTube 公式埋め込みプレイヤー (iframe) に SVG フィルタを掛けてリアルタイムにグレーディングする。
+ * 映像のピクセルは取得しない (クロスオリジン) ので、全処理を SVG フィルタプリミティブで表現している。
+ */
+const $ = s => document.querySelector(s);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const clamp01 = v => clamp(v, 0, 1);
+const TAU = Math.PI * 2;
+
+const DEF = () => ({
+  exposure: 0, contrast: 1, pivot: 0.435, sat: 1, hue: 0, temp: 0, tint: 0,
+  shadows: 0, highlights: 0, filmic: 0,
+  wheels: { lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0], offset: [0, 0, 0] }, // [x, y, master]
+  curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
+  bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, grain: 0, ca: 0,
+  vig: 0, vigSize: 0.5, bars: 0,
+});
+
+const PRIM = [
+  ['exposure', '露出 (EV)', -2, 2, 0.01],
+  ['contrast', 'コントラスト', 0, 2, 0.01],
+  ['pivot', 'ピボット', 0.1, 0.9, 0.005],
+  ['sat', '彩度', 0, 2, 0.01],
+  ['hue', '色相', -180, 180, 1],
+  ['temp', '色温度', -1, 1, 0.01],
+  ['tint', 'ティント', -1, 1, 0.01],
+  ['shadows', 'シャドウ', -1, 1, 0.01],
+  ['highlights', 'ハイライト', -1, 1, 0.01],
+  ['filmic', 'フィルミック (ACES)', 0, 1, 0.01],
+];
+const FX = [
+  ['bloom', 'ブルーム強度', 0, 1, 0.01],
+  ['bloomTh', 'ブルーム閾値', 0, 0.95, 0.01],
+  ['bloomRad', 'ブルーム半径', 1, 40, 0.5],
+  ['sharpen', 'シャープ / ソフト', -1, 2, 0.01],
+  ['grain', 'フィルムグレイン', 0, 0.5, 0.005],
+  ['ca', '色収差 (px)', 0, 8, 0.1],
+  ['vig', 'ビネット強度', 0, 1, 0.01],
+  ['vigSize', 'ビネット範囲', 0, 1, 0.01],
+];
+const BARS = [[0, 'なし'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 シネスコ'], [2.76, '2.76:1']];
+const WHEELS = [['lift', 'リフト'], ['gamma', 'ガンマ'], ['gain', 'ゲイン'], ['offset', 'オフセット']];
+
+const pol = (deg, m) => [Math.cos(deg * Math.PI / 180) * m, Math.sin(deg * Math.PI / 180) * m]; // 0°=赤, 30°=橙, 210°=ティール
+const LOOKS = {
+  'ルックを選択…': null,
+  'ティール & オレンジ': { contrast: 1.15, sat: 1.15, wheels: { lift: [...pol(210, 0.3), 0], gamma: [0, 0, 0], gain: [...pol(30, 0.22), 0], offset: [0, 0, 0] } },
+  'シネマティック (UE風)': { filmic: 0.8, exposure: 0.1, bloom: 0.3, bloomTh: 0.65, vig: 0.4, ca: 1.2, grain: 0.06, bars: 2.39 },
+  'ブリーチバイパス': { sat: 0.5, contrast: 1.35, filmic: 0.3, grain: 0.05 },
+  'ヴィンテージ': { sat: 0.8, temp: 0.3, grain: 0.12, vig: 0.4, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
+  'ノワール (白黒)': { sat: 0, contrast: 1.4, grain: 0.1, vig: 0.5, filmic: 0.3 },
+  'デイ・フォー・ナイト': { exposure: -0.9, temp: -0.6, sat: 0.6, contrast: 1.2, vig: 0.4 },
+  'サイバーパンク': { tint: 0.35, temp: -0.3, sat: 1.4, contrast: 1.1, bloom: 0.45, bloomTh: 0.55, ca: 2, wheels: { lift: [...pol(240, 0.25), 0], gamma: [0, 0, 0], gain: [...pol(330, 0.15), 0], offset: [0, 0, 0] } },
+  'ウォーム・サンセット': { temp: 0.45, tint: 0.1, sat: 1.15, highlights: -0.3, bloom: 0.2, wheels: { lift: [0, 0, 0], gamma: [...pol(25, 0.12), 0], gain: [0, 0, 0], offset: [0, 0, 0] } },
+};
+
+let state = DEF();
+let bypass = false, split = false, splitPos = 0.5, grainSeed = 1;
+let video = null; // {id, start}
+const ctrls = {};
+const yt = $('#yt'), stage = $('#stage'), filters = [$('#grade0'), $('#grade1')];
+let flip = 0;
+const gradeOv = $('#gradeOv');
+const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
+
+/* ---------- math ---------- */
+function wheelRGB(w) {
+  const m = Math.hypot(w[0], w[1]), a = Math.atan2(w[1], w[0]);
+  return [0, 1, 2].map(i => m * Math.cos(a - i * TAU / 3));
+}
+function spline(pts) { // 単調 3 次補間 (Fritsch–Carlson)
+  const n = pts.length, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), d = [], m = new Array(n);
+  for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / Math.max(xs[i + 1] - xs[i], 1e-6);
+  m[0] = d[0]; m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+    if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  return x => {
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[n - 1]) return ys[n - 1];
+    let i = 0; while (x > xs[i + 1]) i++;
+    const h = Math.max(xs[i + 1] - xs[i], 1e-6), t = (x - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+  };
+}
+const aces = x => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+const ACES1 = aces(1);
+
+/* 1D で表現できる処理 (WB/露出/リフト・ガンマ・ゲイン/コントラスト/トーンマップ/カーブ) を
+ * チャンネル別の 256 点 LUT に焼き込む */
+function buildLUTs() {
+  const S = state, W = S.wheels, N = 256;
+  const wl = wheelRGB(W.lift), wg = wheelRGB(W.gamma), wn = wheelRGB(W.gain), wo = wheelRGB(W.offset);
+  const wb = [1 + 0.2 * S.temp, 1 - 0.2 * S.tint, 1 - 0.2 * S.temp];
+  const ex = 2 ** S.exposure, cm = spline(S.curves.m);
+  return ['r', 'g', 'b'].map((ch, c) => {
+    const lift = (W.lift[2] + wl[c]) * 0.25, gam = 2 ** (W.gamma[2] + wg[c]);
+    const gain = 2 ** (W.gain[2] + wn[c]) * wb[c] * ex, off = (W.offset[2] + wo[c]) * 0.2;
+    const cc = spline(S.curves[ch]), out = new Array(N);
+    for (let i = 0; i < N; i++) {
+      let v = i / (N - 1);
+      v = v * gain + off;
+      v = v + lift * (1 - v);
+      v = Math.max(v, 0) ** (1 / gam);
+      v = (v - S.pivot) * S.contrast + S.pivot;
+      v = clamp01(v);
+      v += S.shadows * 2 * v * (1 - v) ** 3;
+      v += S.highlights * 2 * v ** 3 * (1 - v);
+      v = clamp01(v);
+      if (S.filmic > 0) {
+        const f = (aces(v ** 2.2) / ACES1) ** (1 / 2.2);
+        v += (f - v) * S.filmic;
+      }
+      v = clamp01(cc(clamp01(cm(v))));
+      out[i] = +v.toFixed(4);
+    }
+    return out.join(' ');
+  });
+}
+function colorMatrix() { // 彩度 → 色相回転
+  const s = state.sat, a = state.hue * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
+  const l = [0.2126, 0.7152, 0.0722];
+  const Sm = [0, 1, 2].map(i => [0, 1, 2].map(j => (1 - s) * l[j] + (i === j ? s : 0)));
+  const H = [
+    [.213 + c * .787 - n * .213, .715 - c * .715 - n * .715, .072 - c * .072 + n * .928],
+    [.213 - c * .213 + n * .143, .715 + c * .285 + n * .140, .072 - c * .072 - n * .283],
+    [.213 - c * .213 - n * .787, .715 - c * .715 + n * .715, .072 + c * .928 + n * .072],
+  ];
+  const M = H.map(r => [0, 1, 2].map(j => r[0] * Sm[0][j] + r[1] * Sm[1][j] + r[2] * Sm[2][j]));
+  return M.map(r => r.map(v => v.toFixed(4)).join(' ') + ' 0 0').join(' ') + ' 0 0 0 1 0';
+}
+
+/* ---------- filter graph ---------- */
+function buildFilter(splitInFilter) {
+  const S = state; let cur = 'SourceGraphic', n = 0, h = '';
+  const add = (tag, attrs, inner = '') => { const r = 's' + (++n); h += `<${tag} ${attrs} result="${r}">${inner}</${tag}>`; return r; };
+  const arith = (a, b, k2, k3, k4 = 0) => add('feComposite', `in="${a}" in2="${b}" operator="arithmetic" k1="0" k2="${k2}" k3="${k3}" k4="${k4}"`);
+
+  if (S.ca > 0) { // 色収差: R/B を左右にずらして再合成
+    const ch = i => add('feColorMatrix', `in="SourceGraphic" type="matrix" values="${[0, 1, 2].map(j => [0, 1, 2].map(c => (c === j && j === i ? 1 : 0)).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0"`);
+    const r = add('feOffset', `in="${ch(0)}" dx="${S.ca}" dy="0"`), g = ch(1), b = add('feOffset', `in="${ch(2)}" dx="${-S.ca}" dy="0"`);
+    cur = arith(arith(r, g, 1, 1), b, 1, 1);
+  }
+  const L = buildLUTs();
+  cur = add('feComponentTransfer', `in="${cur}"`,
+    `<feFuncR type="table" tableValues="${L[0]}"/><feFuncG type="table" tableValues="${L[1]}"/><feFuncB type="table" tableValues="${L[2]}"/>`);
+  if (S.sat !== 1 || S.hue !== 0) cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${colorMatrix()}"`);
+  if (S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
+    const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
+    cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
+  }
+  if (S.bloom > 0) { // 閾値抽出 → ぼかし → 加算
+    const k = 1 / (1 - S.bloomTh), f = `type="linear" slope="${k.toFixed(3)}" intercept="${(-S.bloomTh * k).toFixed(3)}"`;
+    const t = add('feComponentTransfer', `in="${cur}"`, `<feFuncR ${f}/><feFuncG ${f}/><feFuncB ${f}/>`);
+    const b = add('feGaussianBlur', `in="${t}" stdDeviation="${S.bloomRad}"`);
+    cur = arith(cur, b, 1, (S.bloom * 1.5).toFixed(3));
+  }
+  if (S.grain > 0) {
+    const t = add('feTurbulence', `type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="${grainSeed}"`);
+    const m = add('feColorMatrix', `in="${t}" type="matrix" values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1"`);
+    cur = arith(cur, m, 1, S.grain, -S.grain / 2);
+  }
+  if (split && splitInFilter) { // 左:元映像 / 右:グレーディング後
+    const w = stage.clientWidth, hgt = stage.clientHeight, x = Math.round(w * splitPos);
+    const f = add('feFlood', `x="${x}" y="0" width="${Math.max(w - x, 1)}" height="${hgt}" flood-color="#fff"`);
+    const m = add('feComposite', `in="${cur}" in2="${f}" operator="in"`);
+    h += `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="${m}"/></feMerge>`;
+  }
+  return h;
+}
+
+let raf = 0;
+function update() { if (!raf) raf = requestAnimationFrame(render); }
+function render() {
+  raf = 0;
+  const S = state;
+  // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
+  flip ^= 1;
+  const f = filters[flip]; f.innerHTML = buildFilter(!BACKDROP);
+  const ref = bypass ? 'none' : `url(#${f.id})`;
+  if (BACKDROP) {
+    // Chromium: 動画がハードウェアオーバーレイに載ると iframe への filter:url() が無視されるため、
+    // 上に重ねた透明レイヤーの backdrop-filter として掛ける
+    gradeOv.style.backdropFilter = ref;
+    gradeOv.style.left = split ? splitPos * 100 + '%' : '0';
+  } else yt.style.filter = ref;
+  filters[flip ^ 1].innerHTML = '';
+  const inner = Math.round((1 - S.vigSize) * 70);
+  $('#vig').style.background = (!bypass && S.vig > 0)
+    ? `radial-gradient(ellipse at center, transparent ${inner}%, rgba(0,0,0,${(S.vig * 0.6).toFixed(3)}) ${inner + (100 - inner) * 0.6}%, rgba(0,0,0,${S.vig.toFixed(3)}) 120%)` : 'none';
+  const bar = (!bypass && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
+  $('#barT').style.height = $('#barB').style.height = bar + '%';
+  const wipe = $('#wipe'); wipe.style.display = split && !bypass ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
+  saveHash();
+}
+setInterval(() => { // グレインを動かす
+  if (state.grain <= 0 || bypass || document.hidden) return;
+  grainSeed = grainSeed % 97 + 1;
+  update();
+}, 90);
+new ResizeObserver(() => { if (split) update(); }).observe(stage);
+
+/* ---------- sliders ---------- */
+function mkSliders(root, defs) {
+  for (const [k, label, min, max, step] of defs) {
+    const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
+    l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
+    const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+    const show = () => { o.textContent = (+i.value).toFixed(dec); };
+    i.addEventListener('input', () => { state[k] = +i.value; show(); update(); });
+    const reset = () => { state[k] = DEF()[k]; i.value = state[k]; show(); update(); };
+    i.addEventListener('dblclick', reset); l.addEventListener('dblclick', reset);
+    l.title = 'ダブルクリックでリセット';
+    root.append(l, i, o);
+    ctrls[k] = { set: v => { i.value = v; show(); } };
+  }
+}
+mkSliders($('#prim'), PRIM);
+mkSliders($('#fx'), FX);
+{
+  const l = document.createElement('label'), s = document.createElement('select');
+  l.textContent = 'レターボックス';
+  for (const [v, t] of BARS) s.add(new Option(t, v));
+  s.addEventListener('change', () => { state.bars = +s.value; update(); });
+  $('#fx').append(l, s);
+  ctrls.bars = { set: v => { s.value = String(v); if (s.selectedIndex < 0) s.selectedIndex = 0; } };
+}
+
+/* ---------- color wheels ---------- */
+const WR = 60; // 論理半径 (px)
+const wheelBg = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = WR * 4;
+  const x = c.getContext('2d'), im = x.createImageData(c.width, c.height), R = WR * 2;
+  for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
+    const dx = (px - R) / R, dy = (py - R) / R, r = Math.hypot(dx, dy), i = (py * c.width + px) * 4;
+    if (r > 1) continue;
+    const rgb = wheelRGB([dx, dy]), ring = r > 0.88 ? 1 : 0.38, base = r > 0.88 ? 0.5 : 0.17;
+    for (let k = 0; k < 3; k++) im.data[i + k] = 255 * clamp01(base + rgb[k] * 0.5 * ring);
+    im.data[i + 3] = 255 * clamp01((1 - r) * R);
+  }
+  x.putImageData(im, 0, 0); return c;
+})();
+const wheelDraw = {};
+for (const [k, label] of WHEELS) {
+  const box = document.createElement('div'); box.className = 'wheel';
+  const cv = document.createElement('canvas'); cv.width = cv.height = WR * 4;
+  const m = document.createElement('input'); m.type = 'range'; m.min = -1; m.max = 1; m.step = 0.005;
+  const cap = document.createElement('span');
+  box.append(cv, m, cap); $('#wheels').append(box);
+  const g = cv.getContext('2d');
+  const draw = () => {
+    const w = state.wheels[k], R = WR * 2;
+    g.clearRect(0, 0, cv.width, cv.height); g.drawImage(wheelBg, 0, 0);
+    g.strokeStyle = '#fff3'; g.lineWidth = 1; g.beginPath(); g.moveTo(R, 14); g.lineTo(R, cv.height - 14); g.moveTo(14, R); g.lineTo(cv.width - 14, R); g.stroke();
+    const px = R + w[0] * R * 0.86, py = R + w[1] * R * 0.86;
+    g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 9, 0, TAU); g.stroke();
+    g.fillStyle = '#000a'; g.fill();
+    m.value = w[2]; cap.textContent = `${label}  ${w[2] >= 0 ? '+' : ''}${w[2].toFixed(2)}`;
+  };
+  wheelDraw[k] = draw;
+  const setXY = e => {
+    const r = cv.getBoundingClientRect();
+    let x = ((e.clientX - r.left) / r.width * 2 - 1) / 0.86, y = ((e.clientY - r.top) / r.height * 2 - 1) / 0.86;
+    const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
+    state.wheels[k][0] = x; state.wheels[k][1] = y; draw(); update();
+  };
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); setXY(e); });
+  cv.addEventListener('pointermove', e => { if (cv.hasPointerCapture(e.pointerId)) setXY(e); });
+  cv.addEventListener('dblclick', () => { state.wheels[k][0] = state.wheels[k][1] = 0; draw(); update(); });
+  m.addEventListener('input', () => { state.wheels[k][2] = +m.value; draw(); update(); });
+  m.addEventListener('dblclick', () => { state.wheels[k][2] = 0; draw(); update(); });
+}
+
+/* ---------- curves ---------- */
+const curveCv = $('#curve'), cg = curveCv.getContext('2d');
+let curveCh = 'm', dragPt = -1;
+const CCOL = { m: '#e6e6e6', r: '#ff5a5a', g: '#5ad36a', b: '#5a9bff' };
+function drawCurve() {
+  const W = curveCv.width, H = curveCv.height;
+  cg.clearRect(0, 0, W, H);
+  cg.strokeStyle = '#2c2f35'; cg.lineWidth = 1; cg.beginPath();
+  for (let i = 1; i < 4; i++) { cg.moveTo(i * W / 4, 0); cg.lineTo(i * W / 4, H); cg.moveTo(0, i * H / 4); cg.lineTo(W, i * H / 4); }
+  cg.moveTo(0, H); cg.lineTo(W, 0); cg.stroke();
+  for (const ch of ['r', 'g', 'b', 'm']) {
+    if (ch === curveCh) continue;
+    const pts = state.curves[ch]; if (pts.length === 2 && pts[0][0] === 0 && pts[0][1] === 0 && pts[1][0] === 1 && pts[1][1] === 1) continue;
+    strokeCurve(ch, 0.35);
+  }
+  strokeCurve(curveCh, 1);
+  cg.fillStyle = CCOL[curveCh];
+  for (const p of state.curves[curveCh]) { cg.beginPath(); cg.arc(p[0] * W, (1 - p[1]) * H, 4.5, 0, TAU); cg.fill(); }
+  function strokeCurve(ch, alpha) {
+    const f = spline(state.curves[ch]);
+    cg.globalAlpha = alpha; cg.strokeStyle = CCOL[ch]; cg.lineWidth = 1.6; cg.beginPath();
+    for (let x = 0; x <= W; x += 2) { const y = (1 - clamp01(f(x / W))) * H; x ? cg.lineTo(x, y) : cg.moveTo(x, y); }
+    cg.stroke(); cg.globalAlpha = 1;
+  }
+}
+const curvePos = e => { const r = curveCv.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01(1 - (e.clientY - r.top) / r.height)]; };
+const nearPt = (x, y) => state.curves[curveCh].findIndex(p => Math.hypot(p[0] - x, p[1] - y) < 0.05);
+curveCv.addEventListener('pointerdown', e => {
+  const [x, y] = curvePos(e), pts = state.curves[curveCh];
+  dragPt = nearPt(x, y);
+  if (dragPt < 0) { dragPt = pts.findIndex(p => p[0] > x); if (dragPt < 0) dragPt = pts.length; pts.splice(dragPt, 0, [x, y]); }
+  curveCv.setPointerCapture(e.pointerId); drawCurve(); update();
+});
+curveCv.addEventListener('pointermove', e => {
+  if (dragPt < 0 || !curveCv.hasPointerCapture(e.pointerId)) return;
+  const [x, y] = curvePos(e), pts = state.curves[curveCh];
+  const lo = dragPt > 0 ? pts[dragPt - 1][0] + 0.01 : 0, hi = dragPt < pts.length - 1 ? pts[dragPt + 1][0] - 0.01 : 1;
+  pts[dragPt] = [clamp(x, lo, Math.max(lo, hi)), y]; drawCurve(); update();
+});
+curveCv.addEventListener('pointerup', () => { dragPt = -1; });
+curveCv.addEventListener('dblclick', e => {
+  const [x, y] = curvePos(e), pts = state.curves[curveCh], i = nearPt(x, y);
+  if (i >= 0 && pts.length > 2) { pts.splice(i, 1); drawCurve(); update(); }
+});
+$('#curveTabs').addEventListener('click', e => {
+  const c = e.target.dataset.c; if (!c) return;
+  curveCh = c; for (const b of $('#curveTabs').children) b.classList.toggle('on', b === e.target); drawCurve();
+});
+$('#curveReset').addEventListener('click', () => { state.curves[curveCh] = [[0, 0], [1, 1]]; drawCurve(); update(); });
+
+/* ---------- state I/O ---------- */
+function syncUI() {
+  for (const k in ctrls) ctrls[k].set(state[k]);
+  for (const k in wheelDraw) wheelDraw[k]();
+  drawCurve();
+}
+function applyState(o) {
+  const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
+  if (o && typeof o === 'object') for (const k in d) {
+    if (!(k in o)) continue;
+    if (k === 'wheels') { for (const w in d.wheels) { const a = o.wheels && o.wheels[w]; if (Array.isArray(a) && a.length === 3 && a.every(num)) d.wheels[w] = a.map(v => clamp(v, -1, 1)); } }
+    else if (k === 'curves') { for (const c in d.curves) { const a = o.curves && o.curves[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) d.curves[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } }
+    else if (num(o[k])) d[k] = o[k];
+  }
+  for (const [k, , min, max] of [...PRIM, ...FX]) d[k] = clamp(d[k], min, max);
+  state = d; syncUI(); update();
+}
+const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
+let hashTimer = 0;
+function saveHash() {
+  clearTimeout(hashTimer);
+  hashTimer = setTimeout(() => {
+    const p = new URLSearchParams();
+    if (video) { p.set('v', video.id); if (video.start) p.set('t', video.start); }
+    if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
+    history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
+  }, 300);
+}
+function loadHash() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get('g')) { try { applyState(JSON.parse(b64d(p.get('g')))); } catch (e) { console.warn('grade parse failed', e); } }
+  const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: parseInt(p.get('t')) || 0 });
+}
+
+/* ---------- YouTube ---------- */
+function parseYT(s) {
+  s = s.trim();
+  if (/^[\w-]{11}$/.test(s)) return { id: s, start: 0 };
+  let u; try { u = new URL(/^https?:/i.test(s) ? s : 'https://' + s); } catch (e) { return null; }
+  const h = u.hostname.replace(/^(www|m|music)\./, ''); let id = null;
+  if (h === 'youtu.be') id = u.pathname.split('/')[1];
+  else if (h === 'youtube.com' || h === 'youtube-nocookie.com') {
+    if (u.pathname === '/watch') id = u.searchParams.get('v');
+    else { const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([\w-]{11})/); if (m) id = m[1]; }
+  }
+  if (!id || !/^[\w-]{11}$/.test(id)) return null;
+  const t = u.searchParams.get('t') || u.searchParams.get('start') || ''; let start = 0;
+  if (/^\d+s?$/.test(t)) start = parseInt(t);
+  else { const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/); if (m) start = (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0); }
+  return { id, start };
+}
+function loadVideo(v) {
+  video = v;
+  yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0${v.start ? '&start=' + v.start : ''}`;
+  $('#empty').style.display = 'none';
+  update();
+}
+$('#urlForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = parseYT($('#url').value);
+  if (!v) return toast('YouTube の URL として認識できませんでした');
+  loadVideo(v);
+});
+
+/* ---------- toolbar ---------- */
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+for (const name in LOOKS) $('#look').add(new Option(name));
+$('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState(l); });
+function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
+$('#bypass').addEventListener('click', () => setBypass(!bypass));
+$('#split').addEventListener('change', e => { split = e.target.checked; update(); });
+$('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (!split) { split = $('#split').checked = true; } update(); });
+$('#reset').addEventListener('click', () => { $('#look').selectedIndex = 0; applyState({}); });
+$('#fs').addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => toast('全画面にできませんでした')); });
+$('#share').addEventListener('click', () => {
+  clearTimeout(hashTimer); hashTimer = 0; render();
+  setTimeout(() => navigator.clipboard.writeText(location.href).then(() => toast('動画とグレードを含むリンクをコピーしました'), () => toast('コピーできませんでした。アドレスバーの URL を使ってください')), 350);
+});
+$('#export').addEventListener('click', () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' }));
+  a.download = 'grade.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+$('#import').addEventListener('click', () => $('#file').click());
+$('#file').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { applyState(JSON.parse(await f.text())); toast('グレードを読み込みました'); } catch (err) { toast('JSON を読み込めませんでした'); }
+  e.target.value = '';
+});
+addEventListener('keydown', e => {
+  if (e.target.matches('input:not([type=range]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'b' || e.key === 'B') setBypass(!bypass);
+});
+
+/* ---------- scopes (任意: タブキャプチャでグレーディング後の映像を解析) ---------- */
+const scopeCv = $('#scope'), sg = scopeCv.getContext('2d');
+const smp = document.createElement('canvas'); smp.width = 256; smp.height = 144;
+const sctx = smp.getContext('2d', { willReadFrequently: true });
+let capVideo = null, capStream = null, scopeTimer = 0;
+function drawScopeIdle() {
+  sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
+  sg.fillStyle = '#555'; sg.font = '12px sans-serif'; sg.textAlign = 'center';
+  sg.fillText('スコープ停止中', scopeCv.width / 2, scopeCv.height / 2);
+}
+async function startScopes() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('このブラウザは画面キャプチャに対応していません');
+  try {
+    capStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
+  } catch (e) { return toast('キャプチャが許可されませんでした'); }
+  const track = capStream.getVideoTracks()[0];
+  let cropped = false;
+  try { if (window.CropTarget && track.cropTo) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
+  $('#scopeHint').textContent = cropped ? 'プレイヤー領域 (グレーディング後) を解析中。' : '共有した画面全体を解析中 (このブラウザでは領域の切り抜きが使えません。「このタブ」を選ぶと精度が上がります)。';
+  capVideo = document.createElement('video'); capVideo.muted = true; capVideo.srcObject = capStream; await capVideo.play();
+  track.addEventListener('ended', stopScopes);
+  $('#scopeBtn').textContent = '停止'; $('#scopeBtn').classList.add('on');
+  scopeTimer = setInterval(drawScope, 66);
+}
+function stopScopes() {
+  clearInterval(scopeTimer); scopeTimer = 0;
+  if (capStream) capStream.getTracks().forEach(t => t.stop());
+  capStream = capVideo = null;
+  $('#scopeBtn').textContent = '開始'; $('#scopeBtn').classList.remove('on');
+  drawScopeIdle();
+}
+$('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startScopes());
+function drawScope() {
+  if (!capVideo || capVideo.readyState < 2 || document.hidden) return;
+  const sw = smp.width, sh = smp.height, W = scopeCv.width, H = scopeCv.height, mode = $('#scopeMode').value;
+  sctx.drawImage(capVideo, 0, 0, sw, sh);
+  const src = sctx.getImageData(0, 0, sw, sh).data;
+  if (mode === 'hist') {
+    const bins = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]; let mx = 1;
+    for (let i = 0; i < src.length; i += 4) for (let k = 0; k < 3; k++) bins[k][src[i + k]]++;
+    for (let k = 0; k < 3; k++) for (let i = 2; i < 254; i++) mx = Math.max(mx, bins[k][i]);
+    sg.globalCompositeOperation = 'source-over'; sg.fillStyle = '#000'; sg.fillRect(0, 0, W, H);
+    sg.globalCompositeOperation = 'lighter';
+    ['#e03030', '#30c040', '#3060e8'].forEach((col, k) => {
+      sg.fillStyle = col; sg.beginPath(); sg.moveTo(0, H);
+      for (let i = 0; i < 256; i++) sg.lineTo(i / 255 * W, H - Math.min(1, bins[k][i] / mx) * (H - 6));
+      sg.lineTo(W, H); sg.fill();
+    });
+    sg.globalCompositeOperation = 'source-over';
+    return;
+  }
+  const out = sg.createImageData(W, H), o = out.data;
+  for (let i = 3; i < o.length; i += 4) o[i] = 255;
+  const top = 6, span = H - 12;
+  if (mode === 'vector') {
+    const cx = W / 2, cy = H / 2, sc = H * 0.95;
+    for (let i = 0; i < src.length; i += 4) {
+      const r = src[i] / 255, g = src[i + 1] / 255, b = src[i + 2] / 255;
+      const cb = -0.1146 * r - 0.3854 * g + 0.5 * b, cr = 0.5 * r - 0.4542 * g - 0.0458 * b;
+      const x = Math.round(cx + cb * sc), y = Math.round(cy - cr * sc);
+      if (x < 0 || x >= W || y < 0 || y >= H) continue;
+      const j = (y * W + x) * 4; o[j] += 10 + src[i] * 0.12; o[j + 1] += 10 + src[i + 1] * 0.12; o[j + 2] += 10 + src[i + 2] * 0.12;
+    }
+    sg.putImageData(out, 0, 0);
+    sg.strokeStyle = '#444'; sg.lineWidth = 1; sg.beginPath(); sg.arc(cx, cy, sc * 0.5, 0, TAU); sg.moveTo(cx - sc / 2, cy); sg.lineTo(cx + sc / 2, cy); sg.moveTo(cx, cy - sc / 2); sg.lineTo(cx, cy + sc / 2); sg.stroke();
+    sg.strokeStyle = '#a86'; sg.beginPath(); sg.moveTo(cx, cy); sg.lineTo(cx - 0.168 * sc * 1.6, cy - 0.266 * sc * 1.6); sg.stroke(); // 肌色ライン
+    return;
+  }
+  const parade = mode === 'parade', colW = parade ? W / 3 : W;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    const i = (y * sw + x) * 4, ox = Math.floor(x / sw * colW);
+    if (parade) {
+      for (let k = 0; k < 3; k++) {
+        const j = ((top + Math.round((1 - src[i + k] / 255) * span)) * W + Math.floor(k * colW) + ox) * 4;
+        o[j + k] += 22; o[j + (k + 1) % 3] += 5; o[j + (k + 2) % 3] += 5;
+      }
+    } else {
+      const l = 0.2126 * src[i] + 0.7152 * src[i + 1] + 0.0722 * src[i + 2];
+      const j = ((top + Math.round((1 - l / 255) * span)) * W + ox) * 4;
+      o[j] += 9; o[j + 1] += 12; o[j + 2] += 9;
+    }
+  }
+  sg.putImageData(out, 0, 0);
+  sg.strokeStyle = '#ffffff22'; sg.lineWidth = 1; sg.beginPath();
+  for (let i = 0; i <= 4; i++) { const y = Math.round(top + i * span / 4) + 0.5; sg.moveTo(0, y); sg.lineTo(W, y); }
+  sg.stroke();
+}
+
+/* ---------- init ---------- */
+syncUI(); drawScopeIdle(); render(); loadHash();
+addEventListener('hashchange', loadHash);
