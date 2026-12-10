@@ -27,13 +27,14 @@
 </header>
 
 <div id="work">
-  <aside id="wheelsCol">
+  <aside id="wheelsCol" class="side">
     <div class="phead"><b>COLOR WHEELS</b><small>Double-click to reset</small></div>
     <div id="wheels"></div>
     <div id="regRange" class="sliders"></div>
+    <div class="phead sec"><b>POST PROCESS</b></div>
+    <div id="fx" class="sliders"></div>
   </aside>
-<div id="rightCol">
-<main>
+
   <section id="viewCol">
   <div id="viewer">
     <div id="stage">
@@ -65,7 +66,7 @@
   </div>
   </section>
 
-  <aside id="scopes">
+  <aside id="scopes" class="side">
     <div class="phead">
       <b>SCOPES</b>
       <select id="scopeMode">
@@ -78,30 +79,17 @@
     </div>
     <canvas id="scope" width="384" height="256"></canvas>
     <p class="hint" id="scopeHint">Press Start and allow sharing of <b>this tab</b> to analyze the graded picture (Chrome / Edge). Frames are processed only inside your browser.</p>
-  </aside>
-</main>
-
-<section id="panels">
-  <div class="panel" id="pPrim">
-    <div class="phead"><b>PRIMARIES</b></div>
+    <div class="phead sec"><b>PRIMARIES</b></div>
     <div id="prim" class="sliders"></div>
-  </div>
-  <div class="panel" id="pCurves">
-    <div class="phead"><b>CURVES</b>
+    <div class="phead sec"><b>CURVES</b>
       <span id="curveTabs">
         <button data-c="m" class="on">Y</button><button data-c="r">R</button><button data-c="g">G</button><button data-c="b">B</button>
       </span>
       <button id="curveReset">Reset</button>
     </div>
-    <canvas id="curve" width="260" height="260"></canvas>
+    <canvas id="curve" width="362" height="230"></canvas>
     <small class="hint">Click to add a point / drag to move / double-click to remove</small>
-  </div>
-  <div class="panel" id="pFx">
-    <div class="phead"><b>POST PROCESS</b></div>
-    <div id="fx" class="sliders"></div>
-  </div>
-</section>
-</div>
+  </aside>
 </div>
 
 <svg id="defs" width="0" height="0" aria-hidden="true" focusable="false">

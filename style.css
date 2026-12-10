@@ -34,12 +34,10 @@ h1 span { color: var(--tx); font-weight: 400; }
 #splitPos { width: 80px; }
 
 #work { flex: 1 1 0; min-height: 0; display: flex; gap: 1px; background: #000; }
-#rightCol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-main { flex: 1 1 0; min-height: 0; display: flex; gap: 1px; background: #000; }
 #viewCol { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #0c0c0d; }
 #transport { display: flex; gap: 6px; align-items: center; padding: 6px 10px; background: var(--panel); border-top: 1px solid #000; flex-wrap: wrap; }
 #tc { font: 13px/1 ui-monospace, Consolas, monospace; min-width: 88px; text-align: center; color: #fff; }
-body.big #scopes, body.big #panels { display: none; }
+body.big .side { display: none; }
 body.big #viewer { padding: 0; }
 dialog { background: var(--panel); color: var(--tx); border: 1px solid var(--line); border-radius: 8px; padding: 16px; width: min(560px, 92vw); }
 dialog::backdrop { background: #000a; }
@@ -49,7 +47,7 @@ dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12
 dialog .chk { margin: 4px 0; }
 #viewer {
   flex: 1; min-height: 0; min-width: 0; background: #0c0c0d;
-  display: flex; align-items: center; justify-content: center; padding: 10px;
+  display: flex; align-items: center; justify-content: center; padding: 6px;
   container-type: size;
 }
 #stage {
@@ -72,48 +70,42 @@ dialog .chk { margin: 4px 0; }
 #empty p { font-size: 15px; margin: 0; }
 #empty small, .hint { color: var(--dim); }
 
-#scopes { width: 400px; background: var(--panel); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
-#scope { width: 100%; background: #000; border: 1px solid var(--line); image-rendering: auto; }
+.side { flex: 0 0 auto; background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+#wheelsCol { width: 372px; }
+#scopes { width: 384px; }
+.phead.sec { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+#scope { width: 100%; height: 190px; flex: 0 0 auto; background: #000; border: 1px solid var(--line); image-rendering: auto; }
 .hint { margin: 0; font-size: 11px; }
 
-#panels {
-  display: flex; gap: 1px; background: #000; border-top: 1px solid #000;
-  overflow-x: auto; flex: 0 0 auto;
-}
-.panel { background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
 .phead { display: flex; align-items: center; gap: 8px; min-height: 24px; }
 .phead b { font-size: 11px; letter-spacing: .08em; color: #fff; }
 .phead small { color: var(--dim); }
 .phead button, .phead select { padding: 2px 8px; margin-left: auto; }
 .phead select + button { margin-left: 0; }
 
-#wheelsCol { width: 372px; flex: 0 0 auto; background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
-#wheels { display: flex; flex-direction: column; gap: 8px; }
-.reg { border-top: 1px solid var(--line); padding-top: 5px; }
-.reghead { display: flex; align-items: center; gap: 5px; min-height: 18px; margin-bottom: 3px; }
+#wheels { display: flex; flex-direction: column; gap: 4px; }
+.reg { border-top: 1px solid var(--line); padding-top: 3px; }
+.reghead { display: flex; align-items: center; gap: 5px; min-height: 16px; margin-bottom: 1px; }
 .reghead b { font-size: 11px; color: #fff; margin-right: auto; }
 .reghead label, .reghead output { color: var(--dim); font-size: 10px; }
 .reghead output { width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
 .reghead input { width: 64px; min-width: 0; }
 .reggrid { display: flex; justify-content: space-between; gap: 6px; }
 .wheel { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 82px; }
-.wheel canvas { width: 78px; height: 78px; cursor: crosshair; touch-action: none; border-radius: 50%; }
+.wheel canvas { width: 76px; height: 76px; cursor: crosshair; touch-action: none; border-radius: 50%; }
 .wheel span { color: var(--dim); font-size: 10px; white-space: nowrap; }
 .wheel input { width: 100%; min-width: 0; }
-body.big #wheelsCol { display: none; }
 
-#pPrim, #pFx { flex: 1 1 250px; min-width: 250px; }
 .sliders { display: grid; grid-template-columns: auto 1fr 44px; gap: 3px 8px; align-items: center; }
 .sliders label { color: var(--dim); white-space: nowrap; cursor: default; }
 .sliders output { text-align: right; font-variant-numeric: tabular-nums; color: var(--tx); }
 .sliders select { grid-column: 2 / 4; padding: 2px 6px; }
 input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width: 60px; }
 
-#pCurves { flex: 0 0 auto; }
 #curveTabs { display: flex; gap: 2px; margin-left: auto; }
 #curveTabs button { padding: 1px 8px; margin: 0; }
 #curveTabs + button { margin-left: 0; }
-#curve { width: 260px; height: 260px; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
+#curve { width: 100%; height: 230px; flex: 0 0 auto; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
 
 #toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
@@ -125,11 +117,8 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 
 @media (max-width: 900px) {
   body { overflow: auto; }
-  #work { flex-direction: column-reverse; flex: 0 0 auto; }
-  main { flex-direction: column; flex: 0 0 auto; }
+  #work { flex-direction: column; flex: 0 0 auto; }
+  #viewCol { flex: 0 0 auto; order: -1; }
   #viewer { height: 56vw; flex: 0 0 auto; }
-  #viewCol { flex: 0 0 auto; }
-  #scopes { width: 100%; }
-  #wheelsCol { width: 100%; }
-  #panels { flex-wrap: wrap; }
+  .side { width: 100% !important; overflow: visible; }
 }
