@@ -452,7 +452,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
       state, split, splitPos, big: document.body.classList.contains('big'),
-      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash,
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
   if (now === true) write(); else sessTimer = setTimeout(write, 400);
@@ -846,7 +846,8 @@ keepBar.addEventListener('click', async e => {
       k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
     } else {
       $('#look').selectedIndex = 0; applyState(k.state); activeKeep = k.id;
-      if (act === 'video' && k.video) loadVideo({ id: k.video.id, start: k.video.start || 0 });
+      // Keep に紐づく動画へ切り替える (URL 欄とアドレスバーにも反映)。同じ動画を再生中なら読み込み直さない
+      if (k.video && (act === 'video' || ($('#keepVideo').checked && (!video || video.id !== k.video.id)))) loadVideo({ id: k.video.id, start: k.video.start || 0 });
       for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
     }
   } catch (err) { console.error(err); toast('Keep operation failed'); }
@@ -866,6 +867,7 @@ syncUI(); drawScopeIdle(); render();
   if (s) {
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
+    if (typeof s.keepVideo === 'boolean') $('#keepVideo').checked = s.keepVideo;
   }
   const p = new URLSearchParams(location.hash.slice(1));
   // URL に動画/グレードがあり、それが前回自分で書いたものと違えば共有リンクとして優先。それ以外は IndexedDB から復元
@@ -883,4 +885,5 @@ addEventListener('hashchange', loadHash);
 setInterval(saveSession, 5000); // 再生位置を定期保存
 addEventListener('pagehide', () => saveSession(true));
 $('#fps').addEventListener('change', () => saveSession());
+$('#keepVideo').addEventListener('change', () => saveSession());
 $('#scopeMode').addEventListener('change', () => saveSession());
