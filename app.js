@@ -241,7 +241,7 @@ function render() {
   const bar = (!bypass && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
   $('#barT').style.height = $('#barB').style.height = bar + '%';
   const wipe = $('#wipe'); wipe.style.display = split && !bypass ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
-  markTabs(); saveHash(); saveSession();
+  saveHash(); saveSession();
 }
 setInterval(() => { // グレインを動かす
   if (state.grain <= 0 || bypass || document.hidden) return;
@@ -278,31 +278,10 @@ mkSliders($('#regRange'), REG);
 }
 
 /* ---------- color wheels ---------- */
-let curReg = 'g'; // g = Global, s/m/h = 輝度レンジ別
-const wsrc = () => curReg === 'g' ? state.wheels : state.regions[curReg];
-const regCtl = {};
-for (const [k, label] of [['sat', 'Saturation'], ['contrast', 'Contrast']]) {
-  const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
-  l.textContent = label; i.type = 'range'; i.min = 0; i.max = 2; i.step = 0.01;
-  const set = v => { i.value = v; o.textContent = (+v).toFixed(2); };
-  i.addEventListener('input', () => { state.regions[curReg][k] = +i.value; set(i.value); update(); });
-  const reset = () => { state.regions[curReg][k] = 1; set(1); update(); };
-  i.addEventListener('dblclick', reset); l.addEventListener('dblclick', reset);
-  $('#regSC').append(l, i, o); regCtl[k] = { set };
-}
-function markTabs() {
-  for (const b of $('#regTabs').children) {
-    const r = b.dataset.r;
-    b.classList.toggle('mod', r === 'g' ? !WKEYS.every(k => state.wheels[k].every(v => v === 0)) : !regNeutral(state.regions[r]));
-  }
-}
-function syncRegion() {
-  for (const k in wheelDraw) wheelDraw[k]();
-  $('#regSC').style.visibility = curReg === 'g' ? 'hidden' : '';
-  if (curReg !== 'g') { regCtl.sat.set(state.regions[curReg].sat); regCtl.contrast.set(state.regions[curReg].contrast); }
-  for (const b of $('#regTabs').children) b.classList.toggle('on', b.dataset.r === curReg);
-}
-$('#regTabs').addEventListener('click', e => { const r = e.target.dataset.r; if (r) { curReg = r; syncRegion(); } });
+// Global + 輝度レンジ別 (Shadows / Midtones / Highlights) の 4 領域を同時に並べる
+const REGIONS = [['g', 'Global'], ['s', 'Shadows'], ['m', 'Midtones'], ['h', 'Highlights']];
+const regSrc = r => r === 'g' ? state.wheels : state.regions[r];
+const regSync = [];
 const WR = 60; // 論理半径 (px)
 const wheelBg = (() => {
   const c = document.createElement('canvas'); c.width = c.height = WR * 4;
@@ -317,15 +296,29 @@ const wheelBg = (() => {
   x.putImageData(im, 0, 0); return c;
 })();
 const wheelDraw = {};
-for (const [k, label] of WHEELS) {
+for (const [rk, rname] of REGIONS) {
+ const sec = document.createElement('div'), head = document.createElement('div'), grid = document.createElement('div');
+ sec.className = 'reg'; head.className = 'reghead'; grid.className = 'reggrid';
+ const nm = document.createElement('b'); nm.textContent = rname; head.append(nm);
+ if (rk !== 'g') for (const [q, ql] of [['sat', 'Sat'], ['contrast', 'Con']]) { // 領域別の彩度 / コントラスト
+   const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
+   l.textContent = ql; i.type = 'range'; i.min = 0; i.max = 2; i.step = 0.01;
+   l.title = i.title = `${rname} ${q === 'sat' ? 'saturation' : 'contrast'} (double-click to reset)`;
+   const set = v => { i.value = v; o.textContent = (+v).toFixed(2); };
+   i.addEventListener('input', () => { state.regions[rk][q] = +i.value; set(i.value); update(); });
+   i.addEventListener('dblclick', () => { state.regions[rk][q] = 1; set(1); update(); });
+   head.append(l, i, o); regSync.push(() => set(state.regions[rk][q]));
+ }
+ sec.append(head, grid); $('#wheels').append(sec);
+ for (const [k, label] of WHEELS) {
   const box = document.createElement('div'); box.className = 'wheel';
   const cv = document.createElement('canvas'); cv.width = cv.height = WR * 4;
   const m = document.createElement('input'); m.type = 'range'; m.min = -1; m.max = 1; m.step = 0.005;
   const cap = document.createElement('span');
-  box.append(cv, m, cap); $('#wheels').append(box);
+  box.append(cv, m, cap); grid.append(box);
   const g = cv.getContext('2d');
   const draw = () => {
-    const w = wsrc()[k], R = WR * 2;
+    const w = regSrc(rk)[k], R = WR * 2;
     g.clearRect(0, 0, cv.width, cv.height); g.drawImage(wheelBg, 0, 0);
     g.strokeStyle = '#fff3'; g.lineWidth = 1; g.beginPath(); g.moveTo(R, 14); g.lineTo(R, cv.height - 14); g.moveTo(14, R); g.lineTo(cv.width - 14, R); g.stroke();
     const px = R + w[0] * R * 0.86, py = R + w[1] * R * 0.86;
@@ -333,18 +326,19 @@ for (const [k, label] of WHEELS) {
     g.fillStyle = '#000a'; g.fill();
     m.value = w[2]; cap.textContent = `${label}  ${w[2] >= 0 ? '+' : ''}${w[2].toFixed(2)}`;
   };
-  wheelDraw[k] = draw;
+  wheelDraw[rk + k] = draw;
   const setXY = e => {
     const r = cv.getBoundingClientRect();
     let x = ((e.clientX - r.left) / r.width * 2 - 1) / 0.86, y = ((e.clientY - r.top) / r.height * 2 - 1) / 0.86;
     const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
-    wsrc()[k][0] = x; wsrc()[k][1] = y; draw(); update();
+    regSrc(rk)[k][0] = x; regSrc(rk)[k][1] = y; draw(); update();
   };
   cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); setXY(e); });
   cv.addEventListener('pointermove', e => { if (cv.hasPointerCapture(e.pointerId)) setXY(e); });
-  cv.addEventListener('dblclick', () => { wsrc()[k][0] = wsrc()[k][1] = 0; draw(); update(); });
-  m.addEventListener('input', () => { wsrc()[k][2] = +m.value; draw(); update(); });
-  m.addEventListener('dblclick', () => { wsrc()[k][2] = 0; draw(); update(); });
+  cv.addEventListener('dblclick', () => { regSrc(rk)[k][0] = regSrc(rk)[k][1] = 0; draw(); update(); });
+  m.addEventListener('input', () => { regSrc(rk)[k][2] = +m.value; draw(); update(); });
+  m.addEventListener('dblclick', () => { regSrc(rk)[k][2] = 0; draw(); update(); });
+}
 }
 
 /* ---------- curves ---------- */
@@ -400,7 +394,8 @@ $('#curveReset').addEventListener('click', () => { state.curves[curveCh] = [[0, 
 /* ---------- state I/O ---------- */
 function syncUI() {
   for (const k in ctrls) ctrls[k].set(state[k]);
-  syncRegion();
+  for (const k in wheelDraw) wheelDraw[k]();
+  regSync.forEach(f => f());
   drawCurve();
 }
 function applyState(o) {

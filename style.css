@@ -33,6 +33,8 @@ h1 span { color: var(--tx); font-weight: 400; }
 .chk { display: flex; align-items: center; gap: 4px; color: var(--dim); }
 #splitPos { width: 80px; }
 
+#work { flex: 1 1 0; min-height: 0; display: flex; gap: 1px; background: #000; }
+#rightCol { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 main { flex: 1 1 0; min-height: 0; display: flex; gap: 1px; background: #000; }
 #viewCol { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #0c0c0d; }
 #transport { display: flex; gap: 6px; align-items: center; padding: 6px 10px; background: var(--panel); border-top: 1px solid #000; flex-wrap: wrap; }
@@ -85,12 +87,20 @@ dialog .chk { margin: 4px 0; }
 .phead button, .phead select { padding: 2px 8px; margin-left: auto; }
 .phead select + button { margin-left: 0; }
 
-#pWheels { flex: 0 0 auto; }
-#wheels { display: flex; gap: 12px; }
-.wheel { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 124px; }
-.wheel canvas { width: 120px; height: 120px; cursor: crosshair; touch-action: none; border-radius: 50%; }
-.wheel span { color: var(--dim); font-size: 11px; }
-.wheel input { width: 100%; }
+#wheelsCol { width: 372px; flex: 0 0 auto; background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; overflow-y: auto; }
+#wheels { display: flex; flex-direction: column; gap: 8px; }
+.reg { border-top: 1px solid var(--line); padding-top: 5px; }
+.reghead { display: flex; align-items: center; gap: 5px; min-height: 18px; margin-bottom: 3px; }
+.reghead b { font-size: 11px; color: #fff; margin-right: auto; }
+.reghead label, .reghead output { color: var(--dim); font-size: 10px; }
+.reghead output { width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
+.reghead input { width: 64px; min-width: 0; }
+.reggrid { display: flex; justify-content: space-between; gap: 6px; }
+.wheel { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 82px; }
+.wheel canvas { width: 78px; height: 78px; cursor: crosshair; touch-action: none; border-radius: 50%; }
+.wheel span { color: var(--dim); font-size: 10px; white-space: nowrap; }
+.wheel input { width: 100%; min-width: 0; }
+body.big #wheelsCol { display: none; }
 
 #pPrim, #pFx { flex: 1 1 250px; min-width: 250px; }
 .sliders { display: grid; grid-template-columns: auto 1fr 44px; gap: 3px 8px; align-items: center; }
@@ -100,11 +110,7 @@ dialog .chk { margin: 4px 0; }
 input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width: 60px; }
 
 #pCurves { flex: 0 0 auto; }
-#curveTabs, #regTabs { display: flex; gap: 2px; margin-left: auto; }
-#regTabs button { padding: 1px 8px; margin: 0; position: relative; }
-#regTabs button.mod::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: #5ad36a; }
-.regrow { display: flex; gap: 16px; }
-.regrow .sliders { flex: 1; }
+#curveTabs { display: flex; gap: 2px; margin-left: auto; }
 #curveTabs button { padding: 1px 8px; margin: 0; }
 #curveTabs + button { margin-left: 0; }
 #curve { width: 260px; height: 260px; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
@@ -119,9 +125,11 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 
 @media (max-width: 900px) {
   body { overflow: auto; }
+  #work { flex-direction: column-reverse; flex: 0 0 auto; }
   main { flex-direction: column; flex: 0 0 auto; }
   #viewer { height: 56vw; flex: 0 0 auto; }
   #viewCol { flex: 0 0 auto; }
   #scopes { width: 100%; }
+  #wheelsCol { width: 100%; }
   #panels { flex-wrap: wrap; }
 }
