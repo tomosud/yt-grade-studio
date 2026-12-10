@@ -422,15 +422,26 @@ const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_
 const idb = (() => {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('yt-grade-studio', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    const r = indexedDB.open('yt-grade-studio', 2);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+      if (!db.objectStoreNames.contains('keeps')) db.createObjectStore('keeps', { keyPath: 'id', autoIncrement: true });
+    };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
-  const run = (mode, fn) => open().then(db => new Promise((res, rej) => {
-    const q = fn(db.transaction('kv', mode).objectStore('kv'));
+  const run = (mode, fn, store = 'kv') => open().then(db => new Promise((res, rej) => {
+    const q = fn(db.transaction(store, mode).objectStore(store));
     q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
   }));
-  return { get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)) };
+  return {
+    get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)),
+    keeps: {
+      all: () => run('readonly', s => s.getAll(), 'keeps'),
+      put: rec => run('readwrite', s => s.put(rec), 'keeps'), // id なしなら採番され、その id が返る
+      del: id => run('readwrite', s => s.delete(id), 'keeps'),
+    },
+  };
 })();
 let restored = false, sessTimer = 0;
 function saveSession(now) {
@@ -485,17 +496,35 @@ function parseYT(s) {
 let player = null, playerOK = false, apiReady = false, stepT = null, stepAt = 0;
 window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(); };
 { const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.async = true; document.head.append(s); }
+// 最近読み込んだ動画 (20 件) を IndexedDB に覚えておき、URL 欄の横で選べるようにする
+const RECENT_MAX = 20;
+let recent = [];
+function renderRecent() {
+  const s = $('#recent'); s.replaceChildren(new Option(`Recent (${recent.length})`, ''));
+  for (const r of recent) s.add(new Option(r.title || 'youtu.be/' + r.id, r.id));
+  s.disabled = !recent.length;
+}
+function saveRecent() { renderRecent(); idb.set('recent', recent).catch(e => console.warn('IndexedDB write failed', e)); }
+function pushRecent(id) {
+  const old = recent.find(r => r.id === id);
+  recent = [{ id, title: old ? old.title : '' }, ...recent.filter(r => r.id !== id)].slice(0, RECENT_MAX); saveRecent();
+}
+function noteTitle() { // タイトルはプレイヤー API から取れた時点で補う
+  const d = playerOK && player.getVideoData ? player.getVideoData() : null; if (!d || !d.video_id || !d.title) return;
+  const r = recent.find(q => q.id === d.video_id); if (r && r.title !== d.title) { r.title = String(d.title).slice(0, 120); saveRecent(); }
+}
+$('#recent').addEventListener('change', e => { const id = e.target.value; e.target.selectedIndex = 0; if (id) loadVideo({ id, start: 0 }); });
 function attachPlayer() {
   if (!apiReady || player || !video) return;
   try {
     player = new YT.Player(yt, { events: {
-      onReady: () => { playerOK = true; },
-      onStateChange: e => { if (e.data === 1) stepT = null; },
+      onReady: () => { playerOK = true; noteTitle(); },
+      onStateChange: e => { if (e.data === 1) stepT = null; noteTitle(); },
     } });
   } catch (e) { console.warn('YT API attach failed', e); }
 }
 function loadVideo(v) {
-  video = v; stepT = null;
+  video = v; stepT = null; pushRecent(v.id);
   $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
   if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
   else {
@@ -659,7 +688,7 @@ addEventListener('keydown', e => {
 const scopeCv = $('#scope'), sg = scopeCv.getContext('2d');
 const smp = document.createElement('canvas'); smp.width = 256; smp.height = 144;
 const sctx = smp.getContext('2d', { willReadFrequently: true });
-let capVideo = null, capStream = null, scopeTimer = 0;
+let capVideo = null, capStream = null, scopeTimer = 0, capCropped = false;
 function drawScopeIdle() {
   sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
   sg.fillStyle = '#555'; sg.font = '12px sans-serif'; sg.textAlign = 'center';
@@ -673,6 +702,7 @@ async function startScopes() {
   const track = capStream.getVideoTracks()[0];
   let cropped = false;
   try { if (window.CropTarget && track.cropTo) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
+  capCropped = cropped;
   $('#scopeHint').textContent = cropped ? 'Analyzing the player area (graded).' : 'Analyzing the whole shared surface (region cropping is unavailable in this browser; choose "This tab" for best results).';
   capVideo = document.createElement('video'); capVideo.muted = true; capVideo.srcObject = capStream; await capVideo.play();
   track.addEventListener('ended', stopScopes);
@@ -682,7 +712,7 @@ async function startScopes() {
 function stopScopes() {
   clearInterval(scopeTimer); scopeTimer = 0;
   if (capStream) capStream.getTracks().forEach(t => t.stop());
-  capStream = capVideo = null;
+  capStream = capVideo = null; capCropped = false;
   $('#scopeBtn').textContent = 'Start'; $('#scopeBtn').classList.remove('on');
   drawScopeIdle();
 }
@@ -743,11 +773,96 @@ function drawScope() {
   sg.stroke();
 }
 
+/* ---------- keeps: グレードをサムネイル付きで IndexedDB に保存し、クリックで切り替える ---------- */
+const KEEP_MAX = 1000, keepBar = $('#keeps');
+let keeps = [], activeKeep = null, keepURLs = [];
+function loadImg(src) {
+  return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
+}
+async function makeThumb() {
+  const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  let graded = false, im = null;
+  if (capVideo && capCropped && capVideo.readyState >= 2 && !bypass) { x.drawImage(capVideo, 0, 0, W, H); graded = true; } // スコープ用キャプチャ中なら実際の画面 (グレード済み)
+  else if (video) {
+    try { x.drawImage(await loadImg(`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`), 0, 0, W, H); im = x.getImageData(0, 0, W, H); } catch (e) { im = null; }
+  }
+  if (!graded) {
+    if (!im) { // 動画のサムネイルが使えないときはカラーチャート
+      const h = x.createLinearGradient(0, 0, W, 0); ['#f00', '#ff0', '#0f0', '#0ff', '#00f', '#f0f', '#f00'].forEach((col, i) => h.addColorStop(i / 6, col));
+      x.fillStyle = h; x.fillRect(0, 0, W, H);
+      const v = x.createLinearGradient(0, 0, 0, H); v.addColorStop(0, '#fff'); v.addColorStop(0.5, '#fff0'); v.addColorStop(0.5, '#0000'); v.addColorStop(1, '#000');
+      x.fillStyle = v; x.fillRect(0, 0, W, H); im = x.getImageData(0, 0, W, H);
+    }
+    const f = gradeColorFn(), d = im.data, S = state, inner = (1 - S.vigSize) * 0.7;
+    for (let py = 0, i = 0; py < H; py++) for (let px = 0; px < W; px++, i += 4) {
+      const cc = f([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
+      let k = 1;
+      if (S.vig > 0) { const r = Math.hypot((px / W - 0.5) * 2, (py / H - 0.5) * 2) / 1.2; k = 1 - S.vig * clamp01((r - inner) / Math.max(1 - inner, 0.01)); }
+      d[i] = cc[0] * 255 * k; d[i + 1] = cc[1] * 255 * k; d[i + 2] = cc[2] * 255 * k;
+    }
+    x.putImageData(im, 0, 0);
+  }
+  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+}
+function renderKeeps() {
+  keepURLs.forEach(u => URL.revokeObjectURL(u)); keepURLs = [];
+  keepBar.replaceChildren(...keeps.map(k => {
+    const d = document.createElement('div'); d.className = 'keep' + (k.id === activeKeep ? ' on' : ''); d.dataset.id = k.id;
+    d.title = `${k.name}\nClick: apply this grade`;
+    if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
+    const n = document.createElement('span'); n.textContent = k.name; d.append(n);
+    const acts = document.createElement('div'); acts.className = 'acts';
+    for (const [act, txt, tip] of [['video', '\u25B6', 'Also load the video saved with this keep'], ['rename', '\u270E', 'Rename'], ['del', '\u00D7', 'Delete']]) {
+      if (act === 'video' && !k.video) continue;
+      const b = document.createElement('button'); b.dataset.act = act; b.textContent = txt; b.title = tip; acts.append(b);
+    }
+    d.append(acts); return d;
+  }));
+  $('#keepAdd').title = `Keep the current grade with a thumbnail (${keeps.length}/${KEEP_MAX}, stored in this browser)`;
+}
+async function addKeep() {
+  if (keeps.length >= KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some to add more`);
+  try {
+    const rec = {
+      name: '', created: Date.now(), state: JSON.parse(JSON.stringify(state)),
+      video: video ? { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) } : null, thumb: await makeThumb(),
+    };
+    rec.id = await idb.keeps.put(rec); rec.name = 'Keep ' + rec.id; await idb.keeps.put(rec);
+    keeps.unshift(rec); activeKeep = rec.id; renderKeeps(); keepBar.scrollLeft = 0; toast(`Saved "${rec.name}"`);
+  } catch (e) { console.error(e); toast('Could not save the keep'); }
+}
+$('#keepAdd').addEventListener('click', addKeep);
+keepBar.addEventListener('click', async e => {
+  const el = e.target.closest('.keep'); if (!el) return;
+  const k = keeps.find(q => q.id === +el.dataset.id); if (!k) return;
+  const act = e.target.dataset.act;
+  try {
+    if (act === 'del') {
+      if (!confirm(`Delete "${k.name}"? This cannot be undone.`)) return;
+      await idb.keeps.del(k.id); keeps = keeps.filter(q => q !== k); renderKeeps();
+    } else if (act === 'rename') {
+      const n = prompt('Name', k.name); if (!n || !n.trim()) return;
+      k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
+    } else {
+      $('#look').selectedIndex = 0; applyState(k.state); activeKeep = k.id;
+      if (act === 'video' && k.video) loadVideo({ id: k.video.id, start: k.video.start || 0 });
+      for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
+    }
+  } catch (err) { console.error(err); toast('Keep operation failed'); }
+});
+idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => console.warn('IndexedDB keeps read failed', e));
+
 /* ---------- init ---------- */
 syncUI(); drawScopeIdle(); render();
 (async () => {
   let s = null;
-  try { s = await idb.get('session'); } catch (e) { console.warn('IndexedDB read failed', e); }
+  try {
+    s = await idb.get('session');
+    const r = await idb.get('recent');
+    if (Array.isArray(r)) recent = r.filter(q => q && /^[\w-]{11}$/.test(q.id)).slice(0, RECENT_MAX).map(q => ({ id: q.id, title: typeof q.title === 'string' ? q.title : '' }));
+  } catch (e) { console.warn('IndexedDB read failed', e); }
+  renderRecent();
   if (s) {
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;

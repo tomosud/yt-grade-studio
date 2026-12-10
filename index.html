@@ -11,6 +11,7 @@
   <h1>YT <span>Grade Studio</span></h1>
   <form id="urlForm">
     <input id="url" placeholder="Paste a YouTube URL…" autocomplete="off" spellcheck="false">
+    <select id="recent" title="Recently loaded videos (last 20, stored in this browser)"></select>
     <button type="submit" class="primary">Load</button>
   </form>
   <select id="look" title="Look (preset)"></select>
@@ -64,6 +65,10 @@
     </select>
     <output id="tc">--:--.--</output>
     <small class="hint">Match this to the video frame rate for frame stepping</small>
+  </div>
+  <div id="keepWrap">
+    <button id="keepAdd" class="primary">+ Keep</button>
+    <div id="keeps"></div>
   </div>
   </section>
 
