@@ -8,10 +8,13 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = v => clamp(v, 0, 1);
 const TAU = Math.PI * 2;
 
+const REG0 = () => ({ lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0], offset: [0, 0, 0], sat: 1, contrast: 1 });
 const DEF = () => ({
   exposure: 0, contrast: 1, pivot: 0.435, sat: 1, hue: 0, temp: 0, tint: 0,
   shadows: 0, highlights: 0, filmic: 0,
   wheels: { lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0], offset: [0, 0, 0] }, // [x, y, master]
+  // 輝度レンジ別 (UE の Shadows / Midtones / Highlights 相当)
+  regions: { s: REG0(), m: REG0(), h: REG0() }, shMax: 0.35, hiMin: 0.65,
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
   bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, grain: 0, ca: 0,
   vig: 0, vigSize: 0.5, bars: 0,
@@ -39,6 +42,12 @@ const FX = [
   ['vig', 'Vignette intensity', 0, 1, 0.01],
   ['vigSize', 'Vignette size', 0, 1, 0.01],
 ];
+const REG = [
+  ['shMax', 'Shadows max', 0.05, 0.6, 0.005],
+  ['hiMin', 'Highlights min', 0.4, 0.95, 0.005],
+];
+const WKEYS = ['lift', 'gamma', 'gain', 'offset'];
+const regNeutral = r => WKEYS.every(k => r[k].every(v => v === 0)) && r.sat === 1 && r.contrast === 1;
 const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
 const WHEELS = [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['offset', 'Offset']];
 
@@ -121,6 +130,24 @@ function buildLUTs() {
     return out.join(' ');
   });
 }
+function regionLUT(r) { // 領域別: オフセット/リフト/ガンマ/ゲイン/コントラストのみ
+  const w = WKEYS.map(k => wheelRGB(r[k])), N = 64;
+  return [0, 1, 2].map(c => {
+    const lift = (r.lift[2] + w[0][c]) * 0.25, gam = 2 ** (r.gamma[2] + w[1][c]), gain = 2 ** (r.gain[2] + w[2][c]), off = (r.offset[2] + w[3][c]) * 0.2;
+    const out = new Array(N);
+    for (let i = 0; i < N; i++) {
+      let v = i / (N - 1) * gain + off;
+      v = v + lift * (1 - v);
+      v = Math.max(v, 0) ** (1 / gam);
+      out[i] = +clamp01((v - state.pivot) * r.contrast + state.pivot).toFixed(4);
+    }
+    return out.join(' ');
+  });
+}
+function satMat(s) {
+  const l = [0.2126, 0.7152, 0.0722];
+  return [0, 1, 2].map(i => [0, 1, 2].map(j => ((1 - s) * l[j] + (i === j ? s : 0)).toFixed(4)).join(' ') + ' 0 0').join(' ') + ' 0 0 0 1 0';
+}
 function colorMatrix() { // 彩度 → 色相回転
   const s = state.sat, a = state.hue * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
   const l = [0.2126, 0.7152, 0.0722];
@@ -149,6 +176,25 @@ function buildFilter(splitInFilter) {
   cur = add('feComponentTransfer', `in="${cur}"`,
     `<feFuncR type="table" tableValues="${L[0]}"/><feFuncG type="table" tableValues="${L[1]}"/><feFuncB type="table" tableValues="${L[2]}"/>`);
   if (S.sat !== 1 || S.hue !== 0) cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${colorMatrix()}"`);
+  if (!['s', 'm', 'h'].every(k => regNeutral(S.regions[k]))) {
+    // 輝度からシャドウ/ミッド/ハイライトの重みマスクを作り、領域別にグレーディングした映像を重み付き合成する
+    const funcs = t => ['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${t}"/>`).join('');
+    const lum = add('feColorMatrix', `in="${cur}" type="matrix" values="${'0.2126 0.7152 0.0722 0 0 '.repeat(3)}0 0 0 0 1"`);
+    const ss = (a, b, x) => { const t = clamp01((x - a) / Math.max(b - a, 1e-4)); return t * t * (3 - 2 * t); };
+    const hiMin = Math.max(S.hiMin, S.shMax), ws = x => 1 - ss(0, S.shMax, x), wh = x => ss(hiMin, 1, x);
+    const mask = f => add('feComponentTransfer', `in="${lum}"`, funcs(Array.from({ length: 65 }, (_, i) => clamp01(f(i / 64)).toFixed(4)).join(' ')));
+    const base = cur;
+    const term = (key, f) => {
+      const r = S.regions[key]; let g = base;
+      if (!regNeutral(r)) {
+        const L = regionLUT(r);
+        g = add('feComponentTransfer', `in="${base}"`, `<feFuncR type="table" tableValues="${L[0]}"/><feFuncG type="table" tableValues="${L[1]}"/><feFuncB type="table" tableValues="${L[2]}"/>`);
+        if (r.sat !== 1) g = add('feColorMatrix', `in="${g}" type="matrix" values="${satMat(r.sat)}"`);
+      }
+      return add('feComposite', `in="${g}" in2="${mask(f)}" operator="arithmetic" k1="1" k2="0" k3="0" k4="0"`);
+    };
+    cur = arith(arith(term('s', ws), term('m', x => 1 - ws(x) - wh(x)), 1, 1), term('h', wh), 1, 1);
+  }
   if (S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
     const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
     cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
@@ -195,7 +241,7 @@ function render() {
   const bar = (!bypass && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
   $('#barT').style.height = $('#barB').style.height = bar + '%';
   const wipe = $('#wipe'); wipe.style.display = split && !bypass ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
-  saveHash(); saveSession();
+  markTabs(); saveHash(); saveSession();
 }
 setInterval(() => { // グレインを動かす
   if (state.grain <= 0 || bypass || document.hidden) return;
@@ -221,6 +267,7 @@ function mkSliders(root, defs) {
 }
 mkSliders($('#prim'), PRIM);
 mkSliders($('#fx'), FX);
+mkSliders($('#regRange'), REG);
 {
   const l = document.createElement('label'), s = document.createElement('select');
   l.textContent = 'Letterbox';
@@ -231,6 +278,31 @@ mkSliders($('#fx'), FX);
 }
 
 /* ---------- color wheels ---------- */
+let curReg = 'g'; // g = Global, s/m/h = 輝度レンジ別
+const wsrc = () => curReg === 'g' ? state.wheels : state.regions[curReg];
+const regCtl = {};
+for (const [k, label] of [['sat', 'Saturation'], ['contrast', 'Contrast']]) {
+  const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
+  l.textContent = label; i.type = 'range'; i.min = 0; i.max = 2; i.step = 0.01;
+  const set = v => { i.value = v; o.textContent = (+v).toFixed(2); };
+  i.addEventListener('input', () => { state.regions[curReg][k] = +i.value; set(i.value); update(); });
+  const reset = () => { state.regions[curReg][k] = 1; set(1); update(); };
+  i.addEventListener('dblclick', reset); l.addEventListener('dblclick', reset);
+  $('#regSC').append(l, i, o); regCtl[k] = { set };
+}
+function markTabs() {
+  for (const b of $('#regTabs').children) {
+    const r = b.dataset.r;
+    b.classList.toggle('mod', r === 'g' ? !WKEYS.every(k => state.wheels[k].every(v => v === 0)) : !regNeutral(state.regions[r]));
+  }
+}
+function syncRegion() {
+  for (const k in wheelDraw) wheelDraw[k]();
+  $('#regSC').style.visibility = curReg === 'g' ? 'hidden' : '';
+  if (curReg !== 'g') { regCtl.sat.set(state.regions[curReg].sat); regCtl.contrast.set(state.regions[curReg].contrast); }
+  for (const b of $('#regTabs').children) b.classList.toggle('on', b.dataset.r === curReg);
+}
+$('#regTabs').addEventListener('click', e => { const r = e.target.dataset.r; if (r) { curReg = r; syncRegion(); } });
 const WR = 60; // 論理半径 (px)
 const wheelBg = (() => {
   const c = document.createElement('canvas'); c.width = c.height = WR * 4;
@@ -253,7 +325,7 @@ for (const [k, label] of WHEELS) {
   box.append(cv, m, cap); $('#wheels').append(box);
   const g = cv.getContext('2d');
   const draw = () => {
-    const w = state.wheels[k], R = WR * 2;
+    const w = wsrc()[k], R = WR * 2;
     g.clearRect(0, 0, cv.width, cv.height); g.drawImage(wheelBg, 0, 0);
     g.strokeStyle = '#fff3'; g.lineWidth = 1; g.beginPath(); g.moveTo(R, 14); g.lineTo(R, cv.height - 14); g.moveTo(14, R); g.lineTo(cv.width - 14, R); g.stroke();
     const px = R + w[0] * R * 0.86, py = R + w[1] * R * 0.86;
@@ -266,13 +338,13 @@ for (const [k, label] of WHEELS) {
     const r = cv.getBoundingClientRect();
     let x = ((e.clientX - r.left) / r.width * 2 - 1) / 0.86, y = ((e.clientY - r.top) / r.height * 2 - 1) / 0.86;
     const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
-    state.wheels[k][0] = x; state.wheels[k][1] = y; draw(); update();
+    wsrc()[k][0] = x; wsrc()[k][1] = y; draw(); update();
   };
   cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); setXY(e); });
   cv.addEventListener('pointermove', e => { if (cv.hasPointerCapture(e.pointerId)) setXY(e); });
-  cv.addEventListener('dblclick', () => { state.wheels[k][0] = state.wheels[k][1] = 0; draw(); update(); });
-  m.addEventListener('input', () => { state.wheels[k][2] = +m.value; draw(); update(); });
-  m.addEventListener('dblclick', () => { state.wheels[k][2] = 0; draw(); update(); });
+  cv.addEventListener('dblclick', () => { wsrc()[k][0] = wsrc()[k][1] = 0; draw(); update(); });
+  m.addEventListener('input', () => { wsrc()[k][2] = +m.value; draw(); update(); });
+  m.addEventListener('dblclick', () => { wsrc()[k][2] = 0; draw(); update(); });
 }
 
 /* ---------- curves ---------- */
@@ -328,7 +400,7 @@ $('#curveReset').addEventListener('click', () => { state.curves[curveCh] = [[0, 
 /* ---------- state I/O ---------- */
 function syncUI() {
   for (const k in ctrls) ctrls[k].set(state[k]);
-  for (const k in wheelDraw) wheelDraw[k]();
+  syncRegion();
   drawCurve();
 }
 function applyState(o) {
@@ -337,9 +409,16 @@ function applyState(o) {
     if (!(k in o)) continue;
     if (k === 'wheels') { for (const w in d.wheels) { const a = o.wheels && o.wheels[w]; if (Array.isArray(a) && a.length === 3 && a.every(num)) d.wheels[w] = a.map(v => clamp(v, -1, 1)); } }
     else if (k === 'curves') { for (const c in d.curves) { const a = o.curves && o.curves[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) d.curves[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } }
+    else if (k === 'regions') {
+      for (const r in d.regions) {
+        const a = o.regions && o.regions[r]; if (!a || typeof a !== 'object') continue;
+        for (const w of WKEYS) if (Array.isArray(a[w]) && a[w].length === 3 && a[w].every(num)) d.regions[r][w] = a[w].map(v => clamp(v, -1, 1));
+        for (const q of ['sat', 'contrast']) if (num(a[q])) d.regions[r][q] = clamp(a[q], 0, 2);
+      }
+    }
     else if (num(o[k])) d[k] = o[k];
   }
-  for (const [k, , min, max] of [...PRIM, ...FX]) d[k] = clamp(d[k], min, max);
+  for (const [k, , min, max] of [...PRIM, ...FX, ...REG]) d[k] = clamp(d[k], min, max);
   state = d; syncUI(); update();
 }
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

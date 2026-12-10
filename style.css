@@ -100,7 +100,11 @@ dialog .chk { margin: 4px 0; }
 input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width: 60px; }
 
 #pCurves { flex: 0 0 auto; }
-#curveTabs { display: flex; gap: 2px; margin-left: auto; }
+#curveTabs, #regTabs { display: flex; gap: 2px; margin-left: auto; }
+#regTabs button { padding: 1px 8px; margin: 0; position: relative; }
+#regTabs button.mod::after { content: ""; position: absolute; top: 2px; right: 2px; width: 5px; height: 5px; border-radius: 50%; background: #5ad36a; }
+.regrow { display: flex; gap: 16px; }
+.regrow .sliders { flex: 1; }
 #curveTabs button { padding: 1px 8px; margin: 0; }
 #curveTabs + button { margin-left: 0; }
 #curve { width: 260px; height: 260px; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
