@@ -18,41 +18,41 @@ const DEF = () => ({
 });
 
 const PRIM = [
-  ['exposure', '露出 (EV)', -2, 2, 0.01],
-  ['contrast', 'コントラスト', 0, 2, 0.01],
-  ['pivot', 'ピボット', 0.1, 0.9, 0.005],
-  ['sat', '彩度', 0, 2, 0.01],
-  ['hue', '色相', -180, 180, 1],
-  ['temp', '色温度', -1, 1, 0.01],
-  ['tint', 'ティント', -1, 1, 0.01],
-  ['shadows', 'シャドウ', -1, 1, 0.01],
-  ['highlights', 'ハイライト', -1, 1, 0.01],
-  ['filmic', 'フィルミック (ACES)', 0, 1, 0.01],
+  ['exposure', 'Exposure (EV)', -2, 2, 0.01],
+  ['contrast', 'Contrast', 0, 2, 0.01],
+  ['pivot', 'Pivot', 0.1, 0.9, 0.005],
+  ['sat', 'Saturation', 0, 2, 0.01],
+  ['hue', 'Hue', -180, 180, 1],
+  ['temp', 'Temperature', -1, 1, 0.01],
+  ['tint', 'Tint', -1, 1, 0.01],
+  ['shadows', 'Shadows', -1, 1, 0.01],
+  ['highlights', 'Highlights', -1, 1, 0.01],
+  ['filmic', 'Filmic (ACES)', 0, 1, 0.01],
 ];
 const FX = [
-  ['bloom', 'ブルーム強度', 0, 1, 0.01],
-  ['bloomTh', 'ブルーム閾値', 0, 0.95, 0.01],
-  ['bloomRad', 'ブルーム半径', 1, 40, 0.5],
-  ['sharpen', 'シャープ / ソフト', -1, 2, 0.01],
-  ['grain', 'フィルムグレイン', 0, 0.5, 0.005],
-  ['ca', '色収差 (px)', 0, 8, 0.1],
-  ['vig', 'ビネット強度', 0, 1, 0.01],
-  ['vigSize', 'ビネット範囲', 0, 1, 0.01],
+  ['bloom', 'Bloom intensity', 0, 1, 0.01],
+  ['bloomTh', 'Bloom threshold', 0, 0.95, 0.01],
+  ['bloomRad', 'Bloom radius', 1, 40, 0.5],
+  ['sharpen', 'Sharpen / Soften', -1, 2, 0.01],
+  ['grain', 'Film grain', 0, 0.5, 0.005],
+  ['ca', 'Chromatic aberr. (px)', 0, 8, 0.1],
+  ['vig', 'Vignette intensity', 0, 1, 0.01],
+  ['vigSize', 'Vignette size', 0, 1, 0.01],
 ];
-const BARS = [[0, 'なし'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 シネスコ'], [2.76, '2.76:1']];
-const WHEELS = [['lift', 'リフト'], ['gamma', 'ガンマ'], ['gain', 'ゲイン'], ['offset', 'オフセット']];
+const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
+const WHEELS = [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['offset', 'Offset']];
 
 const pol = (deg, m) => [Math.cos(deg * Math.PI / 180) * m, Math.sin(deg * Math.PI / 180) * m]; // 0°=赤, 30°=橙, 210°=ティール
 const LOOKS = {
-  'ルックを選択…': null,
-  'ティール & オレンジ': { contrast: 1.15, sat: 1.15, wheels: { lift: [...pol(210, 0.3), 0], gamma: [0, 0, 0], gain: [...pol(30, 0.22), 0], offset: [0, 0, 0] } },
-  'シネマティック (UE風)': { filmic: 0.8, exposure: 0.1, bloom: 0.3, bloomTh: 0.65, vig: 0.4, ca: 1.2, grain: 0.06, bars: 2.39 },
-  'ブリーチバイパス': { sat: 0.5, contrast: 1.35, filmic: 0.3, grain: 0.05 },
-  'ヴィンテージ': { sat: 0.8, temp: 0.3, grain: 0.12, vig: 0.4, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
-  'ノワール (白黒)': { sat: 0, contrast: 1.4, grain: 0.1, vig: 0.5, filmic: 0.3 },
-  'デイ・フォー・ナイト': { exposure: -0.9, temp: -0.6, sat: 0.6, contrast: 1.2, vig: 0.4 },
-  'サイバーパンク': { tint: 0.35, temp: -0.3, sat: 1.4, contrast: 1.1, bloom: 0.45, bloomTh: 0.55, ca: 2, wheels: { lift: [...pol(240, 0.25), 0], gamma: [0, 0, 0], gain: [...pol(330, 0.15), 0], offset: [0, 0, 0] } },
-  'ウォーム・サンセット': { temp: 0.45, tint: 0.1, sat: 1.15, highlights: -0.3, bloom: 0.2, wheels: { lift: [0, 0, 0], gamma: [...pol(25, 0.12), 0], gain: [0, 0, 0], offset: [0, 0, 0] } },
+  'Select a look…': null,
+  'Teal & Orange': { contrast: 1.15, sat: 1.15, wheels: { lift: [...pol(210, 0.3), 0], gamma: [0, 0, 0], gain: [...pol(30, 0.22), 0], offset: [0, 0, 0] } },
+  'Cinematic (UE-style)': { filmic: 0.8, exposure: 0.1, bloom: 0.3, bloomTh: 0.65, vig: 0.4, ca: 1.2, grain: 0.06, bars: 2.39 },
+  'Bleach Bypass': { sat: 0.5, contrast: 1.35, filmic: 0.3, grain: 0.05 },
+  'Vintage': { sat: 0.8, temp: 0.3, grain: 0.12, vig: 0.4, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
+  'Noir (B&W)': { sat: 0, contrast: 1.4, grain: 0.1, vig: 0.5, filmic: 0.3 },
+  'Day for Night': { exposure: -0.9, temp: -0.6, sat: 0.6, contrast: 1.2, vig: 0.4 },
+  'Cyberpunk': { tint: 0.35, temp: -0.3, sat: 1.4, contrast: 1.1, bloom: 0.45, bloomTh: 0.55, ca: 2, wheels: { lift: [...pol(240, 0.25), 0], gamma: [0, 0, 0], gain: [...pol(330, 0.15), 0], offset: [0, 0, 0] } },
+  'Warm Sunset': { temp: 0.45, tint: 0.1, sat: 1.15, highlights: -0.3, bloom: 0.2, wheels: { lift: [0, 0, 0], gamma: [...pol(25, 0.12), 0], gain: [0, 0, 0], offset: [0, 0, 0] } },
 };
 
 let state = DEF();
@@ -214,7 +214,7 @@ function mkSliders(root, defs) {
     i.addEventListener('input', () => { state[k] = +i.value; show(); update(); });
     const reset = () => { state[k] = DEF()[k]; i.value = state[k]; show(); update(); };
     i.addEventListener('dblclick', reset); l.addEventListener('dblclick', reset);
-    l.title = 'ダブルクリックでリセット';
+    l.title = 'Double-click to reset';
     root.append(l, i, o);
     ctrls[k] = { set: v => { i.value = v; show(); } };
   }
@@ -223,7 +223,7 @@ mkSliders($('#prim'), PRIM);
 mkSliders($('#fx'), FX);
 {
   const l = document.createElement('label'), s = document.createElement('select');
-  l.textContent = 'レターボックス';
+  l.textContent = 'Letterbox';
   for (const [v, t] of BARS) s.add(new Option(t, v));
   s.addEventListener('change', () => { state.bars = +s.value; update(); });
   $('#fx').append(l, s);
@@ -437,7 +437,7 @@ function curTime() {
   const t = player.getCurrentTime(); return Number.isFinite(t) ? t : null;
 }
 function stepFrame(dir) {
-  if (!playerOK) return toast('プレイヤーの準備ができていません');
+  if (!playerOK) return toast('The player is not ready yet');
   const fps = +$('#fps').value;
   player.pauseVideo();
   const t = Math.max(0, (curTime() || 0) + dir / fps);
@@ -445,7 +445,7 @@ function stepFrame(dir) {
   player.seekTo(t, true);
 }
 function togglePlay() {
-  if (!playerOK) return toast('プレイヤーの準備ができていません');
+  if (!playerOK) return toast('The player is not ready yet');
   player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
 }
 $('#stepB').addEventListener('click', () => stepFrame(-1));
@@ -459,7 +459,7 @@ setInterval(() => {
 $('#urlForm').addEventListener('submit', e => {
   e.preventDefault();
   const v = parseYT($('#url').value);
-  if (!v) return toast('YouTube の URL として認識できませんでした');
+  if (!v) return toast('That does not look like a YouTube URL');
   loadVideo(v);
 });
 
@@ -473,7 +473,7 @@ $('#bypass').addEventListener('click', () => setBypass(!bypass));
 $('#split').addEventListener('change', e => { split = e.target.checked; update(); });
 $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (!split) { split = $('#split').checked = true; } update(); });
 $('#reset').addEventListener('click', () => { $('#look').selectedIndex = 0; applyState({}); });
-$('#fs').addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => toast('全画面にできませんでした')); });
+$('#fs').addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => toast('Could not enter fullscreen')); });
 function setBig(b) { document.body.classList.toggle('big', b); $('#big').classList.toggle('on', b); update(); }
 $('#big').addEventListener('click', () => setBig(!document.body.classList.contains('big')));
 function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本の URL に組み立てる
@@ -489,7 +489,7 @@ function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本�
 }
 const refreshShare = () => { $('#shareUrl').value = shareURL(); };
 $('#share').addEventListener('click', () => {
-  if (!video) toast('動画が未読み込みのため、グレード設定のみのリンクになります');
+  if (!video) toast('No video loaded: the link will contain the grade only');
   $('#shareBig').checked = document.body.classList.contains('big');
   refreshShare(); $('#shareDlg').showModal(); $('#shareUrl').select();
 });
@@ -498,8 +498,8 @@ $('#shareBig').addEventListener('change', refreshShare);
 $('#shareClose').addEventListener('click', () => $('#shareDlg').close());
 $('#shareCopy').addEventListener('click', () => {
   navigator.clipboard.writeText($('#shareUrl').value).then(
-    () => { toast('共有リンクをコピーしました'); $('#shareDlg').close(); },
-    () => { $('#shareUrl').select(); toast('コピーできませんでした。選択された URL を手動でコピーしてください'); });
+    () => { toast('Share link copied'); $('#shareDlg').close(); },
+    () => { $('#shareUrl').select(); toast('Copy failed. Please copy the selected URL manually'); });
 });
 $('#export').addEventListener('click', () => {
   const a = document.createElement('a');
@@ -509,7 +509,7 @@ $('#export').addEventListener('click', () => {
 $('#import').addEventListener('click', () => $('#file').click());
 $('#file').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { applyState(JSON.parse(await f.text())); toast('グレードを読み込みました'); } catch (err) { toast('JSON を読み込めませんでした'); }
+  try { applyState(JSON.parse(await f.text())); toast('Grade loaded'); } catch (err) { toast('Could not read that JSON file'); }
   e.target.value = '';
 });
 addEventListener('keydown', e => {
@@ -530,27 +530,27 @@ let capVideo = null, capStream = null, scopeTimer = 0;
 function drawScopeIdle() {
   sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
   sg.fillStyle = '#555'; sg.font = '12px sans-serif'; sg.textAlign = 'center';
-  sg.fillText('スコープ停止中', scopeCv.width / 2, scopeCv.height / 2);
+  sg.fillText('Scopes stopped', scopeCv.width / 2, scopeCv.height / 2);
 }
 async function startScopes() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('このブラウザは画面キャプチャに対応していません');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('This browser does not support screen capture');
   try {
     capStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
-  } catch (e) { return toast('キャプチャが許可されませんでした'); }
+  } catch (e) { return toast('Capture was not allowed'); }
   const track = capStream.getVideoTracks()[0];
   let cropped = false;
   try { if (window.CropTarget && track.cropTo) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
-  $('#scopeHint').textContent = cropped ? 'プレイヤー領域 (グレーディング後) を解析中。' : '共有した画面全体を解析中 (このブラウザでは領域の切り抜きが使えません。「このタブ」を選ぶと精度が上がります)。';
+  $('#scopeHint').textContent = cropped ? 'Analyzing the player area (graded).' : 'Analyzing the whole shared surface (region cropping is unavailable in this browser; choose "This tab" for best results).';
   capVideo = document.createElement('video'); capVideo.muted = true; capVideo.srcObject = capStream; await capVideo.play();
   track.addEventListener('ended', stopScopes);
-  $('#scopeBtn').textContent = '停止'; $('#scopeBtn').classList.add('on');
+  $('#scopeBtn').textContent = 'Stop'; $('#scopeBtn').classList.add('on');
   scopeTimer = setInterval(drawScope, 66);
 }
 function stopScopes() {
   clearInterval(scopeTimer); scopeTimer = 0;
   if (capStream) capStream.getTracks().forEach(t => t.stop());
   capStream = capVideo = null;
-  $('#scopeBtn').textContent = '開始'; $('#scopeBtn').classList.remove('on');
+  $('#scopeBtn').textContent = 'Start'; $('#scopeBtn').classList.remove('on');
   drawScopeIdle();
 }
 $('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startScopes());

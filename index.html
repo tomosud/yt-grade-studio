@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,19 +10,19 @@
 <header>
   <h1>YT <span>Grade Studio</span></h1>
   <form id="urlForm">
-    <input id="url" placeholder="YouTube の URL を貼り付け…" autocomplete="off" spellcheck="false">
-    <button type="submit" class="primary">読み込み</button>
+    <input id="url" placeholder="Paste a YouTube URL…" autocomplete="off" spellcheck="false">
+    <button type="submit" class="primary">Load</button>
   </form>
-  <select id="look" title="ルック (プリセット)"></select>
-  <button id="bypass" title="グレーディングを一時的に無効化 (B)">バイパス</button>
-  <label class="chk" title="左:元映像 / 右:グレーディング後"><input type="checkbox" id="split">スプリット
+  <select id="look" title="Look (preset)"></select>
+  <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
+  <label class="chk" title="Left: original / Right: graded"><input type="checkbox" id="split">Split
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
-  <button id="big" title="パネルを隠して映像を大きく表示 (T)">拡大表示</button>
-  <button id="fs">全画面</button>
-  <button id="reset">リセット</button>
-  <button id="share">共有リンク</button>
-  <button id="export">保存</button>
-  <button id="import">開く</button>
+  <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
+  <button id="fs">Fullscreen</button>
+  <button id="reset">Reset</button>
+  <button id="share">Share</button>
+  <button id="export">Save</button>
+  <button id="import">Open</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
 
@@ -32,69 +32,69 @@
     <div id="stage">
       <iframe id="yt" title="YouTube player"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
-        allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe>
+        referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <div id="gradeOv" class="ov"></div>
       <div id="vig" class="ov"></div>
       <div id="barT" class="ov bar"></div>
       <div id="barB" class="ov bar"></div>
       <div id="wipe" class="ov"></div>
       <div id="empty">
-        <p>YouTube の URL を上の欄に貼り付けて「読み込み」</p>
-        <small>動画はダウンロードせず、YouTube 公式プレイヤーのストリーミングにリアルタイムでグレーディングをかけます</small>
+        <p>Paste a YouTube URL above and press Load</p>
+        <small>Nothing is downloaded: the grade is applied in real time on top of the official YouTube player stream</small>
       </div>
     </div>
   </div>
   <div id="transport">
-    <button id="stepB" title="1 コマ戻る ( , )">◀ コマ</button>
-    <button id="playBtn" title="再生 / 一時停止 (K)">▶ / ❚❚</button>
-    <button id="stepF" title="1 コマ進む ( . )">コマ ▶</button>
-    <select id="fps" title="コマ送りの基準フレームレート">
+    <button id="stepB" title="Step back one frame ( , )">◀ Frame</button>
+    <button id="playBtn" title="Play / Pause (K)">▶ / ❚❚</button>
+    <button id="stepF" title="Step forward one frame ( . )">Frame ▶</button>
+    <select id="fps" title="Frame rate used for frame stepping">
       <option value="23.976">23.976 fps</option><option value="24">24 fps</option><option value="25">25 fps</option>
       <option value="29.97">29.97 fps</option><option value="30" selected>30 fps</option><option value="50">50 fps</option>
       <option value="59.94">59.94 fps</option><option value="60">60 fps</option>
     </select>
     <output id="tc">--:--.--</output>
-    <small class="hint">コマ送りは動画のフレームレートに合わせて選択</small>
+    <small class="hint">Match this to the video frame rate for frame stepping</small>
   </div>
   </section>
 
   <aside id="scopes">
     <div class="phead">
-      <b>スコープ</b>
+      <b>SCOPES</b>
       <select id="scopeMode">
-        <option value="parade">RGB パレード</option>
-        <option value="wave">波形 (輝度)</option>
-        <option value="vector">ベクトルスコープ</option>
-        <option value="hist">ヒストグラム</option>
+        <option value="parade">RGB Parade</option>
+        <option value="wave">Waveform (Luma)</option>
+        <option value="vector">Vectorscope</option>
+        <option value="hist">Histogram</option>
       </select>
-      <button id="scopeBtn">開始</button>
+      <button id="scopeBtn">Start</button>
     </div>
     <canvas id="scope" width="384" height="256"></canvas>
-    <p class="hint" id="scopeHint">「開始」を押して<b>このタブ</b>の共有を許可すると、グレーディング後の映像を解析します（Chrome / Edge）。映像はブラウザ内でのみ処理されます。</p>
+    <p class="hint" id="scopeHint">Press Start and allow sharing of <b>this tab</b> to analyze the graded picture (Chrome / Edge). Frames are processed only inside your browser.</p>
   </aside>
 </main>
 
 <section id="panels">
   <div class="panel" id="pWheels">
-    <div class="phead"><b>カラーホイール</b><small>ダブルクリックでリセット</small></div>
+    <div class="phead"><b>COLOR WHEELS</b><small>Double-click to reset</small></div>
     <div id="wheels"></div>
   </div>
   <div class="panel" id="pPrim">
-    <div class="phead"><b>プライマリー</b></div>
+    <div class="phead"><b>PRIMARIES</b></div>
     <div id="prim" class="sliders"></div>
   </div>
   <div class="panel" id="pCurves">
-    <div class="phead"><b>カーブ</b>
+    <div class="phead"><b>CURVES</b>
       <span id="curveTabs">
         <button data-c="m" class="on">Y</button><button data-c="r">R</button><button data-c="g">G</button><button data-c="b">B</button>
       </span>
-      <button id="curveReset">リセット</button>
+      <button id="curveReset">Reset</button>
     </div>
     <canvas id="curve" width="260" height="260"></canvas>
-    <small class="hint">クリックで点を追加 / ドラッグで移動 / ダブルクリックで削除</small>
+    <small class="hint">Click to add a point / drag to move / double-click to remove</small>
   </div>
   <div class="panel" id="pFx">
-    <div class="phead"><b>ポストプロセス</b></div>
+    <div class="phead"><b>POST PROCESS</b></div>
     <div id="fx" class="sliders"></div>
   </div>
 </section>
@@ -104,12 +104,12 @@
   <filter id="grade1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
 </svg>
 <dialog id="shareDlg">
-  <h3>共有リンク</h3>
-  <p class="hint">動画とグレード設定を含む URL です。開くと同じ見た目で再生されます。</p>
+  <h3>Share link</h3>
+  <p class="hint">This URL contains the video and the grade. Opening it reproduces the same look.</p>
   <input id="shareUrl" readonly>
-  <label class="chk"><input type="checkbox" id="shareT" checked>現在の再生位置から開始</label>
-  <label class="chk"><input type="checkbox" id="shareBig">拡大表示で開く</label>
-  <div class="row"><button id="shareCopy" class="primary">コピー</button><button id="shareClose">閉じる</button></div>
+  <label class="chk"><input type="checkbox" id="shareT" checked>Start at the current playback position</label>
+  <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
+  <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
 </dialog>
 <div id="toast"></div>
 <script src="app.js"></script>
