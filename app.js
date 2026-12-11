@@ -50,7 +50,9 @@ const REG = [
   ['hiMin', 'Highlights min', 0.4, 0.95, 0.005],
 ];
 const WKEYS = ['lift', 'gamma', 'gain', 'offset'];
-const neutralParams = () => (state.neutral && state.neutral.on && state.neutral.p) ? CL.cmcBlend(state.neutral.p, clamp01(state.neutral.s ?? 1)) : null;
+// 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)
+const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1 }) : null;
+const neutralParams = () => (state.neutral && state.neutral.on) ? neutralEff(state.neutral) : null;
 const regNeutral = r => WKEYS.every(k => r[k].every(v => v === 0)) && r.sat === 1 && r.contrast === 1;
 const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
 const WHEELS = [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['offset', 'Offset']];
@@ -428,7 +430,10 @@ function applyState(o) {
     }
     else if (k === 'neutral') {
       const q = o.neutral, pp = q && CL.cmcValidate(q.p);
-      if (pp) d.neutral = { on: q.on !== false, s: num(q.s) ? clamp01(q.s) : 1, method: q.method === 'stat' ? 'stat' : 'ml', p: pp };
+      if (!pp) continue;
+      const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
+      d.neutral = { on: q.on !== false, method: ['stat', 'none'].includes(q.method) ? q.method : 'ml', p: pp, tone: num(q.tone) ? clamp01(q.tone) : s0, color: num(q.color) ? clamp01(q.color) : s0,
+        wb: gain && ['gray', 'shades', 'white'].includes(q.wb) ? q.wb : 'off', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: gain };
     }
     else if (num(o[k])) d[k] = o[k];
   }
@@ -470,7 +475,7 @@ function saveSession(now) {
     const st = playerOK ? player.getPlayerState() : -1, t = (st === 1 || st === 2 || st === 3) ? curTime() : null;
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
-      state, split, splitPos, big: document.body.classList.contains('big'),
+      state, split, splitPos, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
@@ -484,6 +489,7 @@ function saveHash() {
     if (video) { p.set('v', video.id); if (video.start) p.set('t', video.start); }
     if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
     if (document.body.classList.contains('big')) p.set('big', '1');
+    if (document.body.classList.contains('tab-dg')) p.set('tab', 'dg');
     history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
   }, 300);
 }
@@ -491,6 +497,7 @@ function loadHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.get('g')) { try { applyState(JSON.parse(b64d(p.get('g')))); } catch (e) { console.warn('grade parse failed', e); } }
   if (p.has('big')) setBig(p.get('big') === '1');
+  if (typeof setTab === 'function' && restored) setTab(p.get('tab') === 'dg' ? 'dg' : 'grade');
   const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: parseInt(p.get('t')) || 0 });
 }
 
@@ -867,6 +874,7 @@ idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps()
 
 /* ---------- de-grade: 元の映像から素の状態を推定し、素 → 元のルックの LUT を作る ---------- */
 const DG = { frames: [], busy: false, sess: null };
+const REF_EXTRA = ['portrait_a', 'portrait_b', 'portrait_c', 'group', 'kitchen', 'chart', 'street_day', 'street_night', 'living', 'forest', 'beach', 'car_interior']; // 人物などの追加の参照写真 (refs/<name>.jpg)
 const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.append(s); });
@@ -909,13 +917,14 @@ function dgMakeFrame(c) {
   const d = mx.getImageData(0, 0, S, S).data, px = new Float32Array(S * S * 3), chw = new Float32Array(S * S * 3);
   let lum = 0;
   for (let i = 0; i < S * S; i++) for (let k = 0; k < 3; k++) { const v = d[i * 4 + k] / 255; px[i * 3 + k] = v; chw[k * S * S + i] = v; lum += v; }
-  const thumb = document.createElement('canvas'); thumb.width = 224; thumb.height = 126;
-  thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, 224, 126);
+  const thumb = document.createElement('canvas'); thumb.width = 352; thumb.height = 198;
+  thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, 352, 198);
   return { px, chw, thumb, mean: lum / (S * S * 3) };
 }
 async function dgEstimate() {
   const method = $('#dgMethod').value; let p;
-  if (method === 'ml') {
+  if (method === 'none') p = CL.cmcIdentity();
+  else if (method === 'ml') {
     const sess = await dgSession();
     for (const f of DG.frames) if (!f.ml) f.ml = CL.cmcFromParams((await sess.run({ image: new ort.Tensor('float32', f.chw, [1, 3, 224, 224]) })).params.data);
     p = CL.cmcMean(DG.frames.map(f => f.ml));
@@ -925,8 +934,16 @@ async function dgEstimate() {
     p = CL.estimateStat(all);
   }
   p = CL.cmcValidate(p); if (!p) throw new Error('estimate produced invalid parameters');
-  state.neutral = { on: true, s: state.neutral ? state.neutral.s : 1, method, p };
-  dgSync(); update();
+  const o = state.neutral;
+  state.neutral = { on: true, method, p, tone: +$('#dgTone').value, color: +$('#dgColor').value, wb: $('#dgWb').value, wbS: +$('#dgWbS').value, wbGain: o ? o.wbGain : null };
+  dgWb(); dgSync(); update();
+}
+// ホワイトバランスのゲインを、推定器の補正 (いまのトーン / 色味の強さ) を掛けた後のフレームから測り直す
+function dgWb() {
+  const nt = state.neutral; if (!nt || !nt.p || nt.wb === 'off' || !DG.frames.length) return;
+  const e = neutralEff(nt, true), n = DG.frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0;
+  for (const f of DG.frames) for (let i = 0; i < 224 * 224; i += 2) { const c = CL.cmcApply(e, [f.px[i * 3], f.px[i * 3 + 1], f.px[i * 3 + 2]]); all[o++] = c[0]; all[o++] = c[1]; all[o++] = c[2]; }
+  nt.wbGain = CL.wbGains(all, nt.wb);
 }
 async function dgRun(add) {
   if (DG.busy) return;
@@ -943,18 +960,30 @@ async function dgRun(add) {
   } catch (e) { console.error(e); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); toast('De-grade failed'); }
   finally { DG.busy = false; rawView = false; }
 }
+// LUT の中身を小さく描く: 16 枚のスライス (青) を 8x2 に並べ、各スライス内は横が赤・縦が緑。fn が無ければ恒等
+function lutDraw(cv, fn) {
+  const x = cv.getContext('2d'), im = x.createImageData(128, 32), d = im.data;
+  for (let b = 0; b < 16; b++) for (let g = 0; g < 16; g++) for (let r = 0; r < 16; r++) {
+    const c = [r / 15, g / 15, b / 15], o = fn ? fn(c) : c, i = (((b >> 3) * 16 + g) * 128 + (b & 7) * 16 + r) * 4;
+    d[i] = o[0] * 255 + 0.5; d[i + 1] = o[1] * 255 + 0.5; d[i + 2] = o[2] * 255 + 0.5; d[i + 3] = fn ? 255 : 90;
+  }
+  x.putImageData(im, 0, 0);
+}
 function dgSync() { // パネルを state.neutral に合わせる
-  const nt = state.neutral, has = !!(nt && nt.p), np = has ? CL.cmcBlend(nt.p, clamp01(nt.s ?? 1)) : null;
+  const nt = state.neutral, has = !!(nt && nt.p), np = has ? neutralEff(nt) : null;
   $('#dgOn').checked = has && nt.on; $('#dgOn').disabled = !has;
-  $('#dgS').value = has ? nt.s : 1; $('#dgS').disabled = !has; $('#dgSOut').textContent = (+$('#dgS').value).toFixed(2);
-  if (has) $('#dgMethod').value = nt.method;
-  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvCube', 'dgClear']) $('#' + id).disabled = !has;
+  if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
+  for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
+  $('#dgWbS').disabled = $('#dgWb').value === 'off';
+  $('#tabs [data-tab=dg]').classList.toggle('dot', has && nt.on);
+  refsDraw();
+  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear']) $('#' + id).disabled = !has;
   const f = DG.frames[DG.frames.length - 1], bx = $('#dgBefore').getContext('2d'), ax = $('#dgAfter').getContext('2d');
-  bx.clearRect(0, 0, 224, 126); ax.clearRect(0, 0, 224, 126);
+  bx.clearRect(0, 0, 352, 198); ax.clearRect(0, 0, 352, 198); lutDraw($('#lutLook'), has ? CL.cmcInverseFn(np) : null); lutDraw($('#lutInv'), has ? c => CL.cmcApply(np, c) : null);
   if (!has) { $('#dgStatus').textContent = 'Load a video, pause on a representative frame and press Analyze frame.'; return; }
   if (!f) { $('#dgStatus').textContent = 'De-grade restored from the saved state. Press Analyze frame to estimate it again.'; return; }
   bx.drawImage(f.thumb, 0, 0);
-  const im = f.thumb.getContext('2d').getImageData(0, 0, 224, 126), d = im.data;
+  const im = f.thumb.getContext('2d').getImageData(0, 0, 352, 198), d = im.data;
   const look = CL.lutFromFn(CL.cmcInverseFn(np), 16), back = [0, 0, 0]; let err = 0;
   for (let i = 0; i < d.length; i += 4) { // 推定した素の絵と、ルック LUT (UE と同じ 16^3) で元に戻したときの誤差
     const c = CL.cmcApply(np, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
@@ -963,7 +992,8 @@ function dgSync() { // パネルを state.neutral に合わせる
     d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255;
   }
   ax.putImageData(im, 0, 0);
-  $('#dgStatus').textContent = `${nt.method === 'ml' ? 'ML model' : 'Statistical'}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}. The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
+  const wbTxt = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
+  $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
 $('#dgAnalyze').addEventListener('click', () => dgRun(false));
 $('#dgAdd').addEventListener('click', () => dgRun(true));
@@ -982,16 +1012,62 @@ $('#dgFile').addEventListener('change', async e => { // 動画の代わりに静
 $('#dgClear').addEventListener('click', () => { DG.frames = []; state.neutral = null; dgSync(); update(); });
 $('#dgMethod').addEventListener('change', () => { if (DG.frames.length && !DG.busy) { DG.busy = true; dgEstimate().catch(e => { console.error(e); toast('De-grade failed'); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); }).finally(() => { DG.busy = false; }); } });
 $('#dgOn').addEventListener('change', e => { if (state.neutral) { state.neutral.on = e.target.checked; update(); } });
-$('#dgS').addEventListener('input', e => { if (state.neutral) { state.neutral.s = +e.target.value; dgSync(); update(); } });
-for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCube', 'look', 'cube', 'look'], ['dgInvCube', 'inv', 'cube', 'degrade']]) {
+for (const [id, key] of [['dgTone', 'tone'], ['dgColor', 'color'], ['dgWbS', 'wbS'], ['dgWb', 'wb']]) {
+  $('#' + id).addEventListener(id === 'dgWb' ? 'change' : 'input', e => {
+    const nt = state.neutral; if (!nt) return dgSync();
+    nt[key] = id === 'dgWb' ? e.target.value : +e.target.value;
+    if (id !== 'dgWbS') dgWb(); // トーン / 色味を変えると残る色被せも変わるので測り直す
+    if (nt.wb !== 'off' && !nt.wbGain) { nt.wb = 'off'; toast('Analyze a frame first: white balance is measured on it'); }
+    dgSync(); update();
+  });
+}
+for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCube', 'look', 'cube', 'look'], ['dgInvUE', 'inv', 'ue', 'degrade'], ['dgInvCube', 'inv', 'cube', 'degrade']]) {
   $('#' + id).addEventListener('click', async () => {
-    const np = state.neutral && state.neutral.p ? CL.cmcBlend(state.neutral.p, clamp01(state.neutral.s ?? 1)) : null; if (!np) return;
+    const np = neutralEff(state.neutral); if (!np) return;
     try {
       await exportLUT(dir === 'look' ? CL.cmcInverseFn(np) : c => CL.cmcApply(np, c), name + (video ? '_' + video.id : ''), fmt);
       toast(dir === 'look' ? 'Look LUT exported (neutral → original look)' : 'De-grade LUT exported (original → neutral)');
     } catch (e) { console.error(e); toast('LUT export failed'); }
   });
 }
+
+/* ---------- 参照写真: 標準的な露出・ホワイトバランスの写真にルック LUT を掛けて、取り出したルックを見て確かめる ---------- */
+const REF_FILES = [...REF_EXTRA, ...Array.from({ length: 22 }, (_, i) => 'p' + String(i + 1).padStart(2, '0'))].map(n => 'refs/' + n + '.jpg');
+const REFS = { items: null, raw: false, timer: 0 };
+function refsLoad() { // De-grade タブを初めて開いたときに読む
+  if (REFS.items) return; REFS.items = [];
+  for (const src of REF_FILES) {
+    const im = new Image();
+    im.onload = () => {
+      const c = document.createElement('canvas'); c.width = 192; c.height = Math.round(192 * im.naturalHeight / im.naturalWidth); c.title = src;
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
+      const it = { c, x, src: x.getImageData(0, 0, c.width, c.height) }; REFS.items.push(it); $('#refs').append(c); refsPaint(it);
+    };
+    im.src = src;
+  }
+}
+function refsLut() { const np = REFS.raw ? null : neutralEff(state.neutral); return np ? CL.lutFromFn(CL.cmcInverseFn(np), 33) : null; }
+function refsPaint(it, L = refsLut()) {
+  if (!L) return it.x.putImageData(it.src, 0, 0);
+  const o = new ImageData(new Uint8ClampedArray(it.src.data), it.src.width, it.src.height), d = o.data, t = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) { CL.lutSample(L, 33, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], t); d[i] = t[0] * 255 + 0.5; d[i + 1] = t[1] * 255 + 0.5; d[i + 2] = t[2] * 255 + 0.5; }
+  it.x.putImageData(o, 0, 0);
+}
+function refsDraw() { // スライダーを動かしている間は間引く
+  if (!REFS.items || !document.body.classList.contains('tab-dg')) return;
+  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); }, 60);
+}
+{ const b = $('#refCmp'), set = v => { if (REFS.raw !== v) { REFS.raw = v; b.classList.toggle('on', v); refsDraw(); } };
+  b.addEventListener('pointerdown', () => set(true)); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => set(false)); }
+
+/* ---------- タブ: Grade / De-grade。動画・再生位置・状態は共通で、パネルだけ切り替える ---------- */
+function setTab(t) {
+  const dg = t === 'dg'; document.body.classList.toggle('tab-dg', dg);
+  for (const b of $('#tabs').children) b.classList.toggle('on', (b.dataset.tab === 'dg') === dg);
+  if (dg) { refsLoad(); refsDraw(); }
+  update(); saveSession();
+}
+$('#tabs').addEventListener('click', e => { const t = e.target.dataset.tab; if (t) { setTab(t); saveHash(); } });
 
 /* ---------- init ---------- */
 syncUI(); drawScopeIdle(); render();
@@ -1018,6 +1094,8 @@ syncUI(); drawScopeIdle(); render();
     setBig(!!s.big);
     if (s.video && /^[\w-]{11}$/.test(s.video.id)) loadVideo({ id: s.video.id, start: Math.max(0, Math.floor(+s.video.start || 0)) });
   }
+  const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
+  if ((fromLink ? p.get('tab') : s && s.tab) === 'dg') setTab('dg');
   restored = true; saveSession();
 })();
 addEventListener('hashchange', loadHash);

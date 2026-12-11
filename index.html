@@ -9,32 +9,79 @@
 <body>
 <header>
   <h1>YT <span>Grade Studio</span></h1>
+  <nav id="tabs" title="The loaded video is shared between the two tabs">
+    <button data-tab="grade" class="on">Grade</button><button data-tab="dg">De-grade</button>
+  </nav>
   <form id="urlForm">
     <input id="url" placeholder="Paste a YouTube URL…" autocomplete="off" spellcheck="false">
     <select id="recent" title="Recently loaded videos (last 20, stored in this browser)"></select>
     <button type="submit" class="primary">Load</button>
   </form>
-  <select id="look" title="Look (preset)"></select>
+  <select id="look" class="gonly" title="Look (preset)"></select>
   <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
   <label class="chk" title="Left: original / Right: graded"><input type="checkbox" id="split">Split
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
   <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
   <button id="fs">Fullscreen</button>
-  <button id="reset">Reset</button>
+  <button id="reset" class="gonly">Reset</button>
   <button id="share">Share</button>
   <button id="export">Save</button>
   <button id="import">Open</button>
-  <button id="lut" title="Export the grade as an Unreal Engine color LUT (256x16, 16-bit PNG). Bloom, sharpen, grain, chromatic aberration and vignette are not included.">Export LUT</button>
+  <button id="lut" class="gonly" title="Export the grade as an Unreal Engine color LUT (256x16, 16-bit PNG). Bloom, sharpen, grain, chromatic aberration and vignette are not included.">Export LUT</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
 
 <div id="work">
-  <aside id="wheelsCol" class="side">
+  <aside id="wheelsCol" class="side gonly">
     <div class="phead"><b>COLOR WHEELS</b><small>Double-click to reset</small></div>
     <div id="wheels"></div>
     <div id="regRange" class="sliders"></div>
     <div class="phead sec"><b>POST PROCESS</b></div>
     <div id="fx" class="sliders"></div>
+  </aside>
+
+  <aside id="dgCol" class="side donly">
+    <div class="phead"><b>DE-GRADE</b><small>estimate the ungraded picture and extract the look</small></div>
+    <div id="dg">
+      <div class="dgrow">
+        <button id="dgAnalyze" class="primary" title="Grab the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
+        <button id="dgAdd" title="Add another frame of the same video to make the estimate more stable">+ Frame</button>
+        <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
+        <button id="dgClear" title="Remove the de-grade">Clear</button>
+      </div>
+      <div class="dgprev">
+        <figure><canvas id="dgBefore" width="352" height="198"></canvas><figcaption>Original</figcaption></figure>
+        <figure><canvas id="dgAfter" width="352" height="198"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
+      </div>
+      <div class="sliders dgs">
+        <label for="dgMethod" title="What estimates the base transform. ML: a small network trained on real footage references and synthetic grades. Statistical: per-luma tint removal, black/white point, saturation. None: use only the white balance below.">Estimator</label>
+        <select id="dgMethod"><option value="ml">ML model</option><option value="stat">Statistical</option><option value="none">None (white balance only)</option></select>
+        <label for="dgTone" title="How much of the estimated tone change (brightness / contrast, the same curve for R, G and B) is undone. At 0 the look LUT carries no tone, only color.">Tone</label>
+        <input type="range" id="dgTone" min="0" max="1" step="0.01" value="1"><output id="dgToneOut">1.00</output>
+        <label for="dgColor" title="How much of the estimated color change (casts, per-channel curves, channel mixing, saturation) is undone.">Color</label>
+        <input type="range" id="dgColor" min="0" max="1" step="0.01" value="1"><output id="dgColorOut">1.00</output>
+        <label for="dgWb" title="An extra white balance applied after the estimator, measured on the de-graded frame. It removes whatever cast is left, whether it came from the grade or from the lighting, so that the look LUT carries it. Gray world: the average becomes neutral. Shades of gray: like gray world but weighted toward bright areas. White patch: the brightest 5% become neutral.">White balance</label>
+        <select id="dgWb"><option value="off">Off</option><option value="gray" selected>Gray world</option><option value="shades">Shades of gray</option><option value="white">White patch</option></select>
+        <label for="dgWbS">WB strength</label>
+        <input type="range" id="dgWbS" min="0" max="1" step="0.01" value="1"><output id="dgWbSOut">1.00</output>
+      </div>
+      <div class="dgrow">
+        <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
+      </div>
+      <p class="hint" id="dgStatus">Load a video, pause on a representative frame and press Analyze frame.</p>
+      <div class="phead sec"><b>LUT</b><small>what is exported (16 blue slices; red →, green ↓)</small></div>
+      <div class="lutrow">
+        <canvas id="lutLook" width="128" height="32" title="Look LUT: neutral → the look of this video"></canvas>
+        <div class="lutinfo"><b>Look</b><small>neutral → this look</small>
+          <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span></div>
+      </div>
+      <div class="lutrow">
+        <canvas id="lutInv" width="128" height="32" title="De-grade LUT: original video → neutral"></canvas>
+        <div class="lutinfo"><b>De-grade</b><small>original → neutral</small>
+          <span><button id="dgInvUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="33-point .cube">.cube</button></span></div>
+      </div>
+      <p class="hint">The look LUT is the exact inverse of what is undone here. Tone 0 + Color 1 gives a LUT with the color of the look only; White balance moves the remaining cast into the LUT as well.</p>
+    </div>
   </aside>
 
   <section id="viewCol">
@@ -88,32 +135,7 @@
     </div>
     <canvas id="scope" width="384" height="256"></canvas>
     <p class="hint" id="scopeHint">Press Start and allow sharing of <b>this tab</b> to analyze the graded picture (Chrome / Edge). Frames are processed only inside your browser.</p>
-    <div class="phead sec"><b>DE-GRADE</b><small>estimate the ungraded picture</small></div>
-    <div id="dg">
-      <div class="dgrow">
-        <button id="dgAnalyze" class="primary" title="Grab the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
-        <button id="dgAdd" title="Add another frame of the same video to make the estimate more stable">+ Frame</button>
-        <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
-        <button id="dgClear" title="Remove the de-grade">Clear</button>
-        <select id="dgMethod" title="ML: a small network trained on images with random grades applied. Statistical: per-luma tint removal, black/white point, saturation.">
-          <option value="ml">ML model</option><option value="stat">Statistical</option>
-        </select>
-      </div>
-      <div class="dgprev">
-        <figure><canvas id="dgBefore" width="224" height="126"></canvas><figcaption>Original</figcaption></figure>
-        <figure><canvas id="dgAfter" width="224" height="126"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
-      </div>
-      <div class="dgrow">
-        <label class="chk" title="Apply the de-grade to the video. Your own grade (wheels, primaries, curves) is applied on top of it."><input type="checkbox" id="dgOn">Apply</label>
-        <label class="chk" for="dgS">Strength</label><input type="range" id="dgS" min="0" max="1" step="0.01" value="1"><output id="dgSOut">1.00</output>
-      </div>
-      <p class="hint" id="dgStatus">Load a video, pause on a representative frame and press Analyze frame.</p>
-      <div class="dgrow">
-        <button id="dgLutUE" title="LUT that turns a neutral picture into the original look of this video. Unreal Engine format: 256x16, 16-bit PNG.">Look LUT (UE)</button>
-        <button id="dgLutCube" title="The same look LUT as a 33-point .cube file (Resolve, Premiere, OBS…)">Look LUT (.cube)</button>
-        <button id="dgInvCube" title="The opposite direction: original video → neutral, as a 33-point .cube file">De-grade (.cube)</button>
-      </div>
-    </div>
+    <div class="gonly gcol">
     <div class="phead sec"><b>PRIMARIES</b></div>
     <div id="prim" class="sliders"></div>
     <div class="phead sec"><b>CURVES</b>
@@ -124,6 +146,13 @@
     </div>
     <canvas id="curve" width="362" height="230"></canvas>
     <small class="hint">Click to add a point / drag to move / double-click to remove</small>
+    </div>
+    <div class="donly gcol">
+      <div class="phead sec"><b>REFERENCES</b><small>neutral photos with the look LUT applied</small>
+        <button id="refCmp" title="Hold to see the reference photos without the look">Hold: no look</button>
+      </div>
+      <div id="refs"></div>
+    </div>
   </aside>
 </div>
 

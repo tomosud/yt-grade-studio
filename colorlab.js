@@ -128,6 +128,75 @@
     return { c1: p.c1.map(k => k.map(v => r4(clamp01(v)))), m: p.m.map(v => r4(Math.max(-4, Math.min(4, v)))), b: p.b.map(v => r4(Math.max(-2, Math.min(2, v)))), c2: p.c2.map(k => k.map(v => r4(clamp01(v)))) };
   }
 
+  /* ---------- 逆グレードを トーン / 色味 / ホワイトバランス に分けて、強さを別々に決める ----------
+   * 目的: 「素 → 元のルック」の LUT に何を入れるかを選べるようにする (色味だけ、トーンも含める、など)。
+   * D = 色味 ∘ トーン と分ける。トーン T は「グレー (v,v,v) を D に通したときの輝度」で、RGB 共通のカーブ。
+   * 色味 = D ∘ T^-1 (グレー軸の輝度を変えない残り)。どちらも CMC の形のままなので、強さを掛けて合成し直しても CMC で表せる:
+   *   c1' = c1(色味) ∘ T'、 c2' = WB ∘ c2(色味)。WB は線形光でのチャンネル別ゲイン (出力側のカーブに畳み込む) */
+  const LUMA = [0.2126, 0.7152, 0.0722];
+  const s2l = v => v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  const l2s = v => v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+  function pwlX(k, x) { // 端の傾きで外へ伸ばす (0..1 に切らない)
+    const n = k.length - 1, f = x * n, i = Math.max(0, Math.min(n - 1, Math.floor(f))); return k[i] + (k[i + 1] - k[i]) * (f - i);
+  }
+  function pwlInvX(k, y) { // 単調な折れ線の逆。端が潰れていなければ外へ伸ばす
+    const n = k.length - 1, eps = 0.05 / n; let lo = 0, hi = n;
+    while (lo < n && k[lo + 1] - k[lo] < eps) lo++;
+    while (hi > lo && k[hi] - k[hi - 1] < eps) hi--;
+    if (lo >= hi) return y;
+    if (y <= k[lo]) return lo > 0 ? lo / n : (y - k[0]) / (k[1] - k[0]) / n;
+    if (y >= k[hi]) return hi < n ? hi / n : 1 + (y - k[n]) / (k[n] - k[n - 1]) / n;
+    for (let i = lo; i < hi; i++) if (y <= k[i + 1]) { const d = k[i + 1] - k[i]; return (i + (d > 1e-9 ? (y - k[i]) / d : 0)) / n; }
+    return hi / n;
+  }
+  function cmcTone(p) { // グレー軸の輝度の応答 (単調にしたもの)
+    const K = p.c1[0].length - 1;
+    const tone = ramp(K).map(v => { const c = cmcApply(p, [v, v, v]); return clamp01(LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2]); });
+    for (let i = 1; i <= K; i++) tone[i] = Math.max(tone[i], tone[i - 1]);
+    return tone;
+  }
+  /* o = { tone: 0..1, color: 0..1, wb: [gR,gG,gB] (線形光のゲイン) | null, wbS: 0..1 }。返すのは 33 ノットの CMC。
+   * 入力側のカーブ: 色味 1 のとき c1(U(v))、U は T^-1 (トーン 0 = 色味だけ) と恒等 (トーン 1 = 元の D そのまま) の間。
+   * 色味 0 のときは T そのもの (トーンだけ)。色味の強さでその 2 つを混ぜ、行列と出力カーブは恒等に寄せる */
+  function cmcCompose(p, o = {}) {
+    const st = clamp01(o.tone ?? 1), sc = clamp01(o.color ?? 1), sw = o.wb ? clamp01(o.wbS ?? 1) : 0, K2 = 32;
+    const T = cmcTone(p), C = cmcBlend({ c1: p.c1, m: p.m, b: p.b, c2: p.c2 }, sc);
+    const g = sw > 0 ? o.wb.map(v => Math.pow(Math.max(0.25, Math.min(4, v)), sw)) : [1, 1, 1];
+    const W = (c, v) => sw > 0 ? clamp01(l2s(s2l(clamp01(v)) * g[c])) : v;
+    const c1 = p.c1.map(k => {
+      const out = ramp(K2).map(v => {
+        const t = v + (pwl(T, v) - v) * st, ti = pwlInvX(T, v), u = ti + (v - ti) * st;
+        return clamp01(t + (clamp01(pwlX(k, u)) - t) * sc);
+      });
+      for (let i = 1; i <= K2; i++) out[i] = Math.max(out[i], out[i - 1]);
+      return out;
+    });
+    return { c1, m: C.m.slice(), b: C.b.slice(), c2: C.c2.map((k, c) => ramp(K2).map(v => W(c, pwl(k, v)))) };
+  }
+  /* ホワイトバランスのゲインを画素から見積もる。px は sRGB 0..1 の [r,g,b,...]。輝度が変わらないように正規化して返す。
+   * gray = Gray World (平均が無彩色)、shades = Shades of Gray (p=6、明るい所を重く見る)、white = 明るい側 5% の平均を白とみなす */
+  function wbGains(px, method) {
+    const n = px.length / 3, ill = [0, 0, 0]; let cnt = 0, thr = 0;
+    if (method === 'white') {
+      const ys = new Float32Array(n);
+      for (let i = 0; i < n; i++) ys[i] = LUMA[0] * px[i * 3] + LUMA[1] * px[i * 3 + 1] + LUMA[2] * px[i * 3 + 2];
+      thr = Float32Array.from(ys).sort()[Math.floor(n * 0.95)];
+    }
+    for (let i = 0; i < n; i++) {
+      const r = px[i * 3], gg = px[i * 3 + 1], b = px[i * 3 + 2], mx = Math.max(r, gg, b);
+      if (mx > 0.98 || mx < 0.02) continue; // 飛んだ画素と真っ黒は色の情報がない
+      if (method === 'white' && LUMA[0] * r + LUMA[1] * gg + LUMA[2] * b < thr) continue;
+      const L = [s2l(r), s2l(gg), s2l(b)];
+      for (let c = 0; c < 3; c++) ill[c] += method === 'shades' ? Math.pow(L[c], 6) : L[c];
+      cnt++;
+    }
+    if (cnt < 50) return [1, 1, 1];
+    const e = ill.map(v => method === 'shades' ? Math.pow(v / cnt, 1 / 6) : v / cnt);
+    if (Math.min(...e) < 1e-5) return [1, 1, 1];
+    const y = LUMA[0] * e[0] + LUMA[1] * e[1] + LUMA[2] * e[2];
+    return e.map(v => Math.max(0.25, Math.min(4, y / v)));
+  }
+
   /* ---------- 統計による逆グレードの推定 (学習なし・予備) ----------
    * px: Float32Array [r,g,b, r,g,b, ...] (sRGB 0..1)。
    * 1. 輝度帯ごとに、彩度の低い画素の色かぶり (c - Y) を測って打ち消す (シャドウ/ハイライト別のティントに対応)
@@ -181,6 +250,6 @@
   }
 
   const api = { clamp01, lutFromFn, lutSample, lutFn, lutToStripPng, lutToCube,
-    cmcIdentity, pwl, pwlInv, cmcApply, cmcInverseFn, cmcBlend, cmcMean, cmcFromParams, cmcValidate, estimateStat };
+    cmcIdentity, pwl, pwlInv, cmcApply, cmcInverseFn, cmcBlend, cmcMean, cmcFromParams, cmcValidate, estimateStat, cmcTone, cmcCompose, wbGains };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ColorLab = api;
 })(typeof self !== 'undefined' ? self : globalThis);
