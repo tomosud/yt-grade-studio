@@ -115,6 +115,17 @@ dialog .chk { margin: 4px 0; }
 .sliders select { grid-column: 2 / 4; padding: 2px 6px; }
 input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width: 60px; }
 
+#dg { display: flex; flex-direction: column; gap: 5px; }
+.dgrow { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.dgrow button, .dgrow select { padding: 3px 8px; }
+.dgrow input[type=range] { flex: 1; }
+.dgrow output { width: 30px; text-align: right; font-variant-numeric: tabular-nums; }
+.dgprev { display: flex; gap: 4px; }
+.dgprev figure { margin: 0; flex: 1; min-width: 0; }
+.dgprev canvas { width: 100%; aspect-ratio: 16 / 9; height: auto; background: #000; border: 1px solid var(--line); display: block; }
+.dgprev figcaption { color: var(--dim); font-size: 10px; text-align: center; }
+#dg button:disabled { opacity: .45; cursor: default; }
+
 #curveTabs { display: flex; gap: 2px; margin-left: auto; }
 #curveTabs button { padding: 1px 8px; margin: 0; }
 #curveTabs + button { margin-left: 0; }

@@ -7,6 +7,7 @@ const $ = s => document.querySelector(s);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const clamp01 = v => clamp(v, 0, 1);
 const TAU = Math.PI * 2;
+const CL = window.ColorLab;
 
 const REG0 = () => ({ lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0], offset: [0, 0, 0], sat: 1, contrast: 1 });
 const DEF = () => ({
@@ -18,6 +19,8 @@ const DEF = () => ({
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
   bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, grain: 0, ca: 0,
   vig: 0, vigSize: 0.5, bars: 0,
+  // 逆グレード (元の映像 → 素の状態)。{ on, s (強さ), method, p: カーブ → 行列 → カーブ } / なければ null
+  neutral: null,
 });
 
 const PRIM = [
@@ -47,6 +50,7 @@ const REG = [
   ['hiMin', 'Highlights min', 0.4, 0.95, 0.005],
 ];
 const WKEYS = ['lift', 'gamma', 'gain', 'offset'];
+const neutralParams = () => (state.neutral && state.neutral.on && state.neutral.p) ? CL.cmcBlend(state.neutral.p, clamp01(state.neutral.s ?? 1)) : null;
 const regNeutral = r => WKEYS.every(k => r[k].every(v => v === 0)) && r.sat === 1 && r.contrast === 1;
 const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
 const WHEELS = [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['offset', 'Offset']];
@@ -66,6 +70,7 @@ const LOOKS = {
 
 let state = DEF();
 let bypass = false, split = false, splitPos = 0.5, grainSeed = 1;
+let rawView = false; // フレームを取り込む間だけ true: フィルタも重ね描きも外して元の映像を出す
 let video = null; // {id, start}
 const ctrls = {};
 const yt = $('#yt'), stage = $('#stage'), filters = [$('#grade0'), $('#grade1')];
@@ -167,14 +172,23 @@ function buildFilter(splitInFilter) {
   const add = (tag, attrs, inner = '') => { const r = 's' + (++n); h += `<${tag} ${attrs} result="${r}">${inner}</${tag}>`; return r; };
   const arith = (a, b, k2, k3, k4 = 0) => add('feComposite', `in="${a}" in2="${b}" operator="arithmetic" k1="0" k2="${k2}" k3="${k3}" k4="${k4}"`);
 
+  // Chromium は feComponentTransfer の表の出力を 8bit に切り捨てるので、半階調ぶん足して四捨五入にする (CPU 側の計算 = LUT 書き出しと合わせるため。実測で確認)
+  const HALF = 0.5 / 255, up = t => t.split(' ').map(v => Math.min(1, +v + HALF).toFixed(4)).join(' ');
+  const np = neutralParams();
+  if (np) { // 逆グレード: カーブ → 行列 → カーブ。ユーザーのグレードはこの後に掛かる
+    const tv = k => k.map(v => Math.min(1, +v + HALF).toFixed(4)).join(' '), tf = c => ['R', 'G', 'B'].map((n, i) => `<feFunc${n} type="table" tableValues="${tv(c[i])}"/>`).join('');
+    cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c1));
+    cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${np.m[i * 3]} ${np.m[i * 3 + 1]} ${np.m[i * 3 + 2]} 0 ${np.b[i]}`).join(' ')} 0 0 0 1 0"`);
+    cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c2));
+  }
   if (S.ca > 0) { // 色収差: R/B を左右にずらして再合成
-    const ch = i => add('feColorMatrix', `in="SourceGraphic" type="matrix" values="${[0, 1, 2].map(j => [0, 1, 2].map(c => (c === j && j === i ? 1 : 0)).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0"`);
+    const src = cur, ch = i => add('feColorMatrix', `in="${src}" type="matrix" values="${[0, 1, 2].map(j => [0, 1, 2].map(c => (c === j && j === i ? 1 : 0)).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0"`);
     const r = add('feOffset', `in="${ch(0)}" dx="${S.ca}" dy="0"`), g = ch(1), b = add('feOffset', `in="${ch(2)}" dx="${-S.ca}" dy="0"`);
     cur = arith(arith(r, g, 1, 1), b, 1, 1);
   }
   const L = buildLUTs();
   cur = add('feComponentTransfer', `in="${cur}"`,
-    `<feFuncR type="table" tableValues="${L[0]}"/><feFuncG type="table" tableValues="${L[1]}"/><feFuncB type="table" tableValues="${L[2]}"/>`);
+    `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`);
   if (S.sat !== 1 || S.hue !== 0) cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${colorMatrix()}"`);
   if (!['s', 'm', 'h'].every(k => regNeutral(S.regions[k]))) {
     // 輝度からシャドウ/ミッド/ハイライトの重みマスクを作り、領域別にグレーディングした映像を重み付き合成する
@@ -227,20 +241,20 @@ function render() {
   // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
   flip ^= 1;
   const f = filters[flip]; f.innerHTML = buildFilter(!BACKDROP);
-  const ref = bypass ? 'none' : `url(#${f.id})`;
+  const off = bypass || rawView, ref = off ? 'none' : `url(#${f.id})`;
   if (BACKDROP) {
     // Chromium: 動画がハードウェアオーバーレイに載ると iframe への filter:url() が無視されるため、
     // 上に重ねた透明レイヤーの backdrop-filter として掛ける
     gradeOv.style.backdropFilter = ref;
-    gradeOv.style.left = split ? splitPos * 100 + '%' : '0';
+    gradeOv.style.left = split && !off ? splitPos * 100 + '%' : '0';
   } else yt.style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
   const inner = Math.round((1 - S.vigSize) * 70);
-  $('#vig').style.background = (!bypass && S.vig > 0)
+  $('#vig').style.background = (!off && S.vig > 0)
     ? `radial-gradient(ellipse at center, transparent ${inner}%, rgba(0,0,0,${(S.vig * 0.6).toFixed(3)}) ${inner + (100 - inner) * 0.6}%, rgba(0,0,0,${S.vig.toFixed(3)}) 120%)` : 'none';
-  const bar = (!bypass && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
+  const bar = (!off && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
   $('#barT').style.height = $('#barB').style.height = bar + '%';
-  const wipe = $('#wipe'); wipe.style.display = split && !bypass ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
+  const wipe = $('#wipe'); wipe.style.display = split && !off ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
   saveHash(); saveSession();
 }
 setInterval(() => { // グレインを動かす
@@ -397,6 +411,7 @@ function syncUI() {
   for (const k in wheelDraw) wheelDraw[k]();
   regSync.forEach(f => f());
   drawCurve();
+  if (typeof dgSync === 'function') dgSync();
 }
 function applyState(o) {
   const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
@@ -410,6 +425,10 @@ function applyState(o) {
         for (const w of WKEYS) if (Array.isArray(a[w]) && a[w].length === 3 && a[w].every(num)) d.regions[r][w] = a[w].map(v => clamp(v, -1, 1));
         for (const q of ['sat', 'contrast']) if (num(a[q])) d.regions[r][q] = clamp(a[q], 0, 2);
       }
+    }
+    else if (k === 'neutral') {
+      const q = o.neutral, pp = q && CL.cmcValidate(q.p);
+      if (pp) d.neutral = { on: q.on !== false, s: num(q.s) ? clamp01(q.s) : 1, method: q.method === 'stat' ? 'stat' : 'ml', p: pp };
     }
     else if (num(o[k])) d[k] = o[k];
   }
@@ -570,7 +589,7 @@ $('#urlForm').addEventListener('submit', e => {
 let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
 for (const name in LOOKS) $('#look').add(new Option(name));
-$('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState(l); });
+$('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState({ ...l, neutral: state.neutral }); }); // ルックを替えても逆グレードは残す
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
 $('#split').addEventListener('change', e => { split = e.target.checked; update(); });
@@ -638,33 +657,25 @@ function gradeColorFn() {
     return c;
   };
 }
-const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-function pngChunk(type, data) {
-  const out = new Uint8Array(12 + data.length), dv = new DataView(out.buffer);
-  dv.setUint32(0, data.length); for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i); out.set(data, 8);
-  let c = 0xFFFFFFFF; for (let i = 4; i < 8 + data.length; i++) c = CRC_T[(c ^ out[i]) & 255] ^ (c >>> 8);
-  dv.setUint32(8 + data.length, (c ^ 0xFFFFFFFF) >>> 0); return out;
+// 画面に出ている色 = 逆グレード → グレード (サムネイル用)
+function fullColorFn() {
+  const g = gradeColorFn(), np = neutralParams();
+  return np ? c => g(CL.cmcApply(np, c)) : g;
 }
-async function makeLUTPng(N = 16) { // 横に N 枚のスライス (青)、各スライス内は x=赤, y=緑
-  const f = gradeColorFn(), W = N * N, H = N, raw = new Uint8Array(H * (1 + W * 6)), dv = new DataView(raw.buffer);
-  for (let g = 0; g < N; g++) {
-    const row = g * (1 + W * 6); // 行頭 1 バイトはフィルタ種別 (0 = なし)
-    for (let b = 0; b < N; b++) for (let r = 0; r < N; r++) {
-      const c = f([r / (N - 1), g / (N - 1), b / (N - 1)]), o = row + 1 + (b * N + r) * 6;
-      for (let k = 0; k < 3; k++) dv.setUint16(o + k * 2, Math.round(clamp01(c[k]) * 65535)); // ビッグエンディアン
-    }
-  }
-  const z = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
-  const ihdr = new Uint8Array(13), hv = new DataView(ihdr.buffer);
-  hv.setUint32(0, W); hv.setUint32(4, H); ihdr[8] = 16; ihdr[9] = 2; // 16 bit / RGB
-  return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), pngChunk('IHDR', ihdr), pngChunk('IDAT', z), pngChunk('IEND', new Uint8Array(0))], { type: 'image/png' });
+function saveBlob(data, name, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+// fn を 3D LUT にして保存する。fmt: 'ue' = Unreal Engine 用 256x16 の 16bit PNG / 'cube' = 33^3 の .cube
+async function exportLUT(fn, base, fmt) {
+  if (fmt === 'cube') return saveBlob(CL.lutToCube(CL.lutFromFn(fn, 33), 33, base), base + '_33.cube', 'text/plain');
+  if (!window.CompressionStream) throw new Error('CompressionStream missing');
+  saveBlob(await CL.lutToStripPng(CL.lutFromFn(fn, 16), 16), base + '_LUT_256x16.png', 'image/png');
 }
 $('#lut').addEventListener('click', async () => {
-  if (!window.CompressionStream) return toast('This browser cannot write PNG files (CompressionStream missing)');
   try {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(await makeLUTPng(16)); a.download = 'grade_LUT_256x16.png'; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    await exportLUT(gradeColorFn(), 'grade', 'ue');
     const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || S.grain > 0 || S.ca > 0 || S.vig > 0;
     toast(skipped ? 'LUT exported (bloom / sharpen / grain / CA / vignette are not part of a LUT)' : 'LUT exported: 256x16, 16-bit PNG');
   } catch (e) { console.error(e); toast('LUT export failed'); }
@@ -794,7 +805,7 @@ async function makeThumb() {
       const v = x.createLinearGradient(0, 0, 0, H); v.addColorStop(0, '#fff'); v.addColorStop(0.5, '#fff0'); v.addColorStop(0.5, '#0000'); v.addColorStop(1, '#000');
       x.fillStyle = v; x.fillRect(0, 0, W, H); im = x.getImageData(0, 0, W, H);
     }
-    const f = gradeColorFn(), d = im.data, S = state, inner = (1 - S.vigSize) * 0.7;
+    const f = fullColorFn(), d = im.data, S = state, inner = (1 - S.vigSize) * 0.7;
     for (let py = 0, i = 0; py < H; py++) for (let px = 0; px < W; px++, i += 4) {
       const cc = f([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
       let k = 1;
@@ -853,6 +864,134 @@ keepBar.addEventListener('click', async e => {
   } catch (err) { console.error(err); toast('Keep operation failed'); }
 });
 idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => console.warn('IndexedDB keeps read failed', e));
+
+/* ---------- de-grade: 元の映像から素の状態を推定し、素 → 元のルックの LUT を作る ---------- */
+const DG = { frames: [], busy: false, sess: null };
+const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.append(s); });
+async function dgSession() { // 推論は ONNX Runtime Web (WASM)。初回だけランタイムとモデル (約 6 MB) を読む
+  if (DG.sess) return DG.sess;
+  if (!window.ort) await loadScript(ORT_URL + 'ort.min.js');
+  ort.env.wasm.wasmPaths = ORT_URL; ort.env.wasm.numThreads = 1;
+  return DG.sess = await ort.InferenceSession.create('models/degrade.onnx', { executionProviders: ['wasm'] });
+}
+// フィルタを外した元の映像を 1 枚取り込む (タブ共有を使う。スコープと同じストリーム)
+async function grabRawFrame() {
+  if (!capStream) await startScopes();
+  if (!capVideo) return null;
+  rawView = true; render();
+  await sleep(400); // フィルタなしの画面がキャプチャに届くまで待つ
+  const vw = capVideo.videoWidth, vh = capVideo.videoHeight; let sx = 0, sy = 0, sw = vw, sh = vh;
+  if (!capCropped) { // 領域の切り出しが使えないブラウザ: タブ全体からプレイヤーの位置を切り出す
+    const r = stage.getBoundingClientRect(), kx = vw / innerWidth, ky = vh / innerHeight;
+    sx = r.left * kx; sy = r.top * ky; sw = r.width * kx; sh = r.height * ky;
+  }
+  const c = document.createElement('canvas'); c.width = 448; c.height = 252;
+  c.getContext('2d', { willReadFrequently: true }).drawImage(capVideo, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  rawView = false; render();
+  return c;
+}
+function trimBars(c) { // 上下左右の黒帯 (レターボックス) を外す。各辺 25% まで
+  const W = c.width, H = c.height, d = c.getContext('2d').getImageData(0, 0, W, H).data;
+  const dark = (x0, y0, x1, y1) => { let s = 0, n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x += 2) { const i = (y * W + x) * 4; s += Math.max(d[i], d[i + 1], d[i + 2]); n++; } return s / n < 14; };
+  let t = 0, b = H, l = 0, r = W;
+  while (t < H * 0.25 && dark(0, t, W, t + 1)) t++;
+  while (b > H * 0.75 && dark(0, b - 1, W, b)) b--;
+  while (l < W * 0.25 && dark(l, t, l + 1, b)) l++;
+  while (r > W * 0.75 && dark(r - 1, t, r, b)) r--;
+  return [l + (l ? 2 : 0), t + (t ? 2 : 0), r - (r < W ? 2 : 0), b - (b < H ? 2 : 0)];
+}
+function dgMakeFrame(c) {
+  const [l, t, r, b] = trimBars(c), S = 224;
+  const m = document.createElement('canvas'); m.width = m.height = S; // モデルの入力 (224x224 に縮める)
+  const mx = m.getContext('2d', { willReadFrequently: true }); mx.drawImage(c, l, t, r - l, b - t, 0, 0, S, S);
+  const d = mx.getImageData(0, 0, S, S).data, px = new Float32Array(S * S * 3), chw = new Float32Array(S * S * 3);
+  let lum = 0;
+  for (let i = 0; i < S * S; i++) for (let k = 0; k < 3; k++) { const v = d[i * 4 + k] / 255; px[i * 3 + k] = v; chw[k * S * S + i] = v; lum += v; }
+  const thumb = document.createElement('canvas'); thumb.width = 224; thumb.height = 126;
+  thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, 224, 126);
+  return { px, chw, thumb, mean: lum / (S * S * 3) };
+}
+async function dgEstimate() {
+  const method = $('#dgMethod').value; let p;
+  if (method === 'ml') {
+    const sess = await dgSession();
+    for (const f of DG.frames) if (!f.ml) f.ml = CL.cmcFromParams((await sess.run({ image: new ort.Tensor('float32', f.chw, [1, 3, 224, 224]) })).params.data);
+    p = CL.cmcMean(DG.frames.map(f => f.ml));
+  } else {
+    const n = DG.frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0; // 1 画素おきに全フレームを集める
+    for (const f of DG.frames) for (let i = 0; i < 224 * 224; i += 2) { all[o++] = f.px[i * 3]; all[o++] = f.px[i * 3 + 1]; all[o++] = f.px[i * 3 + 2]; }
+    p = CL.estimateStat(all);
+  }
+  p = CL.cmcValidate(p); if (!p) throw new Error('estimate produced invalid parameters');
+  state.neutral = { on: true, s: state.neutral ? state.neutral.s : 1, method, p };
+  dgSync(); update();
+}
+async function dgRun(add) {
+  if (DG.busy) return;
+  if (!video) return toast('Load a video first');
+  DG.busy = true; $('#dgStatus').textContent = 'Grabbing the frame…';
+  try {
+    const c = await grabRawFrame(); if (!c) { $('#dgStatus').textContent = 'Tab capture is needed to read the frame.'; return; }
+    const f = dgMakeFrame(c);
+    if (f.mean < 0.02) { toast('The frame is black: start the video or pick another frame'); $('#dgStatus').textContent = 'The grabbed frame was black.'; return; }
+    if (!add) DG.frames = [];
+    DG.frames.push(f); if (DG.frames.length > 12) DG.frames.shift();
+    $('#dgStatus').textContent = 'Estimating…';
+    await dgEstimate();
+  } catch (e) { console.error(e); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); toast('De-grade failed'); }
+  finally { DG.busy = false; rawView = false; }
+}
+function dgSync() { // パネルを state.neutral に合わせる
+  const nt = state.neutral, has = !!(nt && nt.p), np = has ? CL.cmcBlend(nt.p, clamp01(nt.s ?? 1)) : null;
+  $('#dgOn').checked = has && nt.on; $('#dgOn').disabled = !has;
+  $('#dgS').value = has ? nt.s : 1; $('#dgS').disabled = !has; $('#dgSOut').textContent = (+$('#dgS').value).toFixed(2);
+  if (has) $('#dgMethod').value = nt.method;
+  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvCube', 'dgClear']) $('#' + id).disabled = !has;
+  const f = DG.frames[DG.frames.length - 1], bx = $('#dgBefore').getContext('2d'), ax = $('#dgAfter').getContext('2d');
+  bx.clearRect(0, 0, 224, 126); ax.clearRect(0, 0, 224, 126);
+  if (!has) { $('#dgStatus').textContent = 'Load a video, pause on a representative frame and press Analyze frame.'; return; }
+  if (!f) { $('#dgStatus').textContent = 'De-grade restored from the saved state. Press Analyze frame to estimate it again.'; return; }
+  bx.drawImage(f.thumb, 0, 0);
+  const im = f.thumb.getContext('2d').getImageData(0, 0, 224, 126), d = im.data;
+  const look = CL.lutFromFn(CL.cmcInverseFn(np), 16), back = [0, 0, 0]; let err = 0;
+  for (let i = 0; i < d.length; i += 4) { // 推定した素の絵と、ルック LUT (UE と同じ 16^3) で元に戻したときの誤差
+    const c = CL.cmcApply(np, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
+    CL.lutSample(look, 16, c, back);
+    err += Math.abs(back[0] * 255 - d[i]) + Math.abs(back[1] * 255 - d[i + 1]) + Math.abs(back[2] * 255 - d[i + 2]);
+    d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255;
+  }
+  ax.putImageData(im, 0, 0);
+  $('#dgStatus').textContent = `${nt.method === 'ml' ? 'ML model' : 'Statistical'}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}. The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
+}
+$('#dgAnalyze').addEventListener('click', () => dgRun(false));
+$('#dgAdd').addEventListener('click', () => dgRun(true));
+$('#dgImg').addEventListener('click', () => $('#dgFile').click());
+$('#dgFile').addEventListener('change', async e => { // 動画の代わりに静止画 (スクリーンショットなど) から推定する
+  const file = e.target.files[0]; e.target.value = ''; if (!file || DG.busy) return;
+  DG.busy = true;
+  try {
+    const bmp = await createImageBitmap(file), c = document.createElement('canvas'); c.width = 448; c.height = Math.max(8, Math.round(448 * bmp.height / bmp.width));
+    c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0, c.width, c.height);
+    DG.frames = [dgMakeFrame(c)]; $('#dgStatus').textContent = 'Estimating…';
+    await dgEstimate();
+  } catch (err) { console.error(err); $('#dgStatus').textContent = 'De-grade failed: ' + (err && err.message || err); toast('De-grade failed'); }
+  finally { DG.busy = false; }
+});
+$('#dgClear').addEventListener('click', () => { DG.frames = []; state.neutral = null; dgSync(); update(); });
+$('#dgMethod').addEventListener('change', () => { if (DG.frames.length && !DG.busy) { DG.busy = true; dgEstimate().catch(e => { console.error(e); toast('De-grade failed'); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); }).finally(() => { DG.busy = false; }); } });
+$('#dgOn').addEventListener('change', e => { if (state.neutral) { state.neutral.on = e.target.checked; update(); } });
+$('#dgS').addEventListener('input', e => { if (state.neutral) { state.neutral.s = +e.target.value; dgSync(); update(); } });
+for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCube', 'look', 'cube', 'look'], ['dgInvCube', 'inv', 'cube', 'degrade']]) {
+  $('#' + id).addEventListener('click', async () => {
+    const np = state.neutral && state.neutral.p ? CL.cmcBlend(state.neutral.p, clamp01(state.neutral.s ?? 1)) : null; if (!np) return;
+    try {
+      await exportLUT(dir === 'look' ? CL.cmcInverseFn(np) : c => CL.cmcApply(np, c), name + (video ? '_' + video.id : ''), fmt);
+      toast(dir === 'look' ? 'Look LUT exported (neutral → original look)' : 'De-grade LUT exported (original → neutral)');
+    } catch (e) { console.error(e); toast('LUT export failed'); }
+  });
+}
 
 /* ---------- init ---------- */
 syncUI(); drawScopeIdle(); render();

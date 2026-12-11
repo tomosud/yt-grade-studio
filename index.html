@@ -88,6 +88,32 @@
     </div>
     <canvas id="scope" width="384" height="256"></canvas>
     <p class="hint" id="scopeHint">Press Start and allow sharing of <b>this tab</b> to analyze the graded picture (Chrome / Edge). Frames are processed only inside your browser.</p>
+    <div class="phead sec"><b>DE-GRADE</b><small>estimate the ungraded picture</small></div>
+    <div id="dg">
+      <div class="dgrow">
+        <button id="dgAnalyze" class="primary" title="Grab the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
+        <button id="dgAdd" title="Add another frame of the same video to make the estimate more stable">+ Frame</button>
+        <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
+        <button id="dgClear" title="Remove the de-grade">Clear</button>
+        <select id="dgMethod" title="ML: a small network trained on images with random grades applied. Statistical: per-luma tint removal, black/white point, saturation.">
+          <option value="ml">ML model</option><option value="stat">Statistical</option>
+        </select>
+      </div>
+      <div class="dgprev">
+        <figure><canvas id="dgBefore" width="224" height="126"></canvas><figcaption>Original</figcaption></figure>
+        <figure><canvas id="dgAfter" width="224" height="126"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
+      </div>
+      <div class="dgrow">
+        <label class="chk" title="Apply the de-grade to the video. Your own grade (wheels, primaries, curves) is applied on top of it."><input type="checkbox" id="dgOn">Apply</label>
+        <label class="chk" for="dgS">Strength</label><input type="range" id="dgS" min="0" max="1" step="0.01" value="1"><output id="dgSOut">1.00</output>
+      </div>
+      <p class="hint" id="dgStatus">Load a video, pause on a representative frame and press Analyze frame.</p>
+      <div class="dgrow">
+        <button id="dgLutUE" title="LUT that turns a neutral picture into the original look of this video. Unreal Engine format: 256x16, 16-bit PNG.">Look LUT (UE)</button>
+        <button id="dgLutCube" title="The same look LUT as a 33-point .cube file (Resolve, Premiere, OBS…)">Look LUT (.cube)</button>
+        <button id="dgInvCube" title="The opposite direction: original video → neutral, as a 33-point .cube file">De-grade (.cube)</button>
+      </div>
+    </div>
     <div class="phead sec"><b>PRIMARIES</b></div>
     <div id="prim" class="sliders"></div>
     <div class="phead sec"><b>CURVES</b>
@@ -114,6 +140,7 @@
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
 </dialog>
 <div id="toast"></div>
+<script src="colorlab.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
