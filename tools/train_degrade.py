@@ -22,6 +22,9 @@ p.add_argument('--images'); p.add_argument('--cache', required=True); p.add_argu
 p.add_argument('--skip', type=int, default=3000, help='先頭の何枚を学習から外すか (評価セットの取り出し元)')
 p.add_argument('--epochs', type=int, default=40); p.add_argument('--bs', type=int, default=128); p.add_argument('--lr', type=float, default=1e-3)
 p.add_argument('--log', default=None)
+p.add_argument('--real', default=None, help='実フレームの正解フォルダー (in/<name>.png = 元, fit/<name>.png = 中立, fit/<name>.npy = 元→中立の変換)')
+p.add_argument('--init', default=None, help='続きから学習する重み (.pt)')
+p.add_argument('--save', default=None, help='重み (.pt) の保存先')
 a = p.parse_args()
 dev = 'cuda'
 K = 16  # カーブの区間数
@@ -58,11 +61,16 @@ def pwl(x, knots):
     return k0 + (k1 - k0) * t
 
 
-def random_grade(x):
+def random_grade(x, heavy_p=0.35):
     B = x.shape[0]; r = lambda *s: torch.rand(*s, device=dev); nrm = lambda *s: torch.randn(*s, device=dev)
     v = lambda t: t.view(B, -1, 1, 1)
     s = (0.15 + 1.1 * r(B)) * (r(B) > 0.08)                       # 全体の強さ。8% は無変換
     on = lambda prob: (r(B) < prob).float() * (s > 0)
+    hv = (r(B) < heavy_p).float() * (s > 0)                       # 映画的な強いルック (色の被せ・ローキー)
+    # 色の被せ: 1 色のフィルタを掛けたように他のチャンネルを落とす。暗く落とすローキーも混ぜる
+    wash = 1 + hue_vec(r(B) * 360, (0.1 + 0.4 * r(B)) * hv); wash = wash / wash.amax(1, keepdim=True)
+    dark = torch.exp(-nrm(B).abs() * 0.45 * hv * (r(B) < 0.6).float())
+    x = x * v(wash) * v(dark)
     gain = torch.exp(nrm(B, 3) * 0.10 * s[:, None] + nrm(B, 1) * 0.13 * s[:, None])
     gamma = torch.exp(nrm(B, 3) * 0.08 * s[:, None] + nrm(B, 1) * 0.13 * s[:, None])
     lift = nrm(B, 3) * 0.02 * s[:, None]
@@ -77,7 +85,7 @@ def random_grade(x):
     y = torch.where(v(on(0.35)) > 0, pwl(y, kn), y)
     # スプリットトーン
     lum = (y * LUM).sum(1, keepdim=True)
-    sh = hue_vec(r(B) * 360, r(B) * 0.11 * s) * on(0.5)[:, None]; hl = hue_vec(r(B) * 360, r(B) * 0.11 * s) * on(0.5)[:, None]
+    sh = hue_vec(r(B) * 360, r(B) * (0.11 * s + 0.12 * hv)) * on(0.5)[:, None]; hl = hue_vec(r(B) * 360, r(B) * (0.11 * s + 0.12 * hv)) * on(0.5)[:, None]
     y = y + v(sh) * (1 - lum) ** 2 + v(hl) * lum ** 2
     # チャンネルの混ざり (行の和 1)
     M = torch.eye(3, device=dev)[None] + nrm(B, 3, 3) * 0.06 * (s * on(0.3))[:, None, None]
@@ -91,6 +99,64 @@ def random_grade(x):
     y = v(fade) + y.clamp(0, 1) * v(white - fade)
     y = y + nrm(*y.shape) * v(r(B) * 2.5 / 255)                   # 圧縮ノイズの代わり
     return ((y.clamp(0, 1) * 255).round() / 255)
+
+
+def overlay(g):
+    """プレーヤーの文字・シークバー・黒帯の代わり。グレードの掛からない画素を混ぜ、その場所は損失から外す。"""
+    B, _, H, W = g.shape; keep = torch.ones(B, 1, H, W, device=dev); g = g.clone()
+    for b in np.nonzero(np.random.rand(B) < 0.5)[0]:
+        for _ in range(np.random.randint(1, 5)):
+            h = np.random.randint(2, 16); w = np.random.randint(16, 200); y0 = np.random.randint(0, H - h); x0 = np.random.randint(0, W - 16)
+            col = [(1, 1, 1), (1, 1, 1), (1, 0, 0.2), (0.6, 0.6, 0.6), (0, 0, 0)][np.random.randint(5)]
+            g[b, :, y0:y0 + h, x0:x0 + w] = torch.tensor(col, device=dev).view(3, 1, 1); keep[b, :, y0:y0 + h, x0:x0 + w] = 0
+        if np.random.rand() < 0.3:  # 切り残した黒帯
+            n = np.random.randint(2, 24)
+            if np.random.rand() < 0.5: g[b, :, :n] = 0; g[b, :, -n:] = 0; keep[b, :, :n] = 0; keep[b, :, -n:] = 0
+            else: g[b, :, :, :n] = 0; keep[b, :, :, :n] = 0
+    return g, keep
+
+
+# ---------- real frames with reference neutrals ----------
+def pwl_inv(y, knots):
+    """pwl の逆。knots は単調増加 [B,3,K+1]"""
+    B, C, H, W = y.shape; n = knots.shape[-1] - 1
+    yy = y.clamp(0, 1).view(B, C, -1).contiguous()
+    i = (torch.searchsorted(knots.contiguous(), yy, right=True) - 1).clamp(0, n - 1)
+    k0 = torch.gather(knots, 2, i); k1 = torch.gather(knots, 2, i + 1)
+    return ((i + (yy - k0) / (k1 - k0).clamp(min=1e-5)) / n).clamp(0, 1).view(B, C, H, W)
+
+
+def apply_look(x, p):
+    """p [B,114] = 元→中立 の変換。その逆 (中立→ルック) を x に掛ける"""
+    B = x.shape[0]; c1 = p[:, :51].view(B, 3, 17); m = p[:, 51:60].view(B, 3, 3); b = p[:, 60:63]; c2 = p[:, 63:].view(B, 3, 17)
+    z = pwl_inv(x, c2) - b.view(B, 3, 1, 1)
+    return pwl_inv(torch.einsum('bij,bjhw->bihw', torch.linalg.inv(m), z).clamp(0, 1), c1)
+
+
+real_tr = real_ev = looks = None
+if a.real:
+    names = sorted(os.path.basename(f)[:-4] for f in glob.glob(os.path.join(a.real, 'fit', '*.npy')))
+    info = json.load(open(os.path.join(a.real, 'fit', 'fit.json')))
+    names = [n for n in names if info[n]['residual'] < 14]
+    vids = sorted({n[:11] for n in names}); ev_v = set(vids[::5])                    # 動画単位で 2 割を評価用に分ける
+    ld = lambda d, n: np.asarray(Image.open(os.path.join(a.real, d, n + '.png')).convert('RGB').resize((256, 256), Image.BICUBIC), np.uint8)
+    pack = lambda ns: (torch.from_numpy(np.stack([ld('in', n) for n in ns])).to(dev).permute(0, 3, 1, 2).float() / 255,
+                       torch.from_numpy(np.stack([ld('fit', n) for n in ns])).to(dev).permute(0, 3, 1, 2).float() / 255)
+    tr_n = [n for n in names if n[:11] not in ev_v]; ev_n_ = [n for n in names if n[:11] in ev_v]
+    real_tr = pack(tr_n); real_ev = pack(ev_n_)
+    looks = torch.from_numpy(np.stack([np.load(os.path.join(a.real, 'fit', n + '.npy')) for n in tr_n])).float().to(dev)
+    IDP = torch.cat([torch.linspace(0, 1, 17).repeat(3), torch.eye(3).flatten(), torch.zeros(3), torch.linspace(0, 1, 17).repeat(3)]).to(dev)
+    log('real pairs: train', len(tr_n), 'eval', len(ev_n_))
+
+
+def real_looks(x):
+    """実フレームから当てはめたルックを素の画像に掛ける。強さを振り、2 つのルックを混ぜることもある"""
+    B = x.shape[0]; r = lambda *s: torch.rand(*s, device=dev)
+    p = looks[torch.randint(len(looks), (B,), device=dev)]; q = looks[torch.randint(len(looks), (B,), device=dev)]
+    mix = (r(B, 1) < 0.3).float() * r(B, 1); p = p * (1 - mix) + q * mix
+    st = (0.5 + 0.7 * r(B, 1)); p = IDP + (p - IDP) * st
+    p = torch.cat([torch.cummax(p[:, :51].view(B, 3, 17), 2)[0].flatten(1), p[:, 51:63], torch.cummax(p[:, 63:].view(B, 3, 17), 2)[0].flatten(1)], 1)
+    return apply_look(x, p).clamp(0, 1)
 
 
 # ---------- model ----------
@@ -142,8 +208,31 @@ def evaluate(net):
     net.train(); return e, e0
 
 
+torch.manual_seed(1234)
+with torch.no_grad(): ev_h = random_grade(ev_n, heavy_p=1.0)   # 強いルックだけの評価 (固定)
+torch.manual_seed(int(time.time()))
+
+
+@torch.no_grad()
+def evaluate_real(net):
+    if real_ev is None: return (0.0, 0.0)
+    net.eval(); g, n = real_ev
+    out = apply_cmc(g, *net(F.interpolate(g, size=224, mode='bilinear', antialias=True)))
+    r = ((out - n).abs().mean() * 255).item(), ((g - n).abs().mean() * 255).item()
+    net.train(); return r
+
+
+@torch.no_grad()
+def evaluate_heavy(net):
+    net.eval()
+    out = apply_cmc(ev_h, *net(F.interpolate(ev_h, size=224, mode='bilinear', antialias=True)))
+    r = ((out - ev_n).abs().mean() * 255).item(), ((ev_h - ev_n).abs().mean() * 255).item()
+    net.train(); return r
+
+
 # ---------- train ----------
 net = Net().to(dev)
+if a.init: net.load_state_dict(torch.load(a.init, map_location=dev))
 opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
 steps = a.epochs * (len(data) // a.bs); sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=a.lr, total_steps=steps, pct_start=0.05)
 t0 = time.time(); step = 0
@@ -153,15 +242,23 @@ for ep in range(a.epochs):
         x = data[perm[i:i + a.bs]].permute(0, 3, 1, 2).float() / 255
         ox, oy = np.random.randint(0, 33, 2); x = x[:, :, oy:oy + 224, ox:ox + 224]
         if np.random.rand() < 0.5: x = x.flip(3)
-        with torch.no_grad(): g = random_grade(x)
+        with torch.no_grad():
+            if looks is not None:
+                h = a.bs // 2; g = torch.cat([random_grade(x[:h]), random_grade(real_looks(x[h:]), heavy_p=0.0) if np.random.rand() < 0.5 else real_looks(x[h:])])
+                j = torch.randint(len(real_tr[0]), (24,), device=dev); oy2, ox2 = np.random.randint(0, 33, 2)   # 実フレームと正解の対をそのまま混ぜる
+                rg = real_tr[0][j][:, :, oy2:oy2 + 224, ox2:ox2 + 224]; rn = real_tr[1][j][:, :, oy2:oy2 + 224, ox2:ox2 + 224]
+                if np.random.rand() < 0.5: rg = rg.flip(3); rn = rn.flip(3)
+                g = torch.cat([g, rg]); x = torch.cat([x, rn])
+            g, keep = overlay(g)
         with torch.autocast('cuda', dtype=torch.bfloat16):
             c1, m, b, c2 = net(g)
         out = apply_cmc(g, c1.float(), m.float(), b.float(), c2.float())
-        loss = (out - x).abs().mean() + 0.3 * ((out - x) ** 2).mean().sqrt()
+        d = (out - x) * keep
+        loss = d.abs().mean() + 0.3 * (d ** 2).mean().sqrt()
         opt.zero_grad(set_to_none=True); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 2.0); opt.step(); sched.step()
         tot += loss.item(); nb += 1; step += 1
     e, e0 = evaluate(net)
-    log(f'epoch {ep + 1}/{a.epochs} loss {tot / nb:.4f} | eval MAE/255: no-correction {e0.mean():.2f} -> model {e.mean():.2f} | improved {(e < e0).float().mean() * 100:.0f}% | {time.time() - t0:.0f}s')
+    log(f'epoch {ep + 1}/{a.epochs} loss {tot / nb:.4f} | eval MAE/255: no-correction {e0.mean():.2f} -> model {e.mean():.2f} | improved {(e < e0).float().mean() * 100:.0f}% | heavy {evaluate_heavy(net)[1]:.2f} -> {evaluate_heavy(net)[0]:.2f} | real {evaluate_real(net)[1]:.2f} -> {evaluate_real(net)[0]:.2f} | {time.time() - t0:.0f}s')
 
 e, e0 = evaluate(net)
 kinds = sorted({c['kind'] for c in idx})
@@ -170,7 +267,7 @@ for k in kinds:
     log(f'  {k:12s} n={int(sel.sum()):3d} no-correction {e0[sel].mean():6.2f} -> model {e[sel].mean():6.2f}')
 net.eval().cpu()
 os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-torch.save(net.state_dict(), os.path.splitext(a.cache)[0] + '_degrade.pt')
+torch.save(net.state_dict(), a.save or os.path.splitext(a.cache)[0] + '_degrade.pt')
 ex = Export(net); x = torch.rand(1, 3, 224, 224)
 torch.onnx.export(ex, x, a.out, input_names=['image'], output_names=['params'], opset_version=17, dynamo=False)
 import onnxruntime as ort  # noqa: E402
