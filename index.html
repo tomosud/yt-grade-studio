@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120843">
+<link rel="stylesheet" href="style.css?v=202612120845">
 </head>
 <body>
 <header>
@@ -67,7 +67,7 @@
       </div>
       <div class="dgrow">
         <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
-        <label class="chk" title="Analyze the frame automatically every time the video is paused (while this tab is open). Needs tab capture: it is requested when you turn this on."><input type="checkbox" id="dgAuto">Auto analyze on pause</label>
+        <label class="chk" title="Analyze the frame automatically whenever the paused video shows a new frame: on pause, frame step, or after moving the time slider (while this tab is open). Needs tab capture: it is requested when you turn this on."><input type="checkbox" id="dgAuto">Auto analyze when paused</label>
       </div>
       <p class="hint" id="dgStatus">Load a video, pause on a representative frame and press Analyze frame.</p>
       <div class="phead sec"><b>LUT</b><small>what is exported (16 blue slices; red →, green ↓)</small></div>
@@ -172,7 +172,7 @@
 </dialog>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120843"></script>
-<script src="app.js?v=202612120843"></script>
+<script src="colorlab.js?v=202612120845"></script>
+<script src="app.js?v=202612120845"></script>
 </body>
 </html>

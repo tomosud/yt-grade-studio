@@ -1004,16 +1004,18 @@ function dgSync() { // パネルを state.neutral に合わせる
   $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
 // 自動解析: 動画を一時停止するたびに、その場面で Analyze frame を実行する (De-grade タブを開いている間だけ)
-let dgAutoTimer = 0;
-function dgAutoOnState(st) {
-  clearTimeout(dgAutoTimer);
-  if (st !== 2 || !$('#dgAuto').checked || !document.body.classList.contains('tab-dg')) return;
-  dgAutoTimer = setTimeout(() => {
-    if (DG.busy || !playerOK || player.getPlayerState() !== 2) return;
-    if (!capStream) { $('#dgStatus').textContent = 'Auto analyze needs tab capture: press Analyze frame once and allow sharing this tab.'; return; }
-    dgRun(false);
-  }, 500); // 停止した絵が表示されるのを待つ。すぐ再生し直したら取り消す
+// 停止中の再生位置を見張る: 一時停止・コマ送り・タイムスライダーの移動のどれでも、位置が変わって 0.5 秒落ち着いたら解析する
+const DGA = { seen: -1, stable: 0, done: -1 };
+function dgAutoOnState(st) { // 一時停止したのにタブ共有が無いときだけ案内を出す
+  if (st === 2 && $('#dgAuto').checked && document.body.classList.contains('tab-dg') && !capStream) $('#dgStatus').textContent = 'Auto analyze needs tab capture: press Analyze frame once and allow sharing this tab.';
 }
+setInterval(() => {
+  if (!$('#dgAuto').checked || !document.body.classList.contains('tab-dg') || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
+  const t = player.getCurrentTime();
+  if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
+  if (t === DGA.done || DG.busy || ++DGA.stable < 2) return;
+  DGA.done = t; dgRun(false);
+}, 250);
 $('#dgAuto').addEventListener('change', e => { // オンにした操作 (ユーザーの操作) の中でタブ共有を始めておく。停止のたびには許可を求められないため
   if (e.target.checked && !capStream) startScopes();
   saveSession();
