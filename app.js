@@ -1071,7 +1071,9 @@ function refsAdd(src, name, id, first) {
       del.addEventListener('click', ev => { ev.stopPropagation(); idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); });
       el.append(del);
     }
-    el.addEventListener('click', () => { if (REFS.hover !== it) refsZoom(it); else { REFS.hoverRaw = !REFS.hoverRaw; refsZoomPaint(); } }); // クリックで拡大表示を無加工 (LUT なし) に切り替える
+    // 押している間だけ、拡大表示を無加工 (LUT なし) にする
+    el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; if (REFS.hover !== it) refsZoom(it); REFS.hoverRaw = true; refsZoomPaint(); });
+    for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { if (REFS.hoverRaw) { REFS.hoverRaw = false; refsZoomPaint(); } });
     el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => refsZoom(null));
     REFS.items.push(it); if (first) $('#refs').prepend(el); else $('#refs').append(el);
     refsPaint(it);
@@ -1103,7 +1105,7 @@ function refsLutApply(src, L) {
 function refsZoomPaint(L = refsLut()) {
   if (!REFS.hoverSrc) return; const z = $('#refZoom'), raw = REFS.hoverRaw || !L;
   z.firstElementChild.getContext('2d').putImageData(raw ? REFS.hoverSrc : refsLutApply(REFS.hoverSrc, L), 0, 0);
-  z.lastElementChild.textContent = REFS.hoverRaw ? 'Original (no look) — click the photo again to show the look' : L ? 'Look LUT applied — click the photo to see the original' : 'Original — no look yet (analyze a frame first)';
+  z.lastElementChild.textContent = REFS.hoverRaw ? 'Original (no look) — release to show the look' : L ? 'Look LUT applied — hold the mouse button to see the original' : 'Original — no look yet (analyze a frame first)';
   z.classList.toggle('raw', raw);
 }
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
