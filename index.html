@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=202612120827">
 </head>
 <body>
 <header>
@@ -67,6 +67,7 @@
       </div>
       <div class="dgrow">
         <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
+        <label class="chk" title="Analyze the frame automatically every time the video is paused (while this tab is open). Needs tab capture: it is requested when you turn this on."><input type="checkbox" id="dgAuto">Auto analyze on pause</label>
       </div>
       <p class="hint" id="dgStatus">Load a video, pause on a representative frame and press Analyze frame.</p>
       <div class="phead sec"><b>LUT</b><small>what is exported (16 blue slices; red →, green ↓)</small></div>
@@ -149,6 +150,7 @@
     </div>
     <div class="donly gcol">
       <div class="phead sec"><b>REFERENCES</b><small>neutral photos with the look LUT applied</small>
+        <button id="refAdd" title="Add your own neutral images. They are stored in this browser (IndexedDB) and can be removed with the × on each image.">+ Image</button><input type="file" id="refFile" accept="image/*" multiple hidden>
         <button id="refCmp" title="Hold to see the reference photos without the look">Hold: no look</button>
       </div>
       <div id="refs"></div>
@@ -168,8 +170,9 @@
   <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
 </dialog>
+<div id="refZoom" hidden><canvas></canvas></div>
 <div id="toast"></div>
-<script src="colorlab.js"></script>
-<script src="app.js"></script>
+<script src="colorlab.js?v=202612120827"></script>
+<script src="app.js?v=202612120827"></script>
 </body>
 </html>

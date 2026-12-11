@@ -446,11 +446,12 @@ const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_
 const idb = (() => {
   let dbp = null;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('yt-grade-studio', 2);
+    const r = indexedDB.open('yt-grade-studio', 3);
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
       if (!db.objectStoreNames.contains('keeps')) db.createObjectStore('keeps', { keyPath: 'id', autoIncrement: true });
+      if (!db.objectStoreNames.contains('refs')) db.createObjectStore('refs', { keyPath: 'id', autoIncrement: true }); // 自分で足した参照写真
     };
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
@@ -465,6 +466,11 @@ const idb = (() => {
       put: rec => run('readwrite', s => s.put(rec), 'keeps'), // id なしなら採番され、その id が返る
       del: id => run('readwrite', s => s.delete(id), 'keeps'),
     },
+    refs: {
+      all: () => run('readonly', s => s.getAll(), 'refs'),
+      put: rec => run('readwrite', s => s.put(rec), 'refs'),
+      del: id => run('readwrite', s => s.delete(id), 'refs'),
+    },
   };
 })();
 let restored = false, sessTimer = 0;
@@ -476,7 +482,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
       state, split, splitPos, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
-      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked,
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, dgAuto: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
   if (now === true) write(); else sessTimer = setTimeout(write, 400);
@@ -545,7 +551,7 @@ function attachPlayer() {
   try {
     player = new YT.Player(yt, { events: {
       onReady: () => { playerOK = true; noteTitle(); },
-      onStateChange: e => { if (e.data === 1) stepT = null; noteTitle(); },
+      onStateChange: e => { if (e.data === 1) stepT = null; noteTitle(); if (typeof dgAutoOnState === 'function') dgAutoOnState(e.data); },
     } });
   } catch (e) { console.warn('YT API attach failed', e); }
 }
@@ -873,8 +879,10 @@ keepBar.addEventListener('click', async e => {
 idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => console.warn('IndexedDB keeps read failed', e));
 
 /* ---------- de-grade: 元の映像から素の状態を推定し、素 → 元のルックの LUT を作る ---------- */
+// キャッシュバスター: index.html が app.js に付けた ?v= (tools/bump_version.py が更新) を、モデルと参照写真の URL にも付ける
+const VER = (() => { try { return new URL(document.currentScript.src).search; } catch (e) { return ''; } })();
 const DG = { frames: [], busy: false, sess: null };
-const REF_EXTRA = ['portrait_a', 'portrait_b', 'portrait_c', 'group', 'kitchen', 'chart', 'street_day', 'street_night', 'living', 'forest', 'beach', 'car_interior']; // 人物などの追加の参照写真 (refs/<name>.jpg)
+const REF_FILES = ['portrait_a', 'portrait_b', 'portrait_c', 'group', 'kitchen', 'chart', 'street_day', 'street_night', 'living', 'forest', 'beach', 'car_interior', 'dark_room', 'dark_portrait', 'dark_alley', 'dark_bar', 'dark_forest', 'dark_car', 'dark_theater', 'dim_office', 'dim_kitchen', 'dim_stairs', 'dusk_street', 'overcast_market', 'backlit_window', 'night_restaurant', 'bright_snow', 'bright_studio', 'bright_desert', 'mid_classroom', 'mid_workshop', 'mid_rain', 'mixed_contrast'].map(n => 'refs/' + n + '.jpg' + VER); // 中立な参照写真 (画像生成 AI で作成。明るい場面から暗い場面まで)
 const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.append(s); });
@@ -882,7 +890,7 @@ async function dgSession() { // 推論は ONNX Runtime Web (WASM)。初回だけ
   if (DG.sess) return DG.sess;
   if (!window.ort) await loadScript(ORT_URL + 'ort.min.js');
   ort.env.wasm.wasmPaths = ORT_URL; ort.env.wasm.numThreads = 1;
-  return DG.sess = await ort.InferenceSession.create('models/degrade.onnx', { executionProviders: ['wasm'] });
+  return DG.sess = await ort.InferenceSession.create('models/degrade.onnx' + VER, { executionProviders: ['wasm'] });
 }
 // フィルタを外した元の映像を 1 枚取り込む (タブ共有を使う。スコープと同じストリーム)
 async function grabRawFrame() {
@@ -995,6 +1003,21 @@ function dgSync() { // パネルを state.neutral に合わせる
   const wbTxt = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
   $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
+// 自動解析: 動画を一時停止するたびに、その場面で Analyze frame を実行する (De-grade タブを開いている間だけ)
+let dgAutoTimer = 0;
+function dgAutoOnState(st) {
+  clearTimeout(dgAutoTimer);
+  if (st !== 2 || !$('#dgAuto').checked || !document.body.classList.contains('tab-dg')) return;
+  dgAutoTimer = setTimeout(() => {
+    if (DG.busy || !playerOK || player.getPlayerState() !== 2) return;
+    if (!capStream) { $('#dgStatus').textContent = 'Auto analyze needs tab capture: press Analyze frame once and allow sharing this tab.'; return; }
+    dgRun(false);
+  }, 500); // 停止した絵が表示されるのを待つ。すぐ再生し直したら取り消す
+}
+$('#dgAuto').addEventListener('change', e => { // オンにした操作 (ユーザーの操作) の中でタブ共有を始めておく。停止のたびには許可を求められないため
+  if (e.target.checked && !capStream) startScopes();
+  saveSession();
+});
 $('#dgAnalyze').addEventListener('click', () => dgRun(false));
 $('#dgAdd').addEventListener('click', () => dgRun(true));
 $('#dgImg').addEventListener('click', () => $('#dgFile').click());
@@ -1032,30 +1055,67 @@ for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCu
 }
 
 /* ---------- 参照写真: 標準的な露出・ホワイトバランスの写真にルック LUT を掛けて、取り出したルックを見て確かめる ---------- */
-const REF_FILES = [...REF_EXTRA, ...Array.from({ length: 22 }, (_, i) => 'p' + String(i + 1).padStart(2, '0'))].map(n => 'refs/' + n + '.jpg');
-const REFS = { items: null, raw: false, timer: 0 };
-function refsLoad() { // De-grade タブを初めて開いたときに読む
+const REFS = { items: null, raw: false, timer: 0, hover: null };
+// 1 枚ぶんのタイルを作る。id があれば自分で足した画像 (IndexedDB に保存、× で消せる)
+function refsAdd(src, name, id, first) {
+  const im = new Image();
+  im.onload = () => {
+    const w = Math.min(im.naturalWidth, 320), c = document.createElement('canvas'); // 一覧は軽い縮小版で描き、拡大表示のときだけ元の解像度で計算する c.width = w; c.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
+    const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
+    const el = document.createElement('div'); el.className = 'ref'; el.title = name; el.append(c);
+    const it = { c, x, el, id, im, src: x.getImageData(0, 0, c.width, c.height) };
+    if (id != null) {
+      const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove this image';
+      del.addEventListener('click', () => { idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); });
+      el.append(del);
+    }
+    el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => refsZoom(null));
+    REFS.items.push(it); if (first) $('#refs').prepend(el); else $('#refs').append(el);
+    refsPaint(it);
+  };
+  im.src = src;
+}
+function refsLoad() { // De-grade タブを初めて開いたときに読む。自分の画像が先、同梱の写真が後
   if (REFS.items) return; REFS.items = [];
-  for (const src of REF_FILES) {
-    const im = new Image();
-    im.onload = () => {
-      const c = document.createElement('canvas'); c.width = 192; c.height = Math.round(192 * im.naturalHeight / im.naturalWidth); c.title = src;
-      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
-      const it = { c, x, src: x.getImageData(0, 0, c.width, c.height) }; REFS.items.push(it); $('#refs').append(c); refsPaint(it);
-    };
-    im.src = src;
-  }
+  idb.refs.all().then(a => { for (const r of a.sort((p, q) => p.id - q.id)) if (r.blob) refsAdd(URL.createObjectURL(r.blob), r.name || 'image', r.id, true); }).catch(e => console.warn('IndexedDB refs read failed', e))
+    .finally(() => { for (const src of REF_FILES) refsAdd(src, src); });
 }
-function refsLut() { const np = REFS.raw ? null : neutralEff(state.neutral); return np ? CL.lutFromFn(CL.cmcInverseFn(np), 33) : null; }
-function refsPaint(it, L = refsLut()) {
-  if (!L) return it.x.putImageData(it.src, 0, 0);
-  const o = new ImageData(new Uint8ClampedArray(it.src.data), it.src.width, it.src.height), d = o.data, t = [0, 0, 0];
+// マウスを載せた写真を大きく見せる (右の列の左隣、動画の上に重ねる。操作は素通し)
+function refsZoom(it) {
+  REFS.hover = it; const z = $('#refZoom'); z.hidden = !it; if (!it) { REFS.hoverSrc = null; return; }
+  const zc = z.firstElementChild, a = $('#scopes').getBoundingClientRect(), r = it.el.getBoundingClientRect(), zx = zc.getContext('2d', { willReadFrequently: true });
+  zc.width = Math.min(it.im.naturalWidth, 1280); zc.height = Math.max(1, Math.round(zc.width * it.im.naturalHeight / it.im.naturalWidth));
+  zx.drawImage(it.im, 0, 0, zc.width, zc.height); REFS.hoverSrc = zx.getImageData(0, 0, zc.width, zc.height);
+  const side = a.left > 420, maxW = side ? Math.max(360, a.left - $('#viewCol').getBoundingClientRect().left - 16) : innerWidth - 16, /* 広い画面では動画の列に収め、左の操作パネルを隠さない */ w = Math.min(maxW, zc.width, (innerHeight - 24) * zc.width / zc.height), h = w * zc.height / zc.width;
+  z.style.width = w + 'px';
+  z.style.left = (side ? a.left - w - 12 : (innerWidth - w) / 2) + 'px';
+  z.style.top = Math.max(8, Math.min(innerHeight - h - 8, side ? r.top + r.height / 2 - h / 2 : r.top - h - 8)) + 'px';
+  refsZoomPaint();
+}
+function refsLutApply(src, L) {
+  const o = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), d = o.data, t = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) { CL.lutSample(L, 33, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], t); d[i] = t[0] * 255 + 0.5; d[i + 1] = t[1] * 255 + 0.5; d[i + 2] = t[2] * 255 + 0.5; }
-  it.x.putImageData(o, 0, 0);
+  return o;
 }
+function refsZoomPaint(L = refsLut()) { if (REFS.hoverSrc) $('#refZoom').firstElementChild.getContext('2d').putImageData(L ? refsLutApply(REFS.hoverSrc, L) : REFS.hoverSrc, 0, 0); }
+$('#refAdd').addEventListener('click', () => $('#refFile').click());
+$('#refFile').addEventListener('change', async e => { // 自分の画像を足す。長辺 1600 までに縮めた JPEG を IndexedDB に残す
+  const files = [...e.target.files]; e.target.value = ''; refsLoad(); let n = 0;
+  for (const f of files) {
+    try {
+      const bmp = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k)); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9)), id = await idb.refs.put({ name: f.name, blob, added: Date.now() });
+      refsAdd(URL.createObjectURL(blob), f.name, id, true); n++;
+    } catch (err) { console.error(err); toast('Could not add ' + f.name); }
+  }
+  if (n) toast(n + ' image' + (n > 1 ? 's' : '') + ' added to the references (stored in this browser)');
+});
+function refsLut() { const np = REFS.raw ? null : neutralEff(state.neutral); return np ? CL.lutFromFn(CL.cmcInverseFn(np), 33) : null; }
+function refsPaint(it, L = refsLut()) { it.x.putImageData(L ? refsLutApply(it.src, L) : it.src, 0, 0); }
 function refsDraw() { // スライダーを動かしている間は間引く
   if (!REFS.items || !document.body.classList.contains('tab-dg')) return;
-  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); }, 60);
+  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); refsZoomPaint(L); }, 60);
 }
 { const b = $('#refCmp'), set = v => { if (REFS.raw !== v) { REFS.raw = v; b.classList.toggle('on', v); refsDraw(); } };
   b.addEventListener('pointerdown', () => set(true)); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => set(false)); }
@@ -1083,6 +1143,7 @@ syncUI(); drawScopeIdle(); render();
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
     if (typeof s.keepVideo === 'boolean') $('#keepVideo').checked = s.keepVideo;
+    if (typeof s.dgAuto === 'boolean') $('#dgAuto').checked = s.dgAuto;
   }
   const p = new URLSearchParams(location.hash.slice(1));
   // URL に動画/グレードがあり、それが前回自分で書いたものと違えば共有リンクとして優先。それ以外は IndexedDB から復元
