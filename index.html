@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120827">
+<link rel="stylesheet" href="style.css?v=202612120843">
 </head>
 <body>
 <header>
@@ -149,7 +149,7 @@
     <small class="hint">Click to add a point / drag to move / double-click to remove</small>
     </div>
     <div class="donly gcol">
-      <div class="phead sec"><b>REFERENCES</b><small>neutral photos with the look LUT applied</small>
+      <div class="phead sec"><b>REFERENCES</b><small>hover: enlarge · click: original</small>
         <button id="refAdd" title="Add your own neutral images. They are stored in this browser (IndexedDB) and can be removed with the × on each image.">+ Image</button><input type="file" id="refFile" accept="image/*" multiple hidden>
         <button id="refCmp" title="Hold to see the reference photos without the look">Hold: no look</button>
       </div>
@@ -170,9 +170,9 @@
   <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
 </dialog>
-<div id="refZoom" hidden><canvas></canvas></div>
+<div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120827"></script>
-<script src="app.js?v=202612120827"></script>
+<script src="colorlab.js?v=202612120843"></script>
+<script src="app.js?v=202612120843"></script>
 </body>
 </html>

@@ -495,7 +495,7 @@ function saveHash() {
     if (video) { p.set('v', video.id); if (video.start) p.set('t', video.start); }
     if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
     if (document.body.classList.contains('big')) p.set('big', '1');
-    if (document.body.classList.contains('tab-dg')) p.set('tab', 'dg');
+    p.set('tab', document.body.classList.contains('tab-dg') ? 'dg' : 'grade');
     history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
   }, 300);
 }
@@ -503,7 +503,7 @@ function loadHash() {
   const p = new URLSearchParams(location.hash.slice(1));
   if (p.get('g')) { try { applyState(JSON.parse(b64d(p.get('g')))); } catch (e) { console.warn('grade parse failed', e); } }
   if (p.has('big')) setBig(p.get('big') === '1');
-  if (typeof setTab === 'function' && restored) setTab(p.get('tab') === 'dg' ? 'dg' : 'grade');
+  if (typeof setTab === 'function' && restored) setTab(linkTab(p));
   const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: parseInt(p.get('t')) || 0 });
 }
 
@@ -1066,9 +1066,10 @@ function refsAdd(src, name, id, first) {
     const it = { c, x, el, id, im, src: x.getImageData(0, 0, c.width, c.height) };
     if (id != null) {
       const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove this image';
-      del.addEventListener('click', () => { idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); });
+      del.addEventListener('click', ev => { ev.stopPropagation(); idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); });
       el.append(del);
     }
+    el.addEventListener('click', () => { if (REFS.hover !== it) refsZoom(it); else { REFS.hoverRaw = !REFS.hoverRaw; refsZoomPaint(); } }); // クリックで拡大表示を無加工 (LUT なし) に切り替える
     el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => refsZoom(null));
     REFS.items.push(it); if (first) $('#refs').prepend(el); else $('#refs').append(el);
     refsPaint(it);
@@ -1082,11 +1083,11 @@ function refsLoad() { // De-grade タブを初めて開いたときに読む。�
 }
 // マウスを載せた写真を大きく見せる (右の列の左隣、動画の上に重ねる。操作は素通し)
 function refsZoom(it) {
-  REFS.hover = it; const z = $('#refZoom'); z.hidden = !it; if (!it) { REFS.hoverSrc = null; return; }
+  REFS.hover = it; REFS.hoverRaw = false; const z = $('#refZoom'); z.hidden = !it; if (!it) { REFS.hoverSrc = null; return; }
   const zc = z.firstElementChild, a = $('#scopes').getBoundingClientRect(), r = it.el.getBoundingClientRect(), zx = zc.getContext('2d', { willReadFrequently: true });
   zc.width = Math.min(it.im.naturalWidth, 1280); zc.height = Math.max(1, Math.round(zc.width * it.im.naturalHeight / it.im.naturalWidth));
   zx.drawImage(it.im, 0, 0, zc.width, zc.height); REFS.hoverSrc = zx.getImageData(0, 0, zc.width, zc.height);
-  const side = a.left > 420, maxW = side ? Math.max(360, a.left - $('#viewCol').getBoundingClientRect().left - 16) : innerWidth - 16, /* 広い画面では動画の列に収め、左の操作パネルを隠さない */ w = Math.min(maxW, zc.width, (innerHeight - 24) * zc.width / zc.height), h = w * zc.height / zc.width;
+  const side = a.left > 420, maxW = side ? Math.max(360, a.left - $('#viewCol').getBoundingClientRect().left - 16) : innerWidth - 16, /* 広い画面では動画の列に収め、左の操作パネルを隠さない */ w = Math.min(maxW, zc.width, (innerHeight - 48) * zc.width / zc.height), h = w * zc.height / zc.width + 24;
   z.style.width = w + 'px';
   z.style.left = (side ? a.left - w - 12 : (innerWidth - w) / 2) + 'px';
   z.style.top = Math.max(8, Math.min(innerHeight - h - 8, side ? r.top + r.height / 2 - h / 2 : r.top - h - 8)) + 'px';
@@ -1097,7 +1098,12 @@ function refsLutApply(src, L) {
   for (let i = 0; i < d.length; i += 4) { CL.lutSample(L, 33, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], t); d[i] = t[0] * 255 + 0.5; d[i + 1] = t[1] * 255 + 0.5; d[i + 2] = t[2] * 255 + 0.5; }
   return o;
 }
-function refsZoomPaint(L = refsLut()) { if (REFS.hoverSrc) $('#refZoom').firstElementChild.getContext('2d').putImageData(L ? refsLutApply(REFS.hoverSrc, L) : REFS.hoverSrc, 0, 0); }
+function refsZoomPaint(L = refsLut()) {
+  if (!REFS.hoverSrc) return; const z = $('#refZoom'), raw = REFS.hoverRaw || !L;
+  z.firstElementChild.getContext('2d').putImageData(raw ? REFS.hoverSrc : refsLutApply(REFS.hoverSrc, L), 0, 0);
+  z.lastElementChild.textContent = REFS.hoverRaw ? 'Original (no look) — click the photo again to show the look' : L ? 'Look LUT applied — click the photo to see the original' : 'Original — no look yet (analyze a frame first)';
+  z.classList.toggle('raw', raw);
+}
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
 $('#refFile').addEventListener('change', async e => { // 自分の画像を足す。長辺 1600 までに縮めた JPEG を IndexedDB に残す
   const files = [...e.target.files]; e.target.value = ''; refsLoad(); let n = 0;
@@ -1121,6 +1127,8 @@ function refsDraw() { // スライダーを動かしている間は間引く
   b.addEventListener('pointerdown', () => set(true)); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => set(false)); }
 
 /* ---------- タブ: Grade / De-grade。動画・再生位置・状態は共通で、パネルだけ切り替える ---------- */
+// De-grade が既定のタブ。tab の無い古いリンクは、グレード (g) を持っていれば Grade として開く
+function linkTab(p) { const t = p.get('tab'); return t === 'grade' || t === 'dg' ? t : p.has('g') ? 'grade' : 'dg'; }
 function setTab(t) {
   const dg = t === 'dg'; document.body.classList.toggle('tab-dg', dg);
   for (const b of $('#tabs').children) b.classList.toggle('on', (b.dataset.tab === 'dg') === dg);
@@ -1156,7 +1164,7 @@ syncUI(); drawScopeIdle(); render();
     if (s.video && /^[\w-]{11}$/.test(s.video.id)) loadVideo({ id: s.video.id, start: Math.max(0, Math.floor(+s.video.start || 0)) });
   }
   const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
-  if ((fromLink ? p.get('tab') : s && s.tab) === 'dg') setTab('dg');
+  if ((fromLink ? linkTab(p) : s && s.tab ? s.tab : 'dg') === 'dg') setTab('dg');
   restored = true; saveSession();
 })();
 addEventListener('hashchange', loadHash);
