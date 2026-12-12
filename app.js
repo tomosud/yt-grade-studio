@@ -802,6 +802,7 @@ $('#recent').addEventListener('change', e => { const id = e.target.value; e.targ
  * 読み直さない (cue しない) ので、最後に見ていたコマ・位置・状態がそのまま残り、再生前のサムネイル表示に戻らない。隠した側は一時停止する。
  * 同じ動画なら同じプレイヤーを使い、何もしない。player / playerOK は表示中のプレイヤーを指す */
 const ytEls = [yt, (() => { const e = yt.cloneNode(false); e.id = 'yt2'; e.title = 'YouTube player 2'; e.removeAttribute('src'); e.style.visibility = 'hidden'; yt.after(e); return e; })()];
+for (const e of ytEls) { e.classList.add('ytp'); Object.assign(e.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', border: '0', display: 'block' }); } // 枠いっぱい: CSS に加えて要素にも直接 (古い CSS が残っていても崩れない)
 const SL = [{ p: null, ok: false, vid: null, want: null }, { p: null, ok: false, vid: null, want: null }]; let slot = 0;
 function useSlot(i) {
   if (i !== slot) { const o = SL[slot]; if (o.ok) try { if (o.p.getPlayerState() === 1) o.p.pauseVideo(); } catch (e) {} }

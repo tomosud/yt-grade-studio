@@ -69,7 +69,7 @@ dialog .chk { margin: 4px 0; }
   width: min(100cqw, 100cqh * 16 / 9);
 }
 #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; }
-#stage > iframe, #yt, #yt2 { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+#stage > iframe, .ytp, #yt, #yt2 { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 #lv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: block; } /* ローカルの動画ファイル */
 #lv[hidden] { display: none; }
 .ov { position: absolute; pointer-events: none; }
