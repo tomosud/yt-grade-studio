@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121843">
+<link rel="stylesheet" href="style.css?v=202612121854">
 </head>
 <body class="tab-dg">
 <header>
@@ -29,7 +29,7 @@
   <button id="fs">Fullscreen</button>
   <button id="reset" class="gonly">Reset</button>
   <button id="share">Share</button>
-  <button id="export" class="gonly" title="Save the grade (wheels, white balance, curves, lens) as JSON">Save</button>
+  <button id="export" class="gonly" title="Save the grade (wheels, white balance, curves) as JSON">Save</button>
   <button id="import" class="gonly" title="Open a saved grade JSON (only the grade is read)">Open</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
@@ -38,7 +38,7 @@
   <aside id="wheelsCol" class="side gonly">
     <div class="phead"><b>SOURCE</b><small>what the grade starts from</small></div>
     <div class="lockNote" hidden><span></span><button class="primary">Allow tab capture</button></div>
-    <div id="grAutoBar" class="on" title="De-grade the video first: show it neutral, then the lens and the grade. Uses the look analyzed in ① De-grade when it is the same video; otherwise each paused frame is analyzed here automatically. LUT export and UE values contain the grade only (wheels + curves), never the de-grade.">
+    <div id="grAutoBar" class="on" title="De-grade the video first: show it neutral, then the grade. Uses the look analyzed in ① De-grade when it is the same video; otherwise each paused frame is analyzed here automatically. LUT export and UE values contain the grade only (wheels + curves), never the de-grade.">
       <div class="autohead"><b>DE-GRADE FIRST</b><span id="grAutoState">ON</span><button id="grAutoBtn">Turn off</button></div>
       <div id="grFlow" class="flow"></div>
       <p id="grSrc"></p>
@@ -48,8 +48,6 @@
         <small id="grPrevCap"></small>
       </div>
     </div>
-    <div class="phead sec"><b>LENS</b><small>before the grade: applied to the picture before any color change</small></div>
-    <div id="fx" class="sliders"></div>
     <div class="phead sec"><b>COLOR WHEELS</b><small>same values as Unreal Engine · double-click to reset</small></div>
     <div id="wheels"></div>
     <p class="hint" id="grApprox"></p>
@@ -67,8 +65,8 @@
     <div class="phead sec"><b>LUT</b><small>left: tone curves of gray (R G B) on the color each gray turns into (cast ×2.5; bottom strips: output over input) · right: color shift · hover: the LUT itself</small></div>
     <div class="lutrow">
       <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input, on the color each gray turns into (cast magnified 2.5x). Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-      <div class="lutinfo"><b>Grade</b><small>wheels + curves only (no de-grade, no lens)</small>
-        <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Wheels + curves only: the de-grade and the lens (soften / bloom) are not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
+      <div class="lutinfo"><b>Grade</b><small>wheels + curves only (no de-grade)</small>
+        <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Wheels + curves only: the de-grade is not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
         <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button></span></div>
     </div>
   </aside>
@@ -124,7 +122,7 @@
         <input type="range" id="dgWbS" min="0" max="1" step="0.01" value="1"><output id="dgWbSOut">1.00</output>
       </div>
       <div class="dgrow">
-        <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the lens, wheels and curves are applied in the Grade tab on top of it (when “De-grade the video first” is on there)."><input type="checkbox" id="dgOn">Apply to the video</label>
+        <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the wheels and curves are applied in the Grade tab on top of it (when “De-grade the video first” is on there)."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
       <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b></button></div>
@@ -229,12 +227,12 @@
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="resetAsk" class="pop" role="dialog" aria-labelledby="resetAskT" hidden>
   <b id="resetAskT">Reset the grade?</b>
-  <p>Wheels, white balance, curves and lens (sharpen / bloom) go back to default. The de-grade and everything else stay.</p>
+  <p>Wheels, white balance, curves go back to default. The de-grade and everything else stay.</p>
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121843"></script>
-<script src="uegrade.js?v=202612121843"></script>
-<script src="app.js?v=202612121843"></script>
+<script src="colorlab.js?v=202612121854"></script>
+<script src="uegrade.js?v=202612121854"></script>
+<script src="app.js?v=202612121854"></script>
 </body>
 </html>

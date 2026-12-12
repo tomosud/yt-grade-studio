@@ -10,11 +10,10 @@ const TAU = Math.PI * 2;
 const CL = window.ColorLab;
 
 const UEG = window.UEG;
-// グレードは UE (Unreal Engine) の Post Process Color Grading と同じ値で持つ (uegrade.js)。カーブとレンズ (ソフト / ブルーム) はこのツールだけのもの
+// グレードは UE (Unreal Engine) の Post Process Color Grading と同じ値で持つ (uegrade.js)。カーブはこのツールだけのもの。レンズ (ソフト / ブルーム) は廃止した: 古いデータの bloom / sharpen などは読み飛ばす
 const DEF = () => ({
   ue: UEG.DEF(),
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
-  bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, // レンズ: 色を変える前の絵に掛ける (逆グレードの後、ホイールの前)
   // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
   neutral: null,
   // Grade タブ: 動画を逆グレードしてからグレードする (既定オン)。gnt = ① と違う動画のとき、Grade タブで推定したその動画の逆グレード ({ vid, …neutral と同じ形 })
@@ -24,12 +23,6 @@ const DEF = () => ({
 const PRIM = [ // state.ue の値 (UE の White Balance)
   ['temp', 'Temp (K)', 1500, 15000, 10],
   ['tint', 'Tint', -1, 1, 0.01],
-];
-const FX = [ // レンズ (色の前に掛かる)。グレイン・色収差・ビネット・レターボックスは色ではないので廃止した (古いデータのキーは読み飛ばす)
-  ['sharpen', 'Sharpen / Soften', -1, 2, 0.01],
-  ['bloom', 'Bloom intensity', 0, 1, 0.01],
-  ['bloomTh', 'Bloom threshold', 0, 0.95, 0.01],
-  ['bloomRad', 'Bloom radius', 1, 40, 0.5],
 ];
 const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線形光の輝度)
   ['shMax', 'Shadows max', 0.01, 1, 0.005],
@@ -55,13 +48,13 @@ const u4 = (r, g, b, w = 1) => [r, g, b, w];
 const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げると青く、上げると暖かくなる)
   'Select a look…': null,
   'Teal & Orange': { ue: { g: { con: u4(1, 1, 1, 1.1), sat: u4(1, 1, 1, 1.1) }, s: { gain: u4(0.8, 1, 1.15) }, h: { gain: u4(1, 0.93, 0.8) } } },
-  'Cinematic': { ue: { g: { con: u4(1, 1, 1, 1.12), sat: u4(1, 1, 1, 0.95) } }, bloom: 0.3, bloomTh: 0.65 },
+  'Cinematic': { ue: { g: { con: u4(1, 1, 1, 1.12), sat: u4(1, 1, 1, 0.95) } } },
   'Bleach Bypass': { ue: { g: { sat: u4(1, 1, 1, 0.5), con: u4(1, 1, 1, 1.3) } } },
-  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8) } }, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
+  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8) } }, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
   'Noir (B&W)': { ue: { g: { sat: u4(1, 1, 1, 0), con: u4(1, 1, 1, 1.35) } } },
   'Day for Night': { ue: { temp: 4800, g: { gain: u4(1, 1, 1, 0.5), sat: u4(1, 1, 1, 0.6), con: u4(1, 1, 1, 1.15) } } },
-  'Cyberpunk': { ue: { tint: 0.3, g: { sat: u4(1, 1, 1, 1.3), con: u4(1, 1, 1, 1.08) }, s: { gain: u4(0.85, 0.9, 1.2) }, h: { gain: u4(1.1, 0.9, 1.05) } }, bloom: 0.45, bloomTh: 0.55 },
-  'Warm Sunset': { ue: { temp: 8200, g: { sat: u4(1, 1, 1, 1.1) }, h: { gain: u4(1.05, 1, 0.88) } }, bloom: 0.2 },
+  'Cyberpunk': { ue: { tint: 0.3, g: { sat: u4(1, 1, 1, 1.3), con: u4(1, 1, 1, 1.08) }, s: { gain: u4(0.85, 0.9, 1.2) }, h: { gain: u4(1.1, 0.9, 1.05) } } },
+  'Warm Sunset': { ue: { temp: 8200, g: { sat: u4(1, 1, 1, 1.1) }, h: { gain: u4(1.05, 1, 0.88) } } },
 };
 
 let state = DEF();
@@ -142,7 +135,6 @@ UEG.ready.then(() => { ueReady = true; update(); }, e => { console.error(e); toa
 function buildFilter(splitInFilter, onlyDg) {
   const S = state; let cur = 'SourceGraphic', n = 0, h = '';
   const add = (tag, attrs, inner = '') => { const r = 's' + (++n); h += `<${tag} ${attrs} result="${r}">${inner}</${tag}>`; return r; };
-  const arith = (a, b, k2, k3, k4 = 0) => add('feComposite', `in="${a}" in2="${b}" operator="arithmetic" k1="0" k2="${k2}" k3="${k3}" k4="${k4}"`);
 
   // Chromium は feComponentTransfer の表の出力を 8bit に切り捨てるので、半階調ぶん足して四捨五入にする (CPU 側の計算 = LUT 書き出しと合わせるため。実測で確認)
   const HALF = 0.5 / 255, up = t => t.split(' ').map(v => Math.min(1, +v + HALF).toFixed(4)).join(' ');
@@ -156,18 +148,6 @@ function buildFilter(splitInFilter, onlyDg) {
   if (onlyDg) return h;
   const dgOut = cur; // Split の元の側を De-graded にするとき、SVG の中で切り分ける版はこれを元の側に使う
   const GR = curTab() === 'grade'; // De-grade タブの映像は逆グレードの結果だけ (レンズ・ホイール・カーブは Grade タブで掛かる)
-  // レンズ: 色を変える前の絵に掛ける (逆グレードの後、ホイールの前)。固定した参照写真には掛けない (色だけを見る)
-  const LENS = GR && !PIN.it;
-  if (LENS && S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
-    const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
-    cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
-  }
-  if (LENS && S.bloom > 0) { // 閾値抽出 → ぼかし → 加算
-    const k = 1 / (1 - S.bloomTh), f = `type="linear" slope="${k.toFixed(3)}" intercept="${(-S.bloomTh * k).toFixed(3)}"`;
-    const t = add('feComponentTransfer', `in="${cur}"`, `<feFuncR ${f}/><feFuncG ${f}/><feFuncB ${f}/>`);
-    const b = add('feGaussianBlur', `in="${t}" stdDeviation="${S.bloomRad}"`);
-    cur = arith(cur, b, 1, (S.bloom * 1.5).toFixed(3));
-  }
   const ch = GR ? gradeApprox() : null;
   if (ch) for (const l of ch.L) { // UE のホイール (近似): カーブ → 行列 → カーブ
     if (l.t === 'c') { const K = UEG.K; cur = add('feComponentTransfer', `in="${cur}"`, ['R', 'G', 'B'].map((n, c) => `<feFunc${n} type="table" tableValues="${Array.from(l.v.subarray(c * K, c * K + K), v => Math.min(1, v + HALF).toFixed(4)).join(' ')}"/>`).join('')); }
@@ -265,11 +245,10 @@ function splitLabels() {
   const O = { t: 'Original', d: ['orig'] };
   if (curTab() === 'dg' && PIN.it) return [{ t: 'Pinned image', d: ['orig'] }, neutralEff(state.neutral) ? { t: 'With the extracted look', d: ['look'] } : { t: 'Unchanged (no look yet)', d: ['orig'] }];
   if (curTab() === 'dg') return [O, neutralParams() ? { t: 'De-graded', d: ['dg'] } : { t: 'Unchanged (de-grade not applied)', d: ['orig'] }];
-  const dgd = !!vidNeutral(), gr = !gradeNeutral() || lensOn(); // 固定した参照画像には逆グレードもレンズも掛けない
+  const dgd = !!vidNeutral(), gr = !gradeNeutral(); // 固定した参照画像には逆グレードを掛けない
   if (dgd && splitA === 'dg') return [{ t: 'De-graded', d: ['dg'], pick: true }, gr ? { t: 'Graded', d: ['dg', 'grade'] } : { t: 'Unchanged', d: ['dg'] }]; // 比較元 = グレードが始まる絵: 違いはグレードだけ
   return [{ ...O, pick: dgd }, dgd && gr ? { t: 'De-graded + graded', d: ['dg', 'grade'] } : dgd ? { t: 'De-graded', d: ['dg'] } : gr ? { t: 'Graded', d: ['grade'] } : { t: 'Unchanged', d: ['orig'] }];
 }
-const lensOn = () => !PIN.it && (state.bloom > 0 || Math.abs(state.sharpen || 0) > 1e-3); // Grade タブでレンズが掛かっている
 $('#swA').addEventListener('pointerdown', e => { // 元の側のラベル: Original ⇔ De-graded (グレード前の中立の絵)
   if (e.button !== 0 || !e.currentTarget.classList.contains('pick')) return; e.preventDefault(); e.stopPropagation();
   setSplitA(splitA === 'dg' ? 'orig' : 'dg');
@@ -373,7 +352,6 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
   }
 }
 mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
-mkSliders($('#fx'), FX);
 mkSliders($('#regRange'), REG, () => state.ue, () => UEG.DEF());
 
 /* ---------- color wheels (UE と同じ値) ---------- */
@@ -572,7 +550,6 @@ function applyState(o) {
     else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;
     else if (num(o[k])) d[k] = o[k];
   }
-  for (const [k, , min, max] of FX) d[k] = clamp(d[k], min, max);
   // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
   if (o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
@@ -913,7 +890,7 @@ function toastUndo(msg, undo) {
 }
 /* グレードの設定 = ホイール (UE の値。ホワイトバランスと Shadows max / Highlights min・max を含む)・カーブ・レンズ。
  * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
-const GRADE_KEYS = ['ue', 'curves', 'bloom', 'bloomTh', 'bloomRad', 'sharpen'];
+const GRADE_KEYS = ['ue', 'curves']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
 const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
 // 保存物 (Keep・Save した JSON。古い形式は state 丸ごと) からグレードの設定だけを取り出す。無い項目は既定。① の解析結果などは読まない
 const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => s && typeof s === 'object' && q in s).map(q => [q, s[q]])) });
@@ -924,7 +901,7 @@ let lookIdx = 0; // ルックの選択欄で最後に選ばれていた項目 (c
 function gradeUndoable(msg) { const g = gradeOf(state), li = lookIdx; return () => toastUndo(msg, () => { setGrade(g); $('#look').selectedIndex = lookIdx = li; }); }
 function resetUI() {
   const b = $('#reset'), d = gradeIsDef(); if (b.disabled === d) return;
-  b.disabled = d; b.title = d ? 'The grade is already at default' : 'Reset the grade (wheels, white balance, curves, lens) to default — asks first';
+  b.disabled = d; b.title = d ? 'The grade is already at default' : 'Reset the grade (wheels, white balance, curves) to default — asks first';
 }
 for (const name in LOOKS) $('#look').add(new Option(name));
 $('#look').addEventListener('change', e => { // ルックはグレードの設定だけを置き換える (逆グレードなどは残す)。前のグレードは toast の Undo で戻せる
@@ -1014,8 +991,8 @@ async function exportLUT(fn, base, fmt) {
 for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).addEventListener('click', async () => {
   try {
     await UEG.ready; await exportLUT(gradeColorFn(), 'grade' + (video ? '_' + video.id : ''), fmt);
-    const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || !!grNeutral();
-    toast(skipped ? 'LUT exported: wheels + curves only (the de-grade and the lens are not part of it)' : fmt === 'ue' ? 'LUT exported: 256x16, 16-bit PNG' : 'LUT exported: 33-point .cube');
+    const skipped = !!grNeutral();
+    toast(skipped ? 'LUT exported: wheels + curves only (the de-grade is not part of it)' : fmt === 'ue' ? 'LUT exported: 256x16, 16-bit PNG' : 'LUT exported: 33-point .cube');
   } catch (e) { console.error(e); toast('LUT export failed'); }
 });
 /* ---------- UE に貼る値 ---------- */
@@ -1052,7 +1029,7 @@ $('#file').addEventListener('change', async e => {
     const old = !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o);
     if (!GRADE_KEYS.some(k => k in o) && !old) throw new Error('no grade');
     const skipped = ['neutral', 'gnt', 'dgFirst'].some(k => k in o && o[k] != null);
-    const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(gradeFrom(o)), undo = gradeUndoable('Grade loaded (wheels, white balance, curves, lens)' + (skipped ? ' — the de-grade in the file was skipped: only ① De-grade changes it.' : '.') + (old ? ' Its old color wheels could not be carried over.' : ''));
+    const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(gradeFrom(o)), undo = gradeUndoable('Grade loaded (wheels, white balance, curves)' + (skipped ? ' — the de-grade in the file was skipped: only ① De-grade changes it.' : '.') + (old ? ' Its old color wheels could not be carried over.' : ''));
     setGrade(gradeFrom(o)); $('#look').selectedIndex = lookIdx = 0; activeKeep = null; renderKeeps();
     if (changed) undo(); else toast('Grade loaded (same as the current grade)' + (skipped ? ' — the de-grade in the file was skipped.' : ''));
   } catch (err) { console.warn(err); toast('Could not read that JSON file'); }
@@ -1786,7 +1763,7 @@ function tabUI() {
 }
 // Grade タブの「逆グレードしてからグレード」の状態: 何が掛かっているか / 次に何をすればよいか
 /* SOURCE の流れの図: 今 Grade タブの映像に掛かっている段を、色の丸 (タブの丸と同じ作り) つきのチップを矢印でつないで示す。
- * 逆グレードがオン: Original → De-grade → (Lens) → Grade。推定待ちなら De-grade は破線・薄く。オフ / 固定した参照写真: Original → (Lens) → Grade。
+ * 逆グレードがオン: Original → De-grade → Grade。推定待ちなら De-grade は破線・薄く。オフ / 固定した参照写真: Original → Grade。
  * De-grade のチップを押すと、Turn off / Turn on と同じ切り替え */
 function flowDraw() {
   const el = $('#grFlow'); if (!el) return;
@@ -1796,7 +1773,6 @@ function flowDraw() {
   const parts = [chip('orig' + (has ? ' sel' : ''), G.orig, PIN.it ? 'Pinned image' : 'Original', (PIN.it ? 'The pinned reference image (neutral material).' : 'The video as it is.') + pickTip, split && !aDg)];
   if (on) parts.push(chip(has ? 'dg sel' : 'dg waiting', has ? G.dg : '', has ? 'De-grade' : 'De-grade (waiting)', has ? 'De-grade: removes the look of the video (same color as the de-grade LUT). The grade starts from this picture.' + pickTip + ' Turn off: the button above.' : 'De-grade: no estimate yet — the video is shown as it is until it is estimated.', split && aDg));
   else if (!PIN.it && video) parts.push(chip('dg off', '', 'De-grade off', 'De-grade first is off. Click: turn on'));
-  if (lensOn()) parts.push(chip('lens', '', 'Lens', 'Sharpen / soften and bloom (LENS)'));
   parts.push(chip('', G.grade, 'Grade', 'The wheels, white balance and curves (the color in the ② Grade tab)'));
   const h = parts.join('<b>→</b>'); if (el.innerHTML !== h) el.innerHTML = h;
 }
@@ -1815,9 +1791,9 @@ function grUI() {
   $('#grAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
   $('#grCapBtn').hidden = !auto || cap || !$('#capGate').hidden;
   const M = { ml: 'ML model', stat: 'statistical', none: 'no estimator' };
-  const msg = !video ? 'Load a video. Its de-grade is estimated automatically, then the lens and the wheels act on the neutral picture.'
+  const msg = !video ? 'Load a video. Its de-grade is estimated automatically, then the wheels act on the neutral picture.'
     : !on ? 'Off: the video is graded as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
-    : PIN.it ? 'Pinned reference image: neutral material, so it is not de-graded (and the lens is not applied).'
+    : PIN.it ? 'Pinned reference image: neutral material, so it is not de-graded.'
     : GRS.msg ? GRS.msg
     : src === 'dg' ? 'De-grade: the look analyzed in ① De-grade (same video: re-analyze it there).'
     : (GRS.err ? GRS.err + ' ' : '') + (src === 'gr'
