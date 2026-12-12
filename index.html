@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120951">
+<link rel="stylesheet" href="style.css?v=202612121034">
 </head>
 <body class="tab-dg">
 <header>
@@ -187,15 +187,15 @@
 <dialog id="ueDlg">
   <h3>Unreal Engine values</h3>
   <p class="hint">These are the color wheel values of the Grade tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
-  <div class="row"><select id="ueFmt"><option value="t3d">Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
+  <div class="row"><select id="ueFmt"><option value="d:all">Details panel: Color Grading category (all wheels at once)</option><option value="d:g">Details panel: Global group</option><option value="d:s">Details panel: Shadows group</option><option value="d:m">Details panel: Midtones group</option><option value="d:h">Details panel: Highlights group</option><option value="d:temp">Details panel: Temperature group</option><option value="t3d">New Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
   <textarea id="ueText" readonly rows="12" spellcheck="false"></textarea>
   <p class="hint" id="ueNote"></p>
   <div class="row"><button id="ueDo" class="primary">Copy</button><button id="ueClose">Close</button></div>
 </dialog>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120951"></script>
-<script src="uegrade.js?v=202612120951"></script>
-<script src="app.js?v=202612120951"></script>
+<script src="colorlab.js?v=202612121034"></script>
+<script src="uegrade.js?v=202612121034"></script>
+<script src="app.js?v=202612121034"></script>
 </body>
 </html>

@@ -255,6 +255,17 @@
   }
   const settingsText = P => { const p = props(P); return '(' + p.map(([k]) => `bOverride_${k}=True`).join(',') + ',' + p.map(([k, v]) => `${k}=${v}`).join(',') + ')'; };
   const listText = P => props(P).map(([k, v]) => `${k} = ${v}`).join('\n');
+  // Details パネルに貼る書式 (UE 5.9 の実機でコピーした中身と同じ形): {"Tagged":[["Settings.名前","値"],…]}。
+  // カテゴリやグループの見出しを右クリック → Paste (または Shift + 左クリック)。名前の組がそのカテゴリ / グループと全部一致しないと貼れない。
+  // which: 'all' = Color Grading カテゴリ全体 (Misc は UE の既定値で埋める) / 'temp' 'g' 's' 'm' 'h' = グループ 1 つ
+  function detailsText(P, which = 'all') {
+    const f6 = v => (+v).toFixed(6), v4 = a => `(X=${f6(a[0])},Y=${f6(a[1])},Z=${f6(a[2])},W=${f6(a[3])})`, o = [];
+    const grp = r => { for (const k of ROWS) o.push(['Color' + UNAME[k] + RNAME[r], v4(P[r][k])]); if (r === 's') o.push(['ColorCorrectionShadowsMax', f6(P.shMax)]); if (r === 'h') o.push(['ColorCorrectionHighlightsMin', f6(P.hiMin)], ['ColorCorrectionHighlightsMax', f6(P.hiMax)]); };
+    const temp = () => o.push(['TemperatureType', 'TEMP_WhiteBalance'], ['WhiteTemp', f6(P.temp)], ['WhiteTint', f6(P.tint)]);
+    if (which === 'all') { temp(); for (const r of RANGES) grp(r); o.push(['BlueCorrection', '0.600000'], ['ExpandGamut', '1.000000'], ['ToneCurveAmount', '1.000000'], ['SceneColorTint', '(R=1.000000,G=1.000000,B=1.000000,A=1.000000)'], ['SceneColorTint.R', '1.000000'], ['SceneColorTint.G', '1.000000'], ['SceneColorTint.B', '1.000000'], ['ColorGradingIntensity', '1.000000'], ['ColorGradingLUT', 'None']); }
+    else if (which === 'temp') temp(); else grp(which);
+    return JSON.stringify({ Tagged: o.map(([k, v]) => ['Settings.' + k, v]) }, null, '\t');
+  }
   function t3d(P, name = 'PPV_YTGrade') { // レベルのビューポートに貼ると PostProcessVolume ができる
     return `Begin Map
    Begin Level
@@ -325,5 +336,5 @@ End Map
     return e / (N * 3) * 255;
   }
 
-  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, ready, wbMatrix, props, settingsText, listText, t3d, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
+  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, ready, wbMatrix, props, settingsText, listText, t3d, detailsText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
 })();

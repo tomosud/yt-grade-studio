@@ -124,7 +124,15 @@ python tools/train_degrade.py --images <素の画像のフォルダ> --cache <�
 
 当てはめ (Levenberg–Marquardt、数値微分) は、まず Global の RGB 別 15 値、次に Shadows / Midtones / Highlights の 45 値を足す。既定値からの離れに小さな罰を付け、スライダーの範囲に収める。ホイールで表せるのは全体の色調とトーンで、「緑だけ青緑に寄せる」ような色相をずらすルックは表せない (実映像のルック 40 件での誤差の中央値は 1.6〜1.7 / 255。Python での実測)。
 
-UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。**UE の実機に貼って見た目が合うかは未確認**。
+UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。UE の実機と色が合うかの見比べは未確認。
+
+### UE への貼り付け (UE 5.9 の実機で確かめた動き)
+
+- **New Post Process Volume**: テキストをコピーし、レベルのビューポートで Edit → Paste。全部の値とオーバーライドのチェックが入った Post Process Volume (Unbound) が 1 つできる。全ホイールを一度に確実に入れるならこれ
+- **Details panel: Color Grading category**: 既にある Post Process Volume の Details で、Color Grading の見出しを右クリック → Paste All Properties in Category (または Shift + 左クリック)。**画面に見えている行にしか入らない** (ホイールを畳み、Temperature / Global / Shadows / Midtones / Highlights を開いて、全部の行が見える高さにする)。**オーバーライドのチェックは付かない** ので自分で付ける。Misc グループは畳んでおく (開いていると既定値に戻る)
+- **Details panel: 〜 group**: グループ名を右クリック → Paste All Properties in Group。1 グループずつなので画面に収まる。チェックが付かないのは同じ
+
+Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` という JSON で、名前の組がそのカテゴリ / グループと全部一致しないと Paste が押せない (UE の `SDetailCategoryTableRow` / `SDetailSingleItemRow`)。
 
 以前の版 (独自のリフト / ガンマ / ゲインのホイール) で作ったグレードは値の意味が違うため引き継がれない (カーブ・エフェクト・逆グレードは残る)。
 

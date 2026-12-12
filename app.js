@@ -621,8 +621,10 @@ for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).
 /* ---------- UE に貼る値 ---------- */
 function ueFill() {
   const f = $('#ueFmt').value, P = state.ue;
-  $('#ueText').value = f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
-  $('#ueNote').textContent = (f === 't3d' ? 'Copy, click the level viewport in UE and press Ctrl+V: a new unbound Post Process Volume is created.' : f === 'settings' ? 'The Settings value of a Post Process Volume (T3D / Python import_text).' : 'One property per line. In the Details panel, right-click a row → Paste, and tick its checkbox.')
+  $('#ueText').value = f.startsWith('d:') ? UEG.detailsText(P, f.slice(2)) : f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
+  $('#ueNote').textContent = (f === 'd:all' ? 'In the Details panel of a Post Process Volume: open Color Grading, open the Temperature / Global / Shadows / Midtones / Highlights groups but keep the wheels themselves folded, make the panel tall enough to show every row, then right-click the "Color Grading" heading → Paste All Properties in Category (or Shift + left click on it). UE only fills the rows that are on screen, and it does not tick the override checkboxes: tick them yourself (or use the New Post Process Volume format, which sets everything). Keep the Misc group folded so that it is not changed.'
+    : f.startsWith('d:') ? 'In the Details panel of a Post Process Volume: open this group (its rows must be on screen), then right-click the group name → Paste All Properties in Group (or Shift + left click on it). UE does not tick the override checkboxes: tick them yourself.'
+    : f === 't3d' ? 'Copy, click the level viewport in UE and use Edit → Paste (Ctrl+V): a new unbound Post Process Volume is created with every value and override set.' : f === 'settings' ? 'The Settings value of a Post Process Volume (T3D / Python import_text).' : 'One property per line, for reading or typing in by hand.')
     + (curvesId() ? '' : ' Curves are not part of these values: export the LUT instead if you use them.');
 }
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
