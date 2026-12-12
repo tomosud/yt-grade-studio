@@ -20,12 +20,13 @@ COMPARE = """async () => {
   const g = c.getContext('2d', { willReadFrequently: true }), read = S => { g.clearRect(0, 0, sw, sh); g.drawImage(S, 0, 0, S.videoWidth || S.width, S.videoHeight || S.height, 0, 0, sw, sh); return g.getImageData(0, 0, sw, sh).data; };
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const kind = isLocal() ? 'local' : CAP.mode;
+  if (!isLocal()) await capFresh(3000); const fresh = isLocal() || CAP.frameAt > CAP.at, age = Math.round(performance.now() - CAP.at); // 切り出しを戻した後のコマか (スコープは届くまで描かない)
   const B = read(isLocal() ? scopeLocal() : capVideo); scopeGrade(B); // 今の測り方: 元の絵 + 処理
   CAP.hold++; await capSetMode('crop'); await capFresh(); await wait(600); // 画面 (フィルタごと) を写す
   const A = read(capVideo); const kept = scopeMaskSplit(A, sw, sh, 0, 0, 1, 1); CAP.hold--;
   let s = 0, mx = 0, n = 0; const mA = [0, 0, 0], mB = [0, 0, 0];
   for (let i = 0; i < A.length; i += 4) { if (!A[i + 3]) continue; n++; for (let k = 0; k < 3; k++) { const d = Math.abs(A[i + k] - B[i + k]); s += d; mx = Math.max(mx, d); mA[k] += A[i + k]; mB[k] += B[i + k]; } }
-  return { kind, kept: +kept.toFixed(3), meanAbs: +(s / Math.max(1, n * 3)).toFixed(2), max: mx, meanScreen: mA.map(v => +(v / n).toFixed(1)), meanComputed: mB.map(v => +(v / n).toFixed(1)) };
+  return { kind, fresh, sinceSwitchMs: age, kept: +kept.toFixed(3), meanAbs: +(s / Math.max(1, n * 3)).toFixed(2), max: mx, meanScreen: mA.map(v => +(v / n).toFixed(1)), meanComputed: mB.map(v => +(v / n).toFixed(1)) };
 }"""
 STATE = "() => ({ mode: CAP.mode, elemOK: CAP.elemOK, hint: $('#scopeHint').textContent, area: $('#scopeArea').textContent })"
 

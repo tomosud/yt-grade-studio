@@ -22,6 +22,8 @@ PROBE = """() => ({
   real: JSON.stringify(realState()).length, realKey: (s => { let x = 0; for (let i = 0; i < s.length; i++) x = (x * 31 + s.charCodeAt(i)) >>> 0; return x; })(JSON.stringify(realState())),
   undo: H.u.length, chg: document.querySelectorAll('.chg').length, none: [$('#dgNone').hidden, $('#grNone').hidden].join(','),
   hash: location.hash.length, filterLen: filters[flip].innerHTML.length,
+  view: LIVE.view, tagShown: !!document.querySelector('.liveTag') && getComputedStyle(document.querySelector('.liveTag')).display !== 'none',
+  vms: LIVE.stats.view.slice(-10), dgStatus: $('#dgStatus').textContent.slice(0, 80), lutKey: (c => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let x = 0; for (let i = 0; i < d.length; i += 97) x = (x * 31 + d[i]) >>> 0; return x; })($(curTab() === 'dg' ? '#lutLook' : '#grAfter')),
   fs: !!document.fullscreenElement, frameAge: Math.round(performance.now() - CAP.frameAt), pinned: !!PIN.it, ue: JSON.stringify(state.ue) !== JSON.stringify(UEG.DEF())
 })"""
 
@@ -111,6 +113,23 @@ def scenario(ctx, url, kind, tab, args):
         r["sent"] = p.evaluate(PROBE)
         p.evaluate("() => P().playVideo()"); r["sent_play"] = watch(p, 2500); snap(p, out, f"{tag}_7_sent_playing")
         p.evaluate("() => P().pauseVideo()")
+    if tab == "grade":
+        # 10. De-grade first をオフ: 追従せず、帯に理由を出す。オンに戻すと追従する
+        p.evaluate("() => { if (state.dgFirst) $('#grAutoBtn').click(); P().playVideo(); }")
+        r["dgfirst_off"] = watch(p, 2000); snap(p, out, f"{tag}_8_dgfirst_off")
+        p.evaluate("() => { if (!state.dgFirst) $('#grAutoBtn').click(); }")
+        r["dgfirst_on"] = watch(p, 2500)
+        p.evaluate("() => P().pauseVideo()")
+    # 負荷: 再生しながら 10 秒、推定 (読み取り〜フィルタ) と欄の描き直しにかかった時間の合計を、メインスレッドの割合で
+    p.evaluate("() => P().playVideo()"); p.wait_for_timeout(1500)
+    r["load"] = p.evaluate("""async () => {
+      const s0 = LIVE.stats.steps, a = LIVE.stats.ms.length, b = LIVE.stats.view.length, t0 = performance.now();
+      let lt = 0; const po = new PerformanceObserver(l => { for (const e of l.getEntries()) lt += e.duration; }); try { po.observe({ type: 'longtask', buffered: false }); } catch (e) {}
+      await new Promise(r => setTimeout(r, 10000)); po.disconnect();
+      const el = performance.now() - t0, ms = LIVE.stats.ms.slice(a), vw = LIVE.stats.view.slice(b), sum = x => x.reduce((p, q) => p + q, 0), med = x => x.length ? [...x].sort((p, q) => p - q)[x.length >> 1] : null;
+      return { steps: LIVE.stats.steps - s0, stepMed: med(ms), viewN: vw.length, viewMed: med(vw), busyPct: +((sum(ms) + sum(vw)) / el * 100).toFixed(1), longTaskMs: Math.round(lt), period: LIVE.period };
+    }""")
+    p.evaluate("() => P().pauseVideo()")
     return r
 
 

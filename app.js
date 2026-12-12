@@ -37,10 +37,12 @@ const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Nu
 const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? 1, color: nt.color ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
 const neutralParams = () => (state.neutral && !neutralForeign()) ? neutralEff(state.neutral) : null;
 // Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
+// 優先: ② で一時停止したコマの推定 (gnt、この動画の分) → まだ無いときは ① の解析 (同じ動画)。② で止めるたびにそのコマで推定し直す
+// (前は ① の解析があると ② では推定し直さず、① で最後に解析したコマの値を別の場面にも掛けていた)
 function grSource() {
   if (!video) return null;
-  if (!neutralForeign() && state.neutral && state.neutral.p) return 'dg';
   if (state.gnt && state.gnt.p && state.gnt.vid === video.id) return 'gr';
+  if (!neutralForeign() && state.neutral && state.neutral.p) return 'dg';
   return null;
 }
 // Grade タブの動画に掛ける逆グレード。切り替えがオフ・参照写真を固定中・まだ推定が無いときは null
@@ -324,8 +326,8 @@ function splitDraw(on) {
 function splitLabels() {
   const O = { t: 'Original', d: ['orig'] };
   if (curTab() === 'dg' && PIN.it) return [{ t: 'Pinned image', d: ['orig'] }, neutralEff(state.neutral) ? { t: 'With the extracted look', d: ['look'] } : { t: 'Unchanged (no look yet)', d: ['orig'] }];
-  if (curTab() === 'dg') return [O, neutralParams() ? { t: 'De-graded', d: ['dg'] } : { t: 'Unchanged (de-grade not applied)', d: ['orig'] }];
-  const dgd = !!vidNeutral(), gr = !gradeNeutral(); // 固定した参照画像には逆グレードを掛けない
+  if (curTab() === 'dg') return [O, shownNeutral() ? { t: 'De-graded', d: ['dg'] } : { t: 'Unchanged (de-grade not applied)', d: ['orig'] }]; // 再生中の追従の仮の値も (画面に掛かっているもの)
+  const dgd = !!shownNeutral(), gr = !gradeNeutral(); // 固定した参照画像には逆グレードを掛けない
   if (dgd && splitA === 'dg') return [{ t: 'De-graded', d: ['dg'], pick: true }, gr ? { t: 'Graded', d: ['dg', 'grade'] } : { t: 'Unchanged', d: ['dg'] }]; // 比較元 = グレードが始まる絵: 違いはグレードだけ
   return [{ ...O, pick: dgd }, dgd && gr ? { t: 'De-graded + graded', d: ['dg', 'grade'] } : dgd ? { t: 'De-graded', d: ['dg'] } : gr ? { t: 'Graded', d: ['grade'] } : { t: 'Unchanged', d: ['orig'] }];
 }
@@ -2143,7 +2145,7 @@ function dgWb() { ntWb(state.neutral, DG.frames); }
 const GRS = { msg: '', err: '', frame: null, vid: '', pv: '' }; // frame: 推定に使ったフレーム (SOURCE のサムネイル用。保存はしない)
 const grNeedsEst = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video && !grSource(); // まだ推定が無い (開始ボタンを出す)
 // 自動で推定し直す: オンで、動画 (固定した参照画像ではない) を見ていて、① の解析 (同じ動画) を使っていないとき。一時停止・コマ送り・シークのたび
-const grAuto = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video && grSource() !== 'dg';
+const grAuto = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video; // ① の解析があっても、② で止めたコマで推定し直す
 async function grRun() {
   if (DG.busy || !video) return; const vid = video.id;
   DG.busy = true; GRS.err = ''; GRS.msg = 'Reading the frame…'; tabUI();
@@ -2377,7 +2379,7 @@ function playHintText() {
   if (liveNp()) return 'Live preview: the de-grade follows the video while it plays — pause to analyze and fix it for that frame'; // 再生中の追従 (live.js)
   if (curTab() === 'dg') return $('#dgAuto').checked ? 'Playing: the de-grade fits the last paused frame — pause to analyze this one' : '';
   if (!state.dgFirst) return '';
-  return grSource() === 'dg' ? 'Playing: the de-grade fits the frame analyzed in ① De-grade — re-analyze there for this scene'
+  return grSource() === 'dg' ? 'Playing: the de-grade fits the frame analyzed in ① De-grade — pause to de-grade and grade this one'
     : 'Playing: the de-grade fits the last paused frame — pause to de-grade and grade this one';
 }
 function playHint() {
@@ -2408,7 +2410,13 @@ async function dgToGrade() {
     // 前のグレードに手が入っていたら、数秒の Undo で戻せるようにする (Keep に入れたものは消えない)
     const g = { ...gradeOf(DEF()), ue: r.P }, had = !gradeIsDef() && JSON.stringify(gradeOf(state)) !== JSON.stringify(g);
     const undo = had ? gradeUndoable(`Look sent: the previous grade (wheels, curves, amount) was replaced — fit error ${r.mae.toFixed(1)} / 255.`) : null;
-    nt.on = true; state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    const src0 = video && !neutralForeign() ? { id: video.id, t: pOK() ? P().getCurrentTime() : null, f: DG.frames[DG.frames.length - 1] || null } : null;
+    state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    if (src0 && video && video.id === src0.id) { // 同じ動画: ② の逆グレードも ① のこの値から始める (② で止めた次のコマから、そのコマで推定し直す)。同じコマを解析し直さない
+      const { on, ...v } = JSON.parse(JSON.stringify(nt)); state.gnt = { ...v, vid: src0.id }; GRS.frame = src0.f; GRS.vid = src0.id; GRS.pv = '';
+      if (src0.t != null) DGA.done.grade = src0.id + '@' + src0.t;
+      update(); saveHash(); grUI();
+    }
     if (undo) undo(); else toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
@@ -2661,7 +2669,7 @@ function tabUI() {
  * De-grade のチップを押すと、Turn off / Turn on と同じ切り替え */
 function flowDraw() {
   const el = $('#grFlow'); if (!el) return;
-  const on = state.dgFirst && !PIN.it, has = !!vidNeutral(), G = { orig: '#777', grade: '#777', ...TT.grad }, aDg = splitADg();
+  const on = state.dgFirst && !PIN.it, has = !!shownNeutral(), /* 再生中の追従の仮の値も (推定待ちに見せない) */ G = { orig: '#777', grade: '#777', ...TT.grad }, aDg = splitADg();
   const chip = (cls, dot, name, tip, mark) => `<span class="chip ${cls}${mark ? ' cmp' : ''}" title="${tip}">${dot ? `<i class="ldot" style="background:${dot}"></i>` : ''}${name}${mark ? '<em>Split</em>' : ''}</span>`;
   const pickTip = has ? ' Click: compare the grade against this picture in Split.' : '';
   const parts = [chip('orig' + (has ? ' sel' : ''), G.orig, PIN.it ? 'Pinned image' : 'Original', (PIN.it ? 'The pinned reference image (neutral material).' : 'The video as it is.') + pickTip, !aDg)];
@@ -2678,9 +2686,9 @@ $('#grFlow').addEventListener('click', e => { // Original / De-grade のチッ�
 });
 function grUI() {
   const src = grSource(), on = state.dgFirst, cap = canRead(), g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
-  const auto = on && !!video && !PIN.it && src !== 'dg'; // 一時停止のたびに推定し直す状態
+  const auto = on && !!video && !PIN.it; // 一時停止のたびに推定し直す状態
   $('#grAutoBar').className = !on ? 'off' : auto && !cap ? 'wait' : 'on';
-  $('#grAutoState').textContent = !on ? 'OFF' : PIN.it ? 'ON — pinned image is not de-graded' : src === 'dg' ? 'ON — uses ① De-grade' : !video ? 'ON' : cap ? 'ON' : 'ON — waiting for tab capture';
+  $('#grAutoState').textContent = !on ? 'OFF' : PIN.it ? 'ON — pinned image is not de-graded' : src === 'dg' ? 'ON — ① De-grade until paused here' : !video ? 'ON' : cap ? 'ON' : 'ON — waiting for tab capture';
   $('#grAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
   $('#grCapBtn').hidden = !auto || cap || !$('#capGate').hidden;
   const M = { ml: 'ML model', stat: 'statistical', none: 'no estimator' };
@@ -2688,7 +2696,7 @@ function grUI() {
     : !on ? 'Off: the video is graded as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
     : PIN.it ? 'Pinned reference image: neutral material, so it is not de-graded.'
     : GRS.msg ? GRS.msg
-    : src === 'dg' ? 'De-grade: the look analyzed in ① De-grade (same video: re-analyze it there).'
+    : src === 'dg' ? 'De-grade: the look analyzed in ① De-grade for now. ' + (cap ? 'Pausing here (frame step and the time slider too) estimates it for the paused frame.' : 'To estimate it for the paused frame here, allow tab capture.')
     : (GRS.err ? GRS.err + ' ' : '') + (src === 'gr'
       ? `De-grade: estimated here for this video (${M[g.method] || g.method}). ` + (cap ? 'Pausing on another frame (frame step and the time slider too) estimates it again.' : 'To estimate again when you pause, allow tab capture.')
       : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
@@ -2699,6 +2707,8 @@ function grUI() {
 // SOURCE の小さいサムネイル: 推定に使ったフレーム (Original) と、それを逆グレードした絵 (De-graded)。推定が替わったときだけ描き直す
 function grThumbs(show, src) {
   const box = $('#grPrev'); box.hidden = !show; if (!show) return;
+  if (typeof LIVE !== 'undefined' && LIVE.view === 'grade') return; // 再生中の追従が仮の値で描いている (live.js の liveViews。消えたら描き直す)
+  if (!(src === 'dg' ? DG.frames[DG.frames.length - 1] : src === 'gr' && GRS.vid === video.id ? GRS.frame : null)) { box.hidden = true; GRS.pv = ''; return; } // 推定に使ったコマが無い (保存から戻した値など): 空の黒いサムネイルは出さない
   const f = src === 'dg' ? DG.frames[DG.frames.length - 1] : src === 'gr' && GRS.vid === video.id ? GRS.frame : null;
   const nt = src === 'dg' ? state.neutral : src === 'gr' ? state.gnt : null, np = f && nt ? neutralEff(nt) : null;
   const key = f ? (f.uid || (f.uid = Math.random())) + JSON.stringify(np) : ''; if (key === GRS.pv) return; GRS.pv = key;

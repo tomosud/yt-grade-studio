@@ -8,18 +8,31 @@
  *   Element Capture が無いブラウザ・タブ共有が無いときは追従しない (今のまま)。
  * - 推定: 一時停止と同じ前処理 (サンプル領域 → 黒帯の除去 → 224) と同じ推定器・つまみ。値は移動平均でならし、
  *   場面の切り替わり (カット) では前の値を捨てる。ホワイトバランスのゲインも同じようにならす。
- * - 負荷: 1 回にかかる時間がメインスレッドの 15% を超えないように間隔を広げる (250ms → 最大 1000ms)。 */
+ * - 負荷: 1 回にかかる時間がメインスレッドの 15% を超えないように間隔を広げる (250ms → 最大 1000ms)。
+ * - 表示 (liveViews): 再生中は、一時停止の解析結果を描いている欄も仮の値で描き直す (最大 LIVE_VIEW ごと)。① = LUT の図 2 枚・状態の一言
+ *   (WB のゲイン)・手動のときのサムネイル・タブの色の丸、② = SOURCE のサムネイルと流れの図の De-grade の丸。描いている間は「LIVE」の印。
+ *   仮の値が消えたら (止めて確定した・タブを替えた・オフにした)、確定の値で描き直す (liveViewsOff)。state には書かない */
 const LIVE = {
   nt: null, vid: '', tab: '', // 仮の逆グレード (estimateNeutral と同じ形) と、どの動画・タブの分か
   hold: 0, // 一時停止のあと、自動解析が確定するまで仮の値を出しておく期限 (performance.now)。確定したら liveDrop で 0
   p: null, g: null, sig: null, // ならした推定・WB のゲイン・前のコマの特徴 (カットの検出)
   busy: false, period: 250, next: 0, cost: [], playing: false, shown: false, err: '',
-  stats: { steps: 0, cuts: 0, ms: [] }, // 試験・調べもの用
+  frame: null, view: '', viewAt: 0, // 最後に読んだコマ (サンプル領域を切り出したもの)・仮の値で描いた欄のタブ・描いた時刻
+  stats: { steps: 0, cuts: 0, ms: [], view: [] }, // 試験・調べもの用 (ms = 読み取り〜推定〜フィルタ、view = 欄の描き直し)
 };
-const LIVE_EMA = 0.25, LIVE_CUT = 0.06, LIVE_MIN = 250, LIVE_MAX = 1000, LIVE_LOAD = 0.15, LIVE_HOLD = 2500, LIVE_STALE = 3000;
+const LIVE_EMA = 0.25, LIVE_CUT = 0.06, LIVE_MIN = 250, LIVE_MAX = 1000, LIVE_LOAD = 0.15, LIVE_HOLD = 2500, LIVE_STALE = 3000, LIVE_VIEW = 500;
 
 const liveChecks = () => [$('#dgLive'), $('#grLive')];
 const liveOn = () => $('#dgLive').checked;
+// 今のタブで追従しない理由 (帯に一言出す)。追従してよいときは ''
+function liveWhyNot() {
+  if (!video) return 'no video';
+  if (PIN.it) return 'off while an image is pinned';
+  if (bypass) return 'off during Bypass';
+  if ($('#dgMethod').value === 'none') return 'off: Estimator is None';
+  if (curTab() === 'dg') return $('#dgAuto').checked ? '' : 'off while AUTO ANALYZE is off';
+  return state.dgFirst ? '' : 'off: De-grade first is off';
+}
 // 今のタブで追従してよいか (再生中かどうかは別): 逆グレードを動画に掛ける設定のときだけ
 function liveTab() {
   if (!liveOn() || !video || PIN.it || bypass || $('#dgMethod').value === 'none') return false;
@@ -75,9 +88,10 @@ async function liveStep() {
     L.p = fresh ? p : lerpP(L.p, p, LIVE_EMA);
     const nt = ntUI(method, L.p, null);
     if (nt.wb !== 'off') { ntWb(nt, [f]); L.g = fresh || !L.g ? nt.wbGain : lerpA(L.g, nt.wbGain, LIVE_EMA); nt.wbGain = L.g; }
-    L.nt = nt; L.vid = vid; L.tab = tab; L.err = '';
+    L.nt = nt; L.vid = vid; L.tab = tab; L.err = ''; L.frame = c;
     L.stats.steps++; done = true;
     applyFilter();
+    setTimeout(liveViews, 0); // 欄の描き直しは推定の時間 (負荷の守り) に数えない。別に測る
   } catch (e) { L.err = String(e && e.message || e); console.warn('live step failed', e); }
   finally {
     const ms = performance.now() - t0; L.busy = false;
@@ -92,6 +106,7 @@ async function liveStep() {
 
 // 100ms ごと: 再生しているかを見て、キャプチャの切り出しを合わせ、間隔が来たら推定する
 function liveTick() {
+  if (typeof state === 'undefined' || typeof $ !== 'function') return; // app.js が読み込めなかった: 何もしない
   const L = LIVE, tab = liveTab(), playing = tab && livePlaying() && !DG.busy, now = performance.now();
   if (L.vid && video && (L.vid !== video.id || L.tab !== curTab()) && !L.busy) liveReset(); // 動画・タブが替わった
   // 再生が止まった: 自動解析が確定するまで (最長 LIVE_HOLD) 仮の値を出しておく。確定しないなら (オフ・読めない) すぐ戻す
@@ -108,14 +123,51 @@ function liveTick() {
 }
 setInterval(liveTick, 100);
 
-// 表示: 仮の値の出し入れでフィルタを掛け直す。帯の一言 (追従中か) を合わせる
+// 小さいサムネイル 2 枚: 読んだコマ (Original) と、それを仮の逆グレードに通した絵 (17^3 の LUT で)
+function liveThumbs(bc, ac, src, np) {
+  const W = bc.width, H = bc.height, bx = bc.getContext('2d'), ax = ac.getContext('2d'), k = Math.min(W / src.width, H / src.height);
+  const tw = Math.max(1, Math.round(src.width * k)), th = Math.max(1, Math.round(src.height * k)), ox = (W - tw) >> 1, oy = (H - th) >> 1;
+  bx.clearRect(0, 0, W, H); ax.clearRect(0, 0, W, H); bx.drawImage(src, ox, oy, tw, th);
+  const im = bx.getImageData(ox, oy, tw, th), d = im.data, N = 17, T = CL.lutFromFn(c => CL.cmcApply(np, c), N), o = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) { CL.lutSample(T, N, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], o); d[i] = o[0] * 255; d[i + 1] = o[1] * 255; d[i + 2] = o[2] * 255; }
+  ax.putImageData(im, ox, oy);
+}
+// 再生中: 解析結果を描いている欄を仮の値で描き直す (LIVE_VIEW ごとまで)
+function liveViews() {
+  const L = LIVE, t0 = performance.now(); if (t0 - L.viewAt < LIVE_VIEW) return;
+  const np = liveShown(); if (!np || !L.playing) return;
+  L.viewAt = t0; const tab = curTab(), nt = L.nt;
+  document.body.classList.add('live-view');
+  if (tab === 'dg') {
+    lutDraw($('#lutLook'), CL.cmcInverseFn(np)); lutDraw($('#lutInv'), c => CL.cmcApply(np, c));
+    if (!$('.dgprev').hidden && L.frame) liveThumbs($('#dgBefore'), $('#dgAfter'), L.frame, np);
+    const wb = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
+    $('#dgStatus').textContent = `Live (while playing): ${{ ml: 'ML model', stat: 'Statistical' }[nt.method] || nt.method}.${wb} Pause to analyze the frame and fix the values; only those are kept.`;
+    $('#tabs [data-tab=dg] .tsw').style.background = swGrad(CL.cmcInverseFn(np));
+  } else {
+    if (!$('#grPrev').hidden && L.frame) { liveThumbs($('#grBefore'), $('#grAfter'), L.frame, np); GRS.pv = 'live'; }
+    TT.grad.dg = swGrad(c => CL.cmcApply(np, c)); flowDraw();
+  }
+  L.view = tab;
+  L.stats.view.push(+(performance.now() - t0).toFixed(1)); if (L.stats.view.length > 400) L.stats.view.shift();
+}
+// 仮の値が消えた: 欄を確定の値で描き直す
+function liveViewsOff() {
+  const L = LIVE; if (!L.view) return; L.view = ''; L.viewAt = 0;
+  document.body.classList.remove('live-view');
+  dgSync(); GRS.pv = ''; if (curTab() === 'grade') grUI(); TT.key = ''; tabTint();
+}
+
+// 表示: 仮の値の出し入れでフィルタを掛け直す。帯の一言 (追従中か・追従しない理由) を合わせる
 function liveSync() {
   const L = LIVE, shown = !!liveShown();
-  if (shown !== L.shown) { L.shown = shown; applyFilter(); }
-  const st = !liveOn() ? '' : !liveTab() ? '' : !liveReadable() ? (isLocal() || capStream ? 'not available in this browser' : 'needs tab capture')
+  if (shown !== L.shown) { L.shown = shown; const off = applyFilter(); splitDraw(!off); flowDraw(); } // Split のラベルと流れの図も、画面に掛かっているものに合わせる
+  if (L.view && !(shown && L.playing)) liveViewsOff(); // 止めた (確定を待つ間も欄は確定の値)・オフ・タブ替え
+  const why = liveOn() && video ? liveWhyNot() : '';
+  const st = !liveOn() ? '' : why ? why : !liveReadable() ? (isLocal() || capStream ? 'not available in this browser' : 'needs tab capture')
     : L.playing ? (L.nt && shown ? 'following' : 'starting…') : '';
   for (const e of document.querySelectorAll('.liveSt')) if (e.textContent !== st) e.textContent = st;
   for (const e of document.querySelectorAll('.liveRow')) e.classList.toggle('act', shown && L.playing);
 }
 // 帯の切り替え (① と ② の 2 か所。同じ設定)
-for (const c of liveChecks()) c.addEventListener('change', () => { for (const d of liveChecks()) d.checked = c.checked; if (!c.checked) liveReset(); liveSync(); saveSession(); });
+if (typeof $ === 'function') for (const c of liveChecks()) c.addEventListener('change', () => { for (const d of liveChecks()) d.checked = c.checked; if (!c.checked) liveReset(); liveSync(); saveSession(); });
