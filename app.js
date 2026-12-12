@@ -1250,7 +1250,7 @@ async function dgToGrade() {
     if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
     for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
     const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
-    state.ue = r.P; nt.on = true; state.dgFirst = true; syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    state.ue = r.P; nt.on = true; state.dgFirst = true; TT.sent = ttGrade(); syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
     toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
@@ -1417,10 +1417,12 @@ function gradeSide() {
   const key = JSON.stringify([state.ue, state.curves, ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
   lutDraw($('#lutGrade'), gradeNeutral() ? null : gradeColorFn()); refsDraw();
 }
-/* タブのボタンを、それぞれが持つグレーディングの色で塗る: ① = 取り出したルック (#lutLook と同じ)、② = 今のグレード (#lutGrade と同じ)。
- * 左 (暗) → 右 (明) のグレーをその LUT に通した色かぶりを、LUT の図の背景と同じ計算 (lutCast / lutBg) で横のグラデーションにする。
- * ルックが無い / グレードが既定なら無彩色。今いるタブは色ではなく、枠・番号の強調・もう一方を暗くすることで示す (CSS) */
-const TT = { key: '', timer: 0 }, ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, state.ue, state.curves, ueReady]); };
+/* タブのボタンの右端の色の丸: そのタブが持つグレーディングの色。① = 取り出したルック (#lutLook と同じ)、② = 今のグレード (#lutGrade と同じ)。
+ * 丸の中は左 (暗) → 右 (明) のグラデーション。各明るさのグレーをその LUT に通した色かぶりを、LUT の図の背景と同じ計算 (lutCast、2.5 倍) で求め、
+ * 図より明るいグレーに足す (小さくても色が分かるように)。ルックが無い / グレードが既定なら、ただのグレーのグラデーション。
+ * 今いるタブは今までどおりオレンジの塗りで示す。sent = Send したときのグレード (比べて title に「Send から変えたか」を出す。保存はしない) */
+const TT = { key: '', timer: 0, sent: '' }, ttGrade = () => JSON.stringify([state.ue, state.curves]), ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent]); };
+const lutSw = (d, v) => d.map(q => 0.1 + 0.55 * v + q); // 丸の地のグレー (図の背景 lutBg より明るい)
 function tabTint() {
   const key = ttKey(); if (key === TT.key || TT.timer) return;
   TT.timer = setTimeout(() => { // ドラッグ中は間引く
@@ -1428,8 +1430,10 @@ function tabTint() {
     const np = nt && nt.p ? neutralEff(nt) : null, fns = { dg: np ? CL.cmcInverseFn(np) : null, grade: gradeNeutral() ? null : gradeColorFn() };
     for (const [t, fn] of Object.entries(fns)) {
       const f = fn || (c => c), stops = [];
-      for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutBg(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
-      const b = $(`#tabs [data-tab=${t}]`); b.style.background = `linear-gradient(90deg, ${stops.join(', ')})`; b.classList.toggle('tinted', !!fn);
+      for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
+      const sw = $(`#tabs [data-tab=${t}] .tsw`); sw.style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+      sw.title = t === 'dg' ? (fn ? 'Look extracted in ① De-grade' : 'No look extracted yet')
+        : !fn ? 'No grade yet' : !TT.sent ? 'Current grade' : TT.sent === ttGrade() ? 'Current grade — same as the look sent from ①' : 'Current grade — changed since Send';
     }
   }, 120); // 待つ間に変わった値も、描くときに読むので取りこぼさない
 }

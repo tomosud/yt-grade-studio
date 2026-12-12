@@ -106,15 +106,13 @@ dialog .chk { margin: 4px 0; }
 .side { flex: 0 0 auto; background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
 #wheelsCol, #dgCol { width: 372px; }
 #tabs { display: flex; align-items: center; gap: 6px; }
-/* 背景はそのタブのグレーディングの色 (app.js の tabTint)。今いるタブは塗りではなく、白い太枠・オレンジの番号・もう一方を暗くして示す */
-#tabs button { display: flex; align-items: center; gap: 7px; padding: 2px 11px 2px 5px; text-align: left; border: 2px solid #4a4e57; color: #e8e9ec; opacity: .62; }
-#tabs button:hover { opacity: .85; border-color: #6a6f7a; }
-#tabs button.on, #tabs button.on:hover { opacity: 1; border-color: #fff; box-shadow: 0 0 0 1px #000, 0 2px 8px #000a; color: #fff; }
-#tabs button b, #tabs button small { text-shadow: 0 0 3px #000, 0 0 2px #000; }
+#tabs button { display: flex; align-items: center; gap: 7px; padding: 3px 7px 3px 6px; text-align: left; }
 #tabs button i { font-style: normal; font-weight: 700; width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%; background: #3a3d45; color: #fff; }
 #tabs button span { display: flex; flex-direction: column; line-height: 1.15; }
-#tabs button small { color: #c3c6cd; font-size: 10px; }
-#tabs button.on i { background: var(--acc); color: #1a1205; box-shadow: 0 0 0 2px #000; }
+#tabs button small { color: var(--dim); font-size: 10px; }
+#tabs button.on i { background: #1a1205; color: var(--acc); } #tabs button.on small { color: #4a3510; }
+/* そのタブのグレーディングの色の丸 (app.js の tabTint)。黒い細い輪 + 外に薄い明るい輪: オレンジの地でも暗い地でも色が引っぱられないように */
+#tabs .tsw { display: block; flex: none; width: 22px; height: 22px; margin-left: 5px; border-radius: 50%; text-decoration: none; background: linear-gradient(90deg, #1a1a1a, #9e9e9e); box-shadow: 0 0 0 1.5px #0a0a0a, 0 0 0 3px #ffffffa6; }
 #tabs em { font-style: normal; color: var(--dim); font-size: 16px; }
 #vidFor { color: var(--dim); font-size: 11px; white-space: nowrap; }
 #dgSend { position: sticky; bottom: -8px; z-index: 3; background: var(--panel); padding: 8px 0; margin: 4px 0; border-top: 1px solid var(--line); }
