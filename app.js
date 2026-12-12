@@ -994,10 +994,9 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
   const lf = v.local ? LFILES.get(v.id) : null;
   if (v.local && !lf) { tabVid[curTab()] = v; lvResumeUI(true); return; } // そのタブのローカルの動画がまだ開き直されていない: 「開き直す」ボタンを出す
   if (lf) Object.assign(LOCAL, { url: lf.url, name: lf.name, size: lf.size, mod: lf.mod, handle: lf.handle }); // <video> に出すファイル
-  if (!sw) { // Grade で別の動画を読むと De-grade は前の動画のまま残る。De-grade で読むと、同じ動画を見ていた Grade も一緒に変わる
-    const prev = video ? vref(video, posNow()) : null;
-    if (curTab() === 'grade' && !tabVid.dg && prev && prev.id !== v.id) tabVid.dg = prev;
-    if (curTab() === 'dg' && tabVid.grade && prev && tabVid.grade.id === prev.id) tabVid.grade = null;
+  if (!sw) { // 各タブは自分で読んだ動画を持つ。もう一方のタブがまだ動画を持っていなければ、そのタブが見ていた動画 (無ければこの動画) をそのタブの分として固定する
+    const ot = curTab() === 'dg' ? 'grade' : 'dg', prev = video ? vref(video, posNow()) : null;
+    if (!tabVid[ot]) tabVid[ot] = prev || vref(v, v.start || 0);
   }
   if (PIN.it) pinRef(null);
   video = v; tabVid[curTab()] = v; stepT = null; if (!sw) lfPrune(); // 指されなくなったローカルのファイルを手放す
@@ -2186,6 +2185,7 @@ function setTab(t) {
   if (old !== t) pinRef(null); if (dg) wbClose(); // 固定した参照画像はタブを替えると外す (両方のタブ)
   DGA.ui = ''; GRS.err = ''; DGA.hold = performance.now() + 1500; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
+  if (!tabVid[t] && video) tabVid[t] = vref(video, video.start || 0); // まだ動画を持っていないタブ (以前の保存など): 今出ている動画をこのタブの分として固定する
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
   lvResumeUI(); // このタブのファイルが開いていなければ「Reopen …」
   refsLoad(); GS.key = ''; refsDraw(); tabUI();
