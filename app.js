@@ -109,36 +109,63 @@ function spline(pts) { // 単調 3 次補間 (Fritsch–Carlson)
 }
 const lin2 = p => p.length === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1;
 /* グレード全体の強さ (state.amt = k、0..1)。つまみを動かすと、ホイール・スライダー・カーブの値そのものが既定へ向かって動く (表示 = 実効の値)。
- * 元の設定 (k = 1 の値) は state.amtBase に預け、k = 1 に戻すとそのまま戻す (計算し直さないので丸めで失わない)。
- * 掛け算で効く値 (Saturation / Contrast / Gamma / Gain の RGB と W): v^k (0 以下は 1 + (v-1)k)。Offset: v*k。
- * Temp: 6500K からの差をミレッド (1e6/K) で k 倍。Tint: *k。範囲の境目 (Shadows max など): 既定との差を k 倍。カーブ: 対角線との差を k 倍。
- * k < 1 のままホイールなどを手で動かしたら、見えている値を新しい元の設定として確定し、強さを 1.00 に戻す (amtSync) */
-const AMT = { k: 1, cur: '', dg: undefined };
+ * 元の設定 (k = 1 のときの値) は state.amtBase に、範囲に切り詰めない実数のまま預ける。見えている値 = f(元の値, k) を UI の範囲に収めたもの。
+ *   掛け算で効く値 (Saturation / Contrast / Gamma / Gain の RGB と W): max(v, 1e-4)^k。Offset・Tint: v*k。
+ *   Temp: 6500K からの差をミレッド (1e6/K) で k 倍。範囲の境目 (Shadows max など): 既定との差を k 倍。カーブの点: 対角線との差を k 倍。
+ * 範囲で止まった値は AMT.clip に入り、その数値の色を変える。k を下げれば元の値から計算し直すので、同じ k なら何度往復しても同じ値。
+ * k < 1 で手で動かした値は、その値と k から元の値を逆算する (動かしたものだけ。v^(1/k)、v/k、ミレッドの差 /k、対角線との差 /k)。
+ * k < 0.1 では逆算が不安定なので、見えている値を元の設定として確定し、強さを 1.00 に戻す */
+const AMT = { k: 1, cur: '', exp: null, clip: new Set(), load: true, dg: undefined };
 const amtK = () => { const k = state.amt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 1) : 1; };
 const ueEff = () => state.ue, curvesEff = () => state.curves; // 表示 = 実効の値 (LUT・UE values・画面はこれを使う)
-function gradeScale(B, k) { // 元の設定 B = { ue, curves } を強さ k で既定へ寄せた値
-  const P = B.ue, o = JSON.parse(JSON.stringify(P)), D = UEG.DEF();
-  for (const r of UEG.RANGES) for (const w of UEG.ROWS) o[r][w] = P[r][w].map(v => w === 'off' ? v * k : v > 0 ? v ** k : 1 + (v - 1) * k);
-  for (const q of ['shMax', 'hiMin', 'hiMax']) o[q] = D[q] + (P[q] - D[q]) * k;
-  const m0 = 1e6 / 6500, m = m0 + (1e6 / P.temp - m0) * k; o.temp = Math.min(15000, Math.max(1500, m > 0 ? 1e6 / m : 15000)); o.tint = P.tint * k;
-  const c = {}; for (const ch in B.curves) c[ch] = B.curves[ch].map(([x, y]) => [x, clamp01(x + (y - x) * k)]);
-  return { ue: o, curves: c };
+const AMT_LIM = { temp: [1500, 15000], tint: [-1, 1], shMax: [0.01, 1], hiMin: [0, 1], hiMax: [1, 10] }; // スライダーの範囲 (PRIM / REG と同じ)
+const amtFwd = { // 元の値 → 強さ k の値 (切り詰める前)
+  row: (w, v, k) => w === 'off' ? v * k : Math.max(v, 1e-4) ** k,
+  temp: (v, k) => { const m0 = 1e6 / 6500, m = m0 + (1e6 / v - m0) * k; return m > 0 ? 1e6 / m : Infinity; },
+  tint: (v, k) => v * k,
+  reg: (q, v, k) => UEG.DEF()[q] + (v - UEG.DEF()[q]) * k,
+  pt: ([x, y], k) => [x, x + (y - x) * k],
+};
+const amtInv = { // 見えている値 → 元の値 (k >= 0.1)
+  row: (w, v, k) => w === 'off' ? v / k : v > 0 ? v ** (1 / k) : 0,
+  temp: (v, k) => { const m0 = 1e6 / 6500, m = Math.max(1, m0 + (1e6 / v - m0) / k); return 1e6 / m; },
+  tint: (v, k) => v / k,
+  reg: (q, v, k) => UEG.DEF()[q] + (v - UEG.DEF()[q]) / k,
+  pt: ([x, y], k) => [x, x + (y - x) / k],
+};
+function gradeScale(B, k) { // 元の設定 B = { ue, curves } を強さ k で既定へ寄せ、範囲に収めた値 (k = 1 は元の値そのものを収めたもの)
+  const P = B.ue, o = JSON.parse(JSON.stringify(P)), clip = new Set(), one = k >= 1;
+  const lim = (key, v, lo, hi) => { if (v < lo - 1e-9 || v > hi + 1e-9) { clip.add(key); return Math.min(hi, Math.max(lo, v)); } return v; };
+  for (const r of UEG.RANGES) for (const w of UEG.ROWS) o[r][w] = P[r][w].map(v => lim(r + '.' + w, one ? v : amtFwd.row(w, v, k), UEG.LO[w], UEG.HI[w]));
+  for (const q of ['shMax', 'hiMin', 'hiMax']) o[q] = lim(q, one ? P[q] : amtFwd.reg(q, P[q], k), ...AMT_LIM[q]);
+  o.temp = lim('temp', one ? P.temp : amtFwd.temp(P.temp, k), ...AMT_LIM.temp); o.tint = lim('tint', one ? P.tint : amtFwd.tint(P.tint, k), ...AMT_LIM.tint);
+  const c = {}; for (const ch in B.curves) c[ch] = B.curves[ch].map(p => { const [x, y] = one ? p : amtFwd.pt(p, k); return [x, clamp01(y)]; });
+  return { ue: o, curves: c, clip };
 }
-function amtSync() { // 描くたびに呼ぶ。値を書き換えたら true
-  const k = amtK(), cur = () => JSON.stringify([state.ue, state.curves]), cp = v => JSON.parse(JSON.stringify(v));
+function amtSync() { // 描くたびに呼ぶ。値を書き換えた (表示を合わせる必要がある) ら true
+  const k = amtK(), cp = v => JSON.parse(JSON.stringify(v)), cur = () => JSON.stringify([state.ue, state.curves]);
+  const load = AMT.load; AMT.load = false;
+  const show = (B, kk) => { const e = gradeScale(B, kk); state.ue = e.ue; state.curves = e.curves; AMT.clip = e.clip; settle(kk); };
+  const settle = kk => { AMT.k = kk; AMT.cur = cur(); AMT.exp = cp([state.ue, state.curves]); };
+  const drop = () => { state.amtBase = null; AMT.clip = new Set(); AMT.k = 1; AMT.cur = ''; AMT.exp = null; };
   let B = state.amtBase;
   if (!B) {
-    if (k >= 1) { AMT.k = 1; AMT.cur = ''; return false; }
-    B = state.amtBase = { ue: cp(state.ue), curves: cp(state.curves) }; // 1 から下げた (または古いデータ: 値は元の設定のまま、強さだけ入っている)
-  } else if (!(cur() === AMT.cur && k !== AMT.k)) { // つまみを動かしたのではない
-    const want = k >= 1 ? JSON.stringify([B.ue, B.curves]) : JSON.stringify(Object.values(gradeScale(B, k)));
-    if (cur() === want) { if (k >= 1) state.amtBase = null; AMT.k = k; AMT.cur = cur(); return false; } // 読み込んだ状態 (元の設定と強さが合っている)
-    state.amtBase = null; state.amt = 1; AMT.k = 1; AMT.cur = ''; ctrls.amt.set(1); saveHash(); saveSession(); // 手で動かした: 見えている値を元の設定として確定
-    toast('Grade amount back to 1.00: the values you see are now the grade.'); return true;
+    if (k >= 1) { if (AMT.clip.size) { AMT.clip = new Set(); return true; } AMT.k = 1; return false; }
+    B = state.amtBase = { ue: cp(state.ue), curves: cp(state.curves) }; show(B, k); return true; // 1 から下げた (または古いデータ: 値は元の設定のまま)
   }
-  if (k >= 1) { state.ue = cp(B.ue); state.curves = cp(B.curves); state.amtBase = null; AMT.k = 1; AMT.cur = ''; }
-  else { const e = gradeScale(B, k); state.ue = e.ue; state.curves = e.curves; AMT.k = k; AMT.cur = cur(); }
-  return true;
+  if (load) { show(B, k); if (k >= 1 && !AMT.clip.size) drop(); return true; } // 読み込んだ: 預けた元の値が正
+  if (cur() === AMT.cur) { if (k === AMT.k) return false; show(B, k); if (k >= 1 && !AMT.clip.size) drop(); return true; } // つまみを動かした
+  // 手で動かした
+  if (k < 0.1) { state.amt = 1; drop(); ctrls.amt.set(1); saveHash(); saveSession(); toast('Grade amount back to 1.00: the values you see are now the grade.'); return true; }
+  const [eu, ec] = AMT.exp || [gradeScale(B, k).ue, gradeScale(B, k).curves], U = state.ue, NB = cp(B);
+  for (const r of UEG.RANGES) for (const w of UEG.ROWS) U[r][w].forEach((v, i) => { if (v !== eu[r][w][i]) NB.ue[r][w][i] = amtInv.row(w, v, k); });
+  for (const q of ['shMax', 'hiMin', 'hiMax']) if (U[q] !== eu[q]) NB.ue[q] = amtInv.reg(q, U[q], k);
+  if (U.temp !== eu.temp) NB.ue.temp = amtInv.temp(U.temp, k); if (U.tint !== eu.tint) NB.ue.tint = amtInv.tint(U.tint, k);
+  for (const ch in state.curves) { // カーブは点ごと: 前と同じ点は預けた元の点、新しい・動かした点は逆算 (0..1 に収まらなくても実数で持つ)
+    const now = state.curves[ch], was = ec[ch] || []; if (JSON.stringify(now) === JSON.stringify(was)) continue;
+    NB.curves[ch] = now.map(p => { const j = was.findIndex(q => q[0] === p[0] && q[1] === p[1]); return j >= 0 && B.curves[ch][j] ? cp(B.curves[ch][j]) : amtInv.pt(p, k); });
+  }
+  state.amtBase = NB; AMT.clip = gradeScale(NB, k).clip; settle(k); saveHash(); saveSession(); return true; // 見えている値はそのまま (手で置いた値)
 }
 const curvesId = () => { const C = curvesEff(); return ['m', 'r', 'g', 'b'].every(c => C[c].every(([x, y]) => Math.abs(x - y) < 1e-9) || lin2(C[c])); };
 function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 点の表にする (強さを掛けた実効のカーブ)
@@ -386,7 +413,7 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
     const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
     l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
     const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
-    const show = () => { o.textContent = (+i.value).toFixed(dec); };
+    const show = () => { o.textContent = (+i.value).toFixed(dec); o.classList.toggle('clip', AMT.clip.has(k)); };
     const big = () => { if (typeof BIG !== 'undefined' && BIG.sl[k]) BIG.sl[k](); };
     i.addEventListener('input', () => { tgt()[k] = +i.value; show(); big(); update(); });
     const reset = () => { tgt()[k] = def()[k]; i.value = tgt()[k]; show(); big(); update(); };
@@ -509,6 +536,7 @@ for (const [rk, rname] of REGIONS) {
     const a = val();
     wheelPaint(g, cv, wheelBgImg, k, a);
     m.value = a[3]; cap.textContent = `${label} ${a[3].toFixed(2)}`;
+    cap.classList.toggle('clip', AMT.clip.has(rk + '.' + k)); // 強さを上げて範囲で止まっている
     box.title = `${uname}  R ${a[0].toFixed(3)}  G ${a[1].toFixed(3)}  B ${a[2].toFixed(3)}  W ${a[3].toFixed(3)}\nDisc: color (double-click to reset). Slider: W (double-click to reset). Hold the mouse still on the disc to enlarge it.`;
     if (WB.rec === rec) wbDraw();
   };
@@ -649,7 +677,8 @@ function syncUI() {
 }
 function applyState(o) {
   const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
-  const crvParse = src => { const C = DEF().curves; for (const c in C) { const a = src && src[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) C[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } return C; };
+  const crvParse = (src, wide) => { const C = DEF().curves; for (const c in C) { const a = src && src[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) C[c] = a.map(p => [clamp01(p[0]), wide ? clamp(p[1], -1e3, 1e3) : clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } return C; };
+  AMT.load = true; // 強さ: 読み込んだ元の設定から見えている値を作り直す (amtSync)
   const ntParse = q => { // 逆グレードの値を確かめて読む (state.neutral と state.gnt で共通)
     const pp = q && CL.cmcValidate(q.p); if (!pp) return null;
     const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
@@ -660,7 +689,15 @@ function applyState(o) {
     if (!(k in o)) continue;
     if (k === 'ue') d.ue = UEG.validate(o.ue);
     else if (k === 'curves') d.curves = crvParse(o.curves);
-    else if (k === 'amtBase') { const q = o.amtBase; d.amtBase = q && typeof q === 'object' && q.ue ? { ue: UEG.validate(q.ue), curves: crvParse(q.curves) } : null; }
+    else if (k === 'amtBase') { // 元の設定は範囲に切り詰めずに読む (有限の数かだけ確かめ、極端な値には大きめの上限)
+      const q = o.amtBase, U = UEG.DEF(), W = v => clamp(v, -1e6, 1e6);
+      if (q && typeof q === 'object' && q.ue && typeof q.ue === 'object') {
+        for (const r of UEG.RANGES) for (const w of UEG.ROWS) { const a = q.ue[r] && q.ue[r][w]; if (Array.isArray(a) && a.length === 4 && a.every(num)) U[r][w] = a.map(W); }
+        for (const f of ['shMax', 'hiMin', 'hiMax', 'tint']) if (num(q.ue[f])) U[f] = W(q.ue[f]);
+        if (num(q.ue.temp)) U.temp = clamp(q.ue.temp, 1, 1e9);
+        d.amtBase = { ue: U, curves: crvParse(q.curves, true) };
+      }
+    }
     else if (k === 'neutral') { const v = ntParse(o.neutral); if (v) d.neutral = v; }
     else if (k === 'gnt') { const q = o.gnt, v = q && typeof q.vid === 'string' && /^[\w-]{11}$/.test(q.vid) ? ntParse(q) : null; if (v) d.gnt = { ...v, vid: q.vid }; }
     else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;

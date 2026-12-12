@@ -350,3 +350,6 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 .amtRow { grid-template-columns: 116px 1fr 40px; margin: 6px 0 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #ffffff08; }
 .amtRow label { color: #fff; font-size: 11px; letter-spacing: .04em; }
 .amtRow.chg { border-color: var(--acc); } .amtRow.chg output { color: var(--acc); }
+
+/* GRADE AMOUNT で元の値が範囲を超え、上限 / 下限で止まっている数値 */
+.wheel span.clip, .sliders output.clip { color: #ff8a65; text-decoration: underline dotted; }
