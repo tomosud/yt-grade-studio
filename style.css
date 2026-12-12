@@ -24,9 +24,10 @@ header {
 }
 h1 { font-size: 14px; margin: 0 6px 0 0; color: var(--acc); letter-spacing: .04em; }
 h1 span { color: var(--tx); font-weight: 400; }
-#urlForm { display: flex; gap: 6px; flex: 1 1 280px; min-width: 200px; }
+#urlForm { display: flex; gap: 6px; flex: 1 1 280px; min-width: min-content; } /* 中身より縮めない (縮めると後ろのボタンに重なる) */
+#urlForm > button { flex: 0 0 auto; }
 #url {
-  flex: 1; min-width: 0; background: #111214; border: 1px solid var(--line);
+  flex: 1; min-width: 140px; background: #111214; border: 1px solid var(--line);
   border-radius: 4px; padding: 5px 9px;
 }
 #recent { width: 150px; flex: 0 0 auto; }
@@ -69,6 +70,8 @@ dialog .chk { margin: 4px 0; }
 }
 #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; }
 #yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+#lv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; display: block; } /* ローカルの動画ファイル */
+#lv[hidden] { display: none; }
 .ov { position: absolute; pointer-events: none; }
 #gradeOv, #gradeOvA { top: 0; right: 0; bottom: 0; left: 0; }
 /* 比較の境界。線とノブだけがポインタを受け、ほかは動画の操作を素通しする */

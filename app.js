@@ -203,7 +203,7 @@ function render() {
     // Split の元の側を De-graded にするとき: もう 1 枚の重ねレイヤーで、元の側にだけ逆グレードの段を掛ける
     const aDg = split && !off && splitADg(), fa = filtersA[flip]; fa.innerHTML = aDg ? buildFilter(false, true) : ''; filtersA[flip ^ 1].innerHTML = '';
     gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
-  } else yt.style.filter = $('#pinRef').style.filter = ref;
+  } else yt.style.filter = lv.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
   splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
@@ -322,7 +322,7 @@ function sampDraw() {
 }
 function sampChanged() { // 領域を変えたら、一時停止中のフレームを解析し直す (AUTO ANALYZE がオンのとき。ドラッグは離したときに 1 回)
   saveSession();
-  if (curTab() === 'dg' && $('#dgAuto').checked && capStream && playerOK && player.getPlayerState() === 2 && !DG.busy) dgRun(false);
+  if (curTab() === 'dg' && $('#dgAuto').checked && canRead() && pOK() && P().getPlayerState() === 2 && !DG.busy) dgRun(false);
 }
 function sampReset() { sampSet([0, 0, 1, 1]); sampChanged(); }
 {
@@ -641,7 +641,7 @@ function saveSession(now) {
     const t = vidPos();
     idb.set('session', {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
-      videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: t ?? video.start ?? 0 } : tabVid[curTab()] },
+      videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? vref(video, t ?? video.start ?? 0) : tabVid[curTab()] },
       state, split, splitPos, splitY, splitAng, splitA, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
@@ -653,8 +653,8 @@ function saveHash() {
   clearTimeout(hashTimer);
   hashTimer = setTimeout(() => {
     const p = new URLSearchParams();
-    if (video) { p.set('v', video.id); if (video.start >= 1) p.set('t', Math.floor(video.start)); }
-    { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (o && video && o.id !== video.id) p.set('vo', o.id); } // もう一方のタブの動画 (違うときだけ)
+    if (video && !video.local) { p.set('v', video.id); if (video.start >= 1) p.set('t', Math.floor(video.start)); } // ローカルの動画は URL に入れられない (グレードの値だけ)
+    { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (o && !o.local && video && o.id !== video.id) p.set('vo', o.id); } // もう一方のタブの動画 (違うときだけ)
     if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
     if (document.body.classList.contains('big')) p.set('big', '1');
     p.set('tab', document.body.classList.contains('tab-dg') ? 'dg' : 'grade');
@@ -670,6 +670,92 @@ function loadHash(known) {
   if (typeof setTab === 'function' && restored) setTab(linkTab(p));
   const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: at(curTab(), v, parseInt(p.get('t')) || 0) });
   const vo = p.get('vo'), ok = curTab() === 'dg' ? 'grade' : 'dg'; if (vo && /^[\w-]{11}$/.test(vo)) tabVid[ok] = { id: vo, start: at(ok, vo, null) };
+}
+
+/* ---------- ローカルの動画ファイル ----------
+ * YouTube の代わりに、この PC の動画ファイルを同じ枠で再生する。ファイルはブラウザの中だけで扱い、どこにも送らない。
+ * 保持は RamPlayer_web と同じ仕様: 最後に開いた 1 本だけ、File System Access のハンドル (と名前・大きさ・更新日時) を IndexedDB に置く。
+ * ファイルそのものは複製しない。次に開いたとき、読む許可が残っていればそのまま開き、無ければ「Reopen …」のボタンを出す (押すと許可を求める)。
+ * ハンドルが取れないブラウザでは名前だけを覚え、同じファイルをもう一度選んでもらう。履歴 (Recent) には入れない */
+const lv = $('#lv');
+const LOCAL = { url: '', name: '', size: 0, mod: 0, handle: null, rec: null };
+const isLocal = () => !!(video && video.local);
+const localId = () => 'file:' + LOCAL.name + '|' + LOCAL.size + '|' + LOCAL.mod;
+const vref = (v, t) => v.local ? { id: v.id, start: t, local: true, name: v.name } : { id: v.id, start: t };
+// YouTube の player と同じ呼び方 (状態: -1 準備中 / 0 終わり / 1 再生中 / 2 一時停止)
+const LP = {
+  ok: false,
+  getPlayerState() { if (!LP.ok) return -1; if (lv.ended) return 0; return lv.paused ? 2 : 1; },
+  getCurrentTime() { return lv.currentTime; },
+  seekTo(t) { const d = lv.duration; lv.currentTime = Math.max(0, Number.isFinite(d) ? Math.min(t, d - 0.001) : t); },
+  playVideo() { lv.play().catch(e => console.warn('play failed', e)); },
+  pauseVideo() { lv.pause(); },
+};
+const P = () => isLocal() ? LP : player, pOK = () => isLocal() ? LP.ok : playerOK;
+lv.addEventListener('loadedmetadata', () => { LP.ok = true; if (isLocal() && video.start) LP.seekTo(video.start); update(); });
+lv.addEventListener('play', () => { stepT = null; });
+lv.addEventListener('error', () => { if (isLocal()) toast('This video file cannot be played in this browser (try mp4 / H.264 or webm)'); });
+function lvResumeUI(ask) {
+  const b = $('#lvResume'), r = LOCAL.rec, show = !!r && !LOCAL.url;
+  b.hidden = !show; if (!show) return;
+  b.textContent = r.handle ? `Reopen ${r.name}` : `Open ${r.name} again`;
+  b.title = r.handle ? 'Open the video file you used last time (the browser asks to allow reading it)' : 'This browser cannot keep access to the file: choose it again';
+  if (ask) toast(r.handle ? `Press “Reopen ${r.name}” above to continue with the video file` : `Choose ${r.name} again to continue`);
+}
+// 開いたファイルを使えるようにする (play: 今のタブで再生する)。新しいファイルは前の保持を置き換える
+async function openLocal(file, handle, play = true) {
+  if (!file || !/^video\/|\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.type || file.name)) return toast('That is not a video file');
+  const same = LOCAL.rec && LOCAL.rec.name === file.name && LOCAL.rec.size === file.size && LOCAL.rec.mod === file.lastModified;
+  if (LOCAL.url) URL.revokeObjectURL(LOCAL.url);
+  Object.assign(LOCAL, { url: URL.createObjectURL(file), name: file.name, size: file.size, mod: file.lastModified, handle });
+  LOCAL.rec = { handle: handle || null, name: file.name, size: file.size, mod: file.lastModified, savedAt: Date.now() };
+  if (idbReadOK) idb.set('localVideo', LOCAL.rec).catch(e => console.warn('IndexedDB write failed', e));
+  const id = localId();
+  for (const k of ['dg', 'grade']) if (tabVid[k] && tabVid[k].local && tabVid[k].id !== id) tabVid[k] = null; // 前のファイル (もう保持していない) を指すタブは外す
+  lvResumeUI();
+  if (!play) return;
+  const tv = [tabVid[curTab()], tabVid[curTab() === 'dg' ? 'grade' : 'dg']].find(q => q && q.local && q.id === id), start = same && tv ? tv.start || 0 : 0; // 同じファイルなら前回の位置から (このタブに無ければもう一方のタブ)
+  if (isLocal() && video.id === id) { LP.seekTo(start); return; }
+  loadVideo({ id, start, local: true, name: file.name });
+  saveHash(); saveSession();
+}
+async function pickLocal() {
+  if (window.showOpenFilePicker) {
+    try {
+      const [h] = await showOpenFilePicker({ multiple: false, types: [{ description: 'Video files', accept: { 'video/*': ['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.ogv'] } }] });
+      if (h) await openLocal(await h.getFile(), h);
+    } catch (e) { if (e && e.name !== 'AbortError') { console.warn(e); toast('Could not open that file'); } }
+  } else $('#vfile').click();
+}
+$('#openFile').addEventListener('click', pickLocal);
+$('#vfile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openLocal(f, null); });
+$('#lvResume').addEventListener('click', async () => {
+  const r = LOCAL.rec; if (!r) return;
+  if (!r.handle) return pickLocal();
+  try {
+    const perm = r.handle.requestPermission ? await r.handle.requestPermission({ mode: 'read' }) : 'granted'; // クリックの中で許可を求める
+    if (perm !== 'granted') return toast('Reading the file was not allowed');
+    await openLocal(await r.handle.getFile(), r.handle);
+  } catch (e) { console.warn(e); toast('The file could not be found (moved or deleted?). Open it again'); LOCAL.rec = null; idb.set('localVideo', null).catch(() => {}); lvResumeUI(); }
+});
+// 動画の枠へのドラッグ & ドロップ。ハンドルは drop の処理の中で (await の前に) 取る
+$('#viewer').addEventListener('dragover', e => { if ([...e.dataTransfer.items].some(i => i.kind === 'file')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+$('#viewer').addEventListener('drop', async e => {
+  const it = [...e.dataTransfer.items].find(i => i.kind === 'file'); if (!it) return; e.preventDefault();
+  const hp = it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null), f = it.getAsFile();
+  const h = await hp; await openLocal(f, h && h.kind === 'file' ? h : null);
+});
+// 起動時: 前回のファイルの記録があれば、許可が残っていれば黙って開き直す。無ければボタンを出す
+async function localBoot() {
+  let r = null; try { r = await idb.get('localVideo'); } catch (e) {}
+  if (!r || !r.name) return; LOCAL.rec = r;
+  const want = ['dg', 'grade'].some(k => tabVid[k] && tabVid[k].local);
+  if (r.handle && r.handle.queryPermission) {
+    try {
+      if (await r.handle.queryPermission({ mode: 'read' }) === 'granted') { const f = await r.handle.getFile(); return openLocal(f, r.handle, !video && want); }
+    } catch (e) { console.warn('previous file unavailable', e); }
+  }
+  lvResumeUI(want && !video);
 }
 
 /* ---------- YouTube ---------- */
@@ -707,6 +793,7 @@ function pushRecent(id) {
   recent = [{ id, title: old ? old.title : '' }, ...recent.filter(r => r.id !== id)].slice(0, RECENT_MAX); saveRecent();
 }
 function noteTitle() { // タイトルはプレイヤー API から取れた時点で補う
+  if (isLocal()) return;
   const d = playerOK && player.getVideoData ? player.getVideoData() : null; if (!d || !d.video_id || !d.title) return;
   const r = recent.find(q => q.id === d.video_id); if (r && r.title !== d.title) { r.title = String(d.title).slice(0, 120); saveRecent(); }
 }
@@ -721,18 +808,27 @@ function attachPlayer() {
   } catch (e) { console.warn('YT API attach failed', e); }
 }
 function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動画に戻すだけ
+  if (v.local && (!LOCAL.url || v.id !== localId())) { lvResumeUI(true); return; } // 前回のローカルの動画がまだ開き直されていない: 「開き直す」ボタンを出す
   if (!sw) { // Grade で別の動画を読むと De-grade は前の動画のまま残る。De-grade で読むと、同じ動画を見ていた Grade も一緒に変わる
-    const prev = video ? { id: video.id, start: posNow() } : null;
+    const prev = video ? vref(video, posNow()) : null;
     if (curTab() === 'grade' && !tabVid.dg && prev && prev.id !== v.id) tabVid.dg = prev;
     if (curTab() === 'dg' && tabVid.grade && prev && tabVid.grade.id === prev.id) tabVid.grade = null;
   }
   if (PIN.it) pinRef(null);
-  video = v; tabVid[curTab()] = v; stepT = null; pushRecent(v.id);
+  video = v; tabVid[curTab()] = v; stepT = null;
+  if (v.local) { // ローカルの動画: <video> で再生 (YouTube のプレイヤーは止めて隠す)
+    if (playerOK) try { player.pauseVideo(); } catch (e) {}
+    yt.style.visibility = 'hidden'; lv.hidden = false; $('#url').value = '';
+    if (lv.src !== LOCAL.url) { LP.ok = false; lv.src = LOCAL.url; } else if (LP.ok) LP.seekTo(v.start || 0);
+  } else {
+  lv.pause(); lv.hidden = true; yt.style.visibility = '';
+  pushRecent(v.id);
   $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
   if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
   else {
     yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start >= 1 ? '&start=' + Math.floor(v.start) : ''}`;
     attachPlayer();
+  }
   }
   $('#empty').style.display = 'none'; tabUI();
   update();
@@ -740,6 +836,7 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
 // 今の動画の実際の再生位置 (秒)。取れないとき (プレイヤーの準備中・別の動画を読み込み中・頭出し待ちで 0 を返すとき) は null。
 // タブの切り替えや保存でこれを使い、取れないときは前に覚えた位置 (video.start) のままにする: 0 で上書きして頭に戻さない
 function vidPos() {
+  if (isLocal()) return LP.ok ? Math.round(lv.currentTime * 1000) / 1000 : null;
   if (!playerOK || !video) return null;
   let d = null; try { d = player.getVideoData && player.getVideoData(); } catch (e) {}
   if (d && d.video_id && d.video_id !== video.id) return null;
@@ -751,21 +848,21 @@ function vidPos() {
 }
 const posNow = () => vidPos() ?? (video && video.start) ?? 0;
 function curTime() {
-  if (!playerOK) return null;
+  if (!pOK()) return null;
   if (stepT != null && performance.now() - stepAt < 1500) return stepT;
-  const t = player.getCurrentTime(); return Number.isFinite(t) ? t : null;
+  const t = P().getCurrentTime(); return Number.isFinite(t) ? t : null;
 }
 function stepFrame(dir) {
-  if (!playerOK) return toast('The player is not ready yet');
+  if (!pOK()) return toast('The player is not ready yet');
   const fps = +$('#fps').value;
-  player.pauseVideo();
+  P().pauseVideo();
   const t = Math.max(0, (curTime() || 0) + dir / fps);
   stepT = t; stepAt = performance.now();
-  player.seekTo(t, true);
+  P().seekTo(t, true);
 }
 function togglePlay() {
-  if (!playerOK) return toast('The player is not ready yet');
-  player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
+  if (!pOK()) return toast('The player is not ready yet');
+  P().getPlayerState() === 1 ? P().pauseVideo() : P().playVideo();
 }
 $('#stepB').addEventListener('click', () => stepFrame(-1));
 $('#stepF').addEventListener('click', () => stepFrame(1));
@@ -943,7 +1040,8 @@ let capVideo = null, capStream = null, scopeTimer = 0, capCropped = false;
  * 共有が無いと解析も逆グレードの推定もできず、値と絵が合わなくなる: 間違った絵を正しいものと思わないように。
  * 止めないもの: 固定した参照画像の上のグレード (動画ではない)、静止画の解析 (Image…)、LUT・UE values、Keep・Save・Open・Reset (値だけを扱う)。値は消さない */
 const capSupported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
-const capLock = () => !!video && !PIN.it && !capStream;
+const capLock = () => !!video && !PIN.it && !capStream && !isLocal(); // ローカルの動画は共有なしで直接読めるので止めない
+const canRead = () => !!capStream || isLocal(); // 動画のコマを読める
 // 止める部分: Grade タブは SOURCE からカーブまで (LUT の書き出しは残す)、De-grade タブは動画から読む操作
 const LOCK_DG = ['#dgAutoBar', '#dgAnalyze', '#dgAdd', '#sampEdit', '#sampFull'];
 let lockKey = '';
@@ -1068,7 +1166,8 @@ async function makeThumb() {
   const x = c.getContext('2d', { willReadFrequently: true });
   let graded = false, im = null;
   if (capVideo && capCropped && capVideo.readyState >= 2 && !bypass) { x.drawImage(capVideo, 0, 0, W, H); graded = true; } // スコープ用キャプチャ中なら実際の画面 (グレード済み)
-  else if (video) {
+  else if (isLocal() && lv.readyState >= 2) { x.drawImage(lv, 0, 0, W, H); im = x.getImageData(0, 0, W, H); } // ローカルの動画: 今のコマ (グレードは下で掛ける)
+  else if (video && !video.local) {
     try { x.drawImage(await loadImg(`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`), 0, 0, W, H); im = x.getImageData(0, 0, W, H); } catch (e) { im = null; }
   }
   if (!graded) {
@@ -1155,22 +1254,32 @@ async function dgSession() { // 推論は ONNX Runtime Web (WASM)。初回だけ
 }
 // フィルタを外した元の映像を 1 枚取り込む (タブ共有を使う。スコープと同じストリーム)
 async function grabRawFrame() {
+  let src, sx = 0, sy = 0, sw, sh, raw = false;
+  if (isLocal()) { // ローカルの動画: タブ共有を使わず、<video> の今のコマを直接読む (動画の枠と同じ形に置いて、黒帯も同じに)
+    if (!LP.ok || lv.readyState < 2 || !lv.videoWidth) return null;
+    const vw = lv.videoWidth, vh = lv.videoHeight, sr0 = stage.getBoundingClientRect(), A0 = sr0.width / Math.max(1, sr0.height);
+    const W0 = Math.round(Math.max(vw, vh * A0)), H0 = Math.round(W0 / A0), k = Math.min(W0 / vw, H0 / vh);
+    src = document.createElement('canvas'); src.width = W0; src.height = H0;
+    const g = src.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W0, H0); g.drawImage(lv, (W0 - vw * k) / 2, (H0 - vh * k) / 2, vw * k, vh * k);
+    sw = W0; sh = H0;
+  } else {
   if (!capStream) await startScopes();
   if (!capVideo) return null;
-  rawView = true; render();
+  rawView = true; raw = true; render();
   await sleep(400); // フィルタなしの画面がキャプチャに届くまで待つ
-  const vw = capVideo.videoWidth, vh = capVideo.videoHeight; let sx = 0, sy = 0, sw = vw, sh = vh;
+  const vw = capVideo.videoWidth, vh = capVideo.videoHeight; src = capVideo; sw = vw; sh = vh;
   if (!capCropped) { // 領域の切り出しが使えないブラウザ: タブ全体からプレイヤーの位置を切り出す
     const r = stage.getBoundingClientRect(), kx = vw / innerWidth, ky = vh / innerHeight;
     sx = r.left * kx; sy = r.top * ky; sw = r.width * kx; sh = r.height * ky;
+  }
   }
   // サンプル領域だけを切り出す。枠と暗い覆いは rawView の間は隠れているが、念のため線の太さ (2px) ぶん内側に寄せる
   const R = sampGet(), full = sampFull(R), sr = stage.getBoundingClientRect(), ix = full ? 0 : 2 / Math.max(1, sr.width), iy = full ? 0 : 2 / Math.max(1, sr.height);
   const rx = R[0] + ix, ry = R[1] + iy, rw = Math.max(0.01, R[2] - 2 * ix), rh = Math.max(0.01, R[3] - 2 * iy), A = (rw * sr.width) / Math.max(1, rh * sr.height);
   const c = document.createElement('canvas'); c.width = Math.max(16, Math.round(Math.sqrt(448 * 252 * A))); c.height = Math.max(16, Math.round(448 * 252 / c.width)); // 画素数は枠いっぱいのときと同じくらい
-  c.getContext('2d', { willReadFrequently: true }).drawImage(capVideo, sx + rx * sw, sy + ry * sh, rw * sw, rh * sh, 0, 0, c.width, c.height);
+  c.getContext('2d', { willReadFrequently: true }).drawImage(src, sx + rx * sw, sy + ry * sh, rw * sw, rh * sh, 0, 0, c.width, c.height);
   c._full = full; // 領域を決めたときは黒帯の自動除去をしない (指定した領域をそのまま使う)
-  rawView = false; render();
+  if (raw) { rawView = false; render(); }
   return c;
 }
 function trimBars(c) { // 上下左右の黒帯 (レターボックス) を外す。各辺 25% まで
@@ -1341,7 +1450,7 @@ function dgAutoOnState() {}
 // 自動解析の帯: 今の状態 (ON / OFF / タブ共有待ち) と、次に何をすればよいかを 1 か所に出す
 // De-grade タブで共有がまだ無いときは、動画の上に開始ボタン (#capGate) を出す: 1 回のクリックで共有の許可を求め、許可されたら再生する
 function dgAutoUI() {
-  const on = $('#dgAuto').checked, cap = !!capStream, dg = document.body.classList.contains('tab-dg'), vid = !!video;
+  const on = $('#dgAuto').checked, cap = canRead(), dg = document.body.classList.contains('tab-dg'), vid = !!video;
   lockUI();
   const sup = capSupported(), gate = capLock() && !CAPG.closed, gateDg = gate && dg; // 共有が無いあいだは両方のタブで開始ボタンを出す
   if (!sup && !CAPG.err) CAPG.err = 'This browser cannot share a tab (use Chrome or Edge on a computer). Reference images and still images (Image…) still work.';
@@ -1362,7 +1471,7 @@ function dgAutoUI() {
 $('#capGo').addEventListener('click', async () => {
   const ok = await startScopes(); // getDisplayMedia はこのクリックの中で呼ばれる
   if (!ok) return;
-  if (playerOK && player.getPlayerState() !== 1) player.playVideo();
+  if (pOK() && P().getPlayerState() !== 1) P().playVideo();
   const b = $(curTab() === 'dg' ? '#dgAutoBar' : '#grAutoBar'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); // 次にすること (一時停止) を目立たせる
 });
 $('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとも処理は止まったまま。左の列の Allow tab capture で許可できる
@@ -1371,8 +1480,8 @@ setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
   // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: De-grade first がオンなら、一時停止したフレームで推定し直す (同じきっかけ)
-  if (!(dg ? $('#dgAuto').checked : grAuto()) || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
-  const t = player.getCurrentTime();
+  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2) { DGA.seen = -1; return; }
+  const t = P().getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   const key = video.id + '@' + t, tk = dg ? 'dg' : 'grade';
   if (key === DGA.done[tk] || DG.busy || ++DGA.stable < 2) return;
@@ -1447,7 +1556,7 @@ function pinRef(it) {
   if (it) {
     it.el.classList.add('pinned'); im.src = it.full || it.im.src; im.hidden = false;
     $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + ' — double-click or Esc: back to video';
-    if (playerOK && player.getPlayerState() === 1) player.pauseVideo();
+    if (pOK() && P().getPlayerState() === 1) P().pauseVideo();
   } else { im.hidden = true; im.removeAttribute('src'); }
   update();
 }
@@ -1618,7 +1727,7 @@ $('#grFlow').addEventListener('click', e => { // Original / De-grade のチッ�
   setSplitA(c.classList.contains('dg') ? 'dg' : 'orig'); flowDraw(); update();
 });
 function grUI() {
-  const src = grSource(), on = state.dgFirst, cap = !!capStream, g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
+  const src = grSource(), on = state.dgFirst, cap = canRead(), g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
   const auto = on && !!video && !PIN.it && src !== 'dg'; // 一時停止のたびに推定し直す状態
   $('#grAutoBar').className = !on ? 'off' : auto && !cap ? 'wait' : 'on';
   $('#grAutoState').textContent = !on ? 'OFF' : PIN.it ? 'ON — pinned image is not de-graded' : src === 'dg' ? 'ON — uses ① De-grade' : !video ? 'ON' : cap ? 'ON' : 'ON — waiting for tab capture';
@@ -1657,7 +1766,7 @@ $('#grAutoBtn').addEventListener('click', () => { state.dgFirst = !state.dgFirst
 $('#grCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 function setTab(t) {
   const dg = t === 'dg', old = curTab();
-  if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = { id: video.id, start: at }; } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
+  if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = vref(video, at); } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
   document.body.classList.toggle('tab-dg', dg);
   if (dg) { pinRef(null); wbClose(); }
   DGA.ui = ''; GRS.err = ''; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
@@ -1702,13 +1811,14 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     if (Number.isFinite(s.splitAng)) splitAng = clamp(s.splitAng, -180, 180);
     if (s.splitA === 'orig' || s.splitA === 'dg') splitA = s.splitA;
     setBig(!!s.big);
-    for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0) }; }
+    for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0) }; else if (q && q.local && typeof q.id === 'string' && q.id.startsWith('file:')) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0), local: true, name: String(q.name || '') }; }
     if (tabVid[curTab()]) loadVideo(tabVid[curTab()]);
     else if (s.video && /^[\w-]{11}$/.test(s.video.id)) { const keep = { ...tabVid }; loadVideo({ id: s.video.id, start: Math.max(0, +s.video.start || 0) }); Object.assign(tabVid, keep); }
   }
   const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
   setTab(curTab());
   restored = true; saveSession();
+  localBoot();
 })();
 addEventListener('hashchange', () => loadHash());
 setInterval(saveSession, 5000); // 再生位置を定期保存
