@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612122321">
+<link rel="stylesheet" href="style.css?v=202612122351">
 </head>
 <body class="tab-dg">
 <header>
@@ -21,17 +21,14 @@
     <button type="button" id="lvResume" class="primary" hidden></button>
     <input type="file" id="vfile" accept="video/*,.mkv,.mov" hidden>
   </form>
-  <select id="look" class="gonly" title="Look (preset)"></select>
   <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
   <label class="chk" title="Compare the original and the processed picture: labels by the line say which side is which. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways."><input type="checkbox" id="split">Split
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
   <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
   <button id="fs">Fullscreen</button>
-  <button id="undo" class="gonly hbtn" title="Undo the last change to the grade (Ctrl+Z): a drag, a typed value, Send, a Keep, Reset or Open is one step each. The history lasts until the page is reloaded" disabled>↶</button><button id="redo" class="gonly hbtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>↷</button>
+  <button id="undo" class="gonly hbtn" title="Undo the last change to the grade (Ctrl+Z): a drag, a typed value, Send, a Keep or a built-in look, Reset is one step each. The history lasts until the page is reloaded" disabled>↶</button><button id="redo" class="gonly hbtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>↷</button>
   <button id="reset" class="gonly">Reset</button>
   <button id="share">Share</button>
-  <button id="export" class="gonly" title="Save the grade (wheels, white balance, curves) as JSON">Save</button>
-  <button id="import" class="gonly" title="Open a saved grade JSON (only the grade is read)">Open</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
 
@@ -179,6 +176,7 @@
   <div id="keepWrap" class="gonly">
     <div id="keepCtl">
       <button id="keepAdd" class="primary">+ Keep</button>
+      <div class="kio"><button id="keepImp" title="Import Keeps from a .json file (choose which ones; the same grade is never added twice). You can also drop the file here. An older Save file becomes one Keep">Import…</button><button id="keepExp" title="Export Keeps (all or the ones you choose) to one .json file with their thumbnails. The ⇩ on a Keep exports just that one">Export…</button></div>
     </div>
     <div id="keeps"></div>
   </div>
@@ -222,6 +220,13 @@
   <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
 </dialog>
+<dialog id="kioDlg">
+  <h3 id="kioT"></h3>
+  <p class="hint" id="kioHint"></p>
+  <div class="row kioSel"><button id="kioAll">All</button><button id="kioNone">None</button></div>
+  <div id="kioList"></div>
+  <div class="row"><button id="kioGo" class="primary"></button><button id="kioCancel">Cancel</button></div>
+</dialog>
 <dialog id="ueDlg">
   <h3>Unreal Engine values</h3>
   <p class="hint">These are the color wheel values of the Grade tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
@@ -238,8 +243,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612122321"></script>
-<script src="uegrade.js?v=202612122321"></script>
-<script src="app.js?v=202612122321"></script>
+<script src="colorlab.js?v=202612122351"></script>
+<script src="uegrade.js?v=202612122351"></script>
+<script src="app.js?v=202612122351"></script>
 </body>
 </html>

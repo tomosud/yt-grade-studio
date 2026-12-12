@@ -715,10 +715,9 @@ function syncUI() {
   drawCurve();
   if (typeof dgSync === 'function') dgSync();
 }
-function applyState(o) {
+function parseState(o) { // 保存・共有リンク・Keep の値を確かめて読み、新しい state を返す (state は変えない)
   const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
   const crvParse = (src, wide) => { const C = DEF().curves; for (const c in C) { const a = src && src[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) C[c] = a.map(p => [clamp01(p[0]), wide ? clamp(p[1], -1e3, 1e3) : clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } return C; };
-  AMT.load = true; // 強さ: 読み込んだ元の設定から見えている値を作り直す (amtSync)
   const ntParse = q => { // 逆グレードの値を確かめて読む (state.neutral と state.gnt で共通)
     const pp = q && CL.cmcValidate(q.p); if (!pp) return null;
     const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
@@ -744,8 +743,14 @@ function applyState(o) {
     else if (num(o[k])) d[k] = o[k];
   }
   d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 1); d.dgAmt = clamp(num(d.dgAmt) ? d.dgAmt : 1, 0, 1); // 以前の 0..2 の値は 1 に丸める
+  return d;
+}
+const oldWheels = o => !!o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o); // 以前の版 (独自のホイール) のグレード
+function applyState(o) {
+  AMT.load = true; // 強さ: 読み込んだ元の設定から見えている値を作り直す (amtSync)
+  const d = parseState(o);
   // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
-  if (o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
+  if (oldWheels(o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
 }
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -1272,7 +1277,6 @@ const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filt
 const gradeIsDef = () => JSON.stringify(gradeOf(state)) === JSON.stringify(gradeOf(DEF()));
 function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }); saveHash(); saveSession(); }
 // 置き換える前のグレードとルックの選択を覚えて、Undo の toast を出す
-let lookIdx = 0; // ルックの選択欄で最後に選ばれていた項目 (change の時点では選択はもう新しい方なので、別に覚える)
 function gradeUndoable(msg) { return () => toastUndo(msg, () => hUndo()); } // toast の Undo = 全体の Undo (Ctrl+Z) の 1 手戻し
 function amtUI() {
   const k = amtK(), chg = Math.abs(k - 1) > 1e-9; $('#amtRow').classList.toggle('chg', chg);
@@ -1285,11 +1289,6 @@ function resetUI() {
   const b = $('#reset'), d = gradeIsDef(); if (b.disabled === d) return;
   b.disabled = d; b.title = d ? 'The grade is already at default' : 'Reset the grade (wheels, white balance, curves) to default — asks first';
 }
-for (const name in LOOKS) $('#look').add(new Option(name));
-$('#look').addEventListener('change', e => { // ルックはグレードの設定だけを置き換える (逆グレードなどは残す)。前のグレードは toast の Undo で戻せる
-  const l = LOOKS[e.target.value]; if (!l) return;
-  const changed = !gradeIsDef(), undo = gradeUndoable(`Look "${e.target.value}" applied.`); setGrade({ ...gradeOf(DEF()), ...l }); lookIdx = e.target.selectedIndex; activeKeep = null; renderKeeps(); if (changed) undo(); // Keep の選択の印は外す (今のグレードはその Keep ではない)
-});
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
 $('#split').addEventListener('change', e => { split = e.target.checked; if (split) swLoud(2500); update(); });
@@ -1298,7 +1297,7 @@ $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (
 {
   const pop = $('#resetAsk'), btn = $('#reset');
   const close = () => { pop.hidden = true; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', key, true); };
-  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); $('#look').selectedIndex = lookIdx = 0; setGrade(gradeOf(DEF())); activeKeep = null; renderKeeps(); undo(); };
+  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); setGrade(gradeOf(DEF())); activeKeep = null; renderKeeps(); undo(); };
   const outside = e => { if (!pop.contains(e.target) && e.target !== btn) close(); };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); } };
   btn.addEventListener('click', () => {
@@ -1338,13 +1337,6 @@ $('#shareCopy').addEventListener('click', () => {
     () => { toast('Share link copied'); $('#shareDlg').close(); },
     () => { $('#shareUrl').select(); toast('Copy failed. Please copy the selected URL manually'); });
 });
-$('#export').addEventListener('click', () => {
-  const a = document.createElement('a');
-  // グレードの設定だけを書き出す (① の解析結果・逆グレード・オン/オフは入れない。① の結果を持ち越すのは共有 URL とセッションの復元だけ)
-  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'yt-grade-studio', kind: 'grade', v: 2, ...gradeOf(state) }, null, 1)], { type: 'application/json' }));
-  a.download = 'grade.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-});
-$('#import').addEventListener('click', () => $('#file').click());
 
 /* ---------- LUT export (Unreal Engine: 256x16, 16-bit PNG) ---------- */
 // SVG フィルタと同じ色処理を CPU で評価する。空間系 (ブルーム/シャープ/グレイン/色収差/ビネット) は LUT では表現できないので含めない
@@ -1404,19 +1396,6 @@ $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal()
 $('#ueFmt').addEventListener('change', ueFill);
 $('#ueClose').addEventListener('click', () => $('#ueDlg').close());
 $('#ueDo').addEventListener('click', () => navigator.clipboard.writeText($('#ueText').value).then(() => toast('UE values copied'), () => { $('#ueText').select(); toast('Copy failed. Please copy the selected text manually'); }));
-$('#file').addEventListener('change', async e => {
-  const f = e.target.files[0]; if (!f) return;
-  try { // 読むのはグレードの設定だけ。古いファイル (state 丸ごと) の ① の解析結果などは読み飛ばす: ① の結果を書き換えられるのは ① の操作だけ
-    const o = JSON.parse(await f.text()); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('not an object');
-    const old = !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o);
-    if (!GRADE_KEYS.some(k => k in o) && !old) throw new Error('no grade');
-    const skipped = ['neutral', 'gnt', 'dgFirst'].some(k => k in o && o[k] != null);
-    const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(gradeFrom(o)), undo = gradeUndoable('Grade loaded (wheels, white balance, curves)' + (skipped ? ' — the de-grade in the file was skipped: only ① De-grade changes it.' : '.') + (old ? ' Its old color wheels could not be carried over.' : ''));
-    setGrade(gradeFrom(o)); $('#look').selectedIndex = lookIdx = 0; activeKeep = null; renderKeeps();
-    if (changed) undo(); else toast('Grade loaded (same as the current grade)' + (skipped ? ' — the de-grade in the file was skipped.' : ''));
-  } catch (err) { console.warn(err); toast('Could not read that JSON file'); }
-  e.target.value = '';
-});
 addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key.toLowerCase();
@@ -1595,12 +1574,7 @@ async function makeThumb() {
     try { x.drawImage(await loadImg(`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`), 0, 0, W, H); im = x.getImageData(0, 0, W, H); } catch (e) { im = null; }
   }
   if (!graded) {
-    if (!im) { // 動画のサムネイルが使えないときはカラーチャート
-      const h = x.createLinearGradient(0, 0, W, 0); ['#f00', '#ff0', '#0f0', '#0ff', '#00f', '#f0f', '#f00'].forEach((col, i) => h.addColorStop(i / 6, col));
-      x.fillStyle = h; x.fillRect(0, 0, W, H);
-      const v = x.createLinearGradient(0, 0, 0, H); v.addColorStop(0, '#fff'); v.addColorStop(0.5, '#fff0'); v.addColorStop(0.5, '#0000'); v.addColorStop(1, '#000');
-      x.fillStyle = v; x.fillRect(0, 0, W, H); im = x.getImageData(0, 0, W, H);
-    }
+    if (!im) im = colorChart(x, W, H); // 動画のサムネイルが使えないときはカラーチャート
     const f = fullColorFn(), d = im.data;
     for (let i = 0; i < d.length; i += 4) {
       const cc = f([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
@@ -1610,20 +1584,59 @@ async function makeThumb() {
   }
   return new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
 }
+function colorChart(x, W, H) {
+  const h = x.createLinearGradient(0, 0, W, 0); ['#f00', '#ff0', '#0f0', '#0ff', '#00f', '#f0f', '#f00'].forEach((col, i) => h.addColorStop(i / 6, col));
+  x.fillStyle = h; x.fillRect(0, 0, W, H);
+  const v = x.createLinearGradient(0, 0, 0, H); v.addColorStop(0, '#fff'); v.addColorStop(0.5, '#fff0'); v.addColorStop(0.5, '#0000'); v.addColorStop(1, '#000');
+  x.fillStyle = v; x.fillRect(0, 0, W, H); return x.getImageData(0, 0, W, H);
+}
+function withGrade(g, fn) { const s = state; state = { ...state, ...g }; try { return fn(); } finally { state = s; } } // 別のグレードで色の計算をする (画面は変えない)
+/* 見本の絵 (素の写真 1 枚) にグレードを掛けたサムネイル: 組み込みのルックと、サムネイルの無い取り込み (古い形式) に使う。
+ * 決まった絵なので、ルック同士の違いだけが見える (動画によって変わらない) */
+let SAMPLE = null;
+async function sampleThumb(g) {
+  const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+  let im = null;
+  try { if (!SAMPLE) SAMPLE = await loadImg('refs/thumbs/cabin.jpg' + VER); x.drawImage(SAMPLE, 0, 0, W, H); im = x.getImageData(0, 0, W, H); } catch (e) { im = colorChart(x, W, H); }
+  const f = withGrade(g, gradeColorFn), d = im.data;
+  for (let i = 0; i < d.length; i += 4) { const cc = f([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]); d[i] = cc[0] * 255; d[i + 1] = cc[1] * 255; d[i + 2] = cc[2] * 255; }
+  x.putImageData(im, 0, 0); return new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+}
+/* 組み込みのルック: 以前のヘッダーの「Select a look…」の 8 個を、Keep と同じ形 (グレードのパラメータ) で Keep の一覧の右端に小さく並べる。
+ * 試し見・クリックで当てる・Undo の 1 手は Keep と同じ。消せない・名前を変えられない・書き出しの「全部」には入れない */
+const gradeClean = o => gradeOf(parseState(gradeFrom(o))); // 値を確かめた、グレードの設定だけ (無い項目は既定)
+const BUILTIN = Object.entries(LOOKS).filter(([, l]) => l).map(([name, l]) => ({ id: 'look:' + name, name, builtin: true, grade: gradeClean({ ...gradeOf(DEF()), ...l }), url: '' }));
+const keepById = id => id == null ? null : BUILTIN.find(q => q.id === id) || keeps.find(q => String(q.id) === String(id)) || null;
+const sameId = (a, b) => a != null && b != null && String(a) === String(b);
+let builtinThumbs = false;
+async function builtinThumbsMake() {
+  if (builtinThumbs) return; builtinThumbs = true;
+  for (const b of BUILTIN) { try { const bl = await sampleThumb(b.grade); if (bl) b.url = URL.createObjectURL(bl); } catch (e) { console.warn(e); } }
+  renderKeeps();
+}
 function renderKeeps() {
   keepURLs.forEach(u => URL.revokeObjectURL(u)); keepURLs = [];
-  keepBar.replaceChildren(...keeps.map(k => {
-    const d = document.createElement('div'); d.className = 'keep' + (k.id === activeKeep ? ' on' : ''); d.dataset.id = k.id;
+  const tile = k => {
+    const d = document.createElement('div'); d.className = 'keep' + (k.builtin ? ' look' : '') + (sameId(k.id, activeKeep) ? ' on' : ''); d.dataset.id = k.id;
+    if (k.builtin) {
+      d.title = `${k.name} (built-in look)\nHover: preview this grade (moving away puts yours back)\nClick: apply it`;
+      if (k.url) { const i = document.createElement('img'); i.alt = ''; i.src = k.url; d.append(i); }
+      const n = document.createElement('span'); n.textContent = k.name; d.append(n); return d;
+    }
     d.title = `${k.name}\nHover: preview this grade (moving away puts yours back)\nClick: apply it`;
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
-    for (const [act, txt, tip] of [['rename', '\u270E', 'Rename'], ['del', '\u00D7', 'Delete']]) {
+    for (const [act, txt, tip] of [['export', '\u21E9', 'Export this Keep to a file'], ['rename', '\u270E', 'Rename'], ['del', '\u00D7', 'Delete']]) {
       const b = document.createElement('button'); b.dataset.act = act; b.textContent = txt; b.title = tip; acts.append(b);
     }
     d.append(acts); return d;
-  }));
-  $('#keepAdd').title = `Keep the current grade with a thumbnail (${keeps.length}/${KEEP_MAX}, stored in this browser)`;
+  };
+  const sep = document.createElement('div'); sep.className = 'keepSep'; sep.textContent = 'LOOKS'; sep.title = 'Built-in looks: hover to preview, click to apply';
+  keepBar.replaceChildren(...keeps.map(tile), sep, ...BUILTIN.map(tile));
+  builtinThumbsMake();
+  $('#keepAdd').title = `Keep the current grade with a thumbnail (${keeps.length}/${KEEP_MAX}, stored in this browser). Import… / Export… move Keeps to and from a file`;
+  $('#keepExp').disabled = !keeps.length;
   pvMark();
 }
 async function addKeep() {
@@ -1642,9 +1655,10 @@ $('#keepAdd').addEventListener('click', addKeep);
 const keepGrade = k => gradeFrom(k.grade || k.state || {});
 keepBar.addEventListener('click', async e => {
   const el = e.target.closest('.keep'); if (!el) return;
-  const k = keeps.find(q => q.id === +el.dataset.id); if (!k) return;
-  const act = e.target.dataset.act;
+  const k = keepById(el.dataset.id); if (!k) return;
+  const act = k.builtin ? null : e.target.dataset.act;
   try {
+    if (act === 'export') return exportKeeps([k], `keep-${fileSafe(k.name)}.json`);
     if (act === 'del') {
       if (!confirm(`Delete "${k.name}"? This cannot be undone.`)) return;
       await idb.keeps.del(k.id); keeps = keeps.filter(q => q !== k); renderKeeps();
@@ -1655,9 +1669,9 @@ keepBar.addEventListener('click', async e => {
       // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
       pvEnd(); // 試し見中なら、まず元の設定に戻してから当てる (見た目は同じ。Undo・保存は確定の値で)
       const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)); // Undo は付けない (本人の指示。タイルが選択状態になるので、文だけで知らせる)
-      setGrade(keepGrade(k)); $('#look').selectedIndex = lookIdx = 0; activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
+      setGrade(keepGrade(k)); activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
       // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
-      for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
+      for (const c of keepBar.children) c.classList.toggle('on', sameId(c.dataset.id, k.id));
     }
   } catch (err) { console.error(err); toast('Keep operation failed'); }
 });
@@ -1668,8 +1682,8 @@ keepBar.addEventListener('click', async e => {
 const PV = { on: false, id: null, saved: null, tim: 0, watch: 0 }, PV_WAIT = 120;
 function realState() { return PV.on ? JSON.parse(PV.saved) : state; } // 確定している設定 (試し見中は預けた方)
 function pvMark() {
-  for (const c of keepBar.children) c.classList.toggle('pv', PV.on && +c.dataset.id === PV.id);
-  const n = $('#keepPv'), k = PV.on && keeps.find(q => q.id === PV.id); n.hidden = !k; if (k) n.textContent = `Previewing "${k.name}" — click to apply`;
+  for (const c of keepBar.children) c.classList.toggle('pv', PV.on && sameId(c.dataset.id, PV.id));
+  const n = $('#keepPv'), k = PV.on && keepById(PV.id); n.hidden = !k; if (k) n.textContent = `Previewing "${k.name}" — click to apply`;
 }
 function pvShow(k) {
   if (!PV.on) { PV.saved = JSON.stringify(state); PV.on = true; PV.watch = setInterval(() => { if (!keepBar.matches(':hover')) pvEnd(); }, 250); } // 見張り: マウスが一気に YouTube の枠 (iframe) へ移ると、一覧を離れた知らせが来ないことがある
@@ -1684,7 +1698,7 @@ keepBar.addEventListener('pointerover', e => {
   const el = e.target.closest('.keep');
   if (!el) return; // タイルの間のすき間: 今の試し見のまま
   if (e.target.closest('.acts')) { pvEnd(); return; } // 名前の変更・削除のボタンの上では試し見しない
-  const k = keeps.find(q => q.id === +el.dataset.id); if (!k || (PV.on && PV.id === k.id)) return;
+  const k = keepById(el.dataset.id); if (!k || (PV.on && PV.id === k.id)) return;
   clearTimeout(PV.tim);
   if (PV.on) pvShow(k); else PV.tim = setTimeout(() => { if (el.matches(':hover') && !el.querySelector('.acts:hover')) pvShow(k); }, PV_WAIT);
 });
@@ -1698,7 +1712,7 @@ addEventListener('blur', () => pvEnd());
  * 消えるのは: ページを開き直したとき (再読み込み・共有リンクを開く)、同じページで共有リンクに替えたとき (hashchange)。
  * タブ切り替え・動画の入れ替え・再生・① の解析では消えない。Undo の後に新しく調整すると Redo の先は捨てる */
 const H = { u: [], r: [], cur: null, tim: 0, down: false }, H_MAX = 100;
-const hSnap = () => ({ g: JSON.stringify(gradeOf(state)), li: lookIdx, k: activeKeep });
+const hSnap = () => ({ g: JSON.stringify(gradeOf(state)), k: activeKeep });
 function hUI() { const pend = !!H.cur && !PV.on && JSON.stringify(gradeOf(state)) !== H.cur.g; $('#undo').disabled = !H.u.length && !pend; $('#redo').disabled = !H.r.length || pend; }
 function hReset() { clearTimeout(H.tim); H.u = []; H.r = []; H.cur = hSnap(); hUI(); }
 function hCommit() {
@@ -1707,7 +1721,7 @@ function hCommit() {
   H.cur = s; hUI();
 }
 function hSoon() { clearTimeout(H.tim); H.tim = setTimeout(() => (H.down ? hSoon() : hCommit()), 400); if (H.cur) hUI(); }
-function hApply(s) { H.cur = s; setGrade(JSON.parse(s.g)); $('#look').selectedIndex = lookIdx = s.li; activeKeep = s.k; renderKeeps(); hUI(); }
+function hApply(s) { H.cur = s; setGrade(JSON.parse(s.g)); activeKeep = s.k; renderKeeps(); hUI(); }
 function hUndo() { pvEnd(); hCommit(); if (!H.u.length) return; H.r.push(H.cur); hApply(H.u.pop()); toast(`Undo (${H.u.length} more)`); }
 function hRedo() { pvEnd(); hCommit(); if (!H.r.length) return; H.u.push(H.cur); hApply(H.r.pop()); toast(`Redo (${H.r.length} more)`); }
 addEventListener('pointerdown', () => { H.down = true; }, true);
@@ -1722,7 +1736,105 @@ addEventListener('keydown', e => {
   if (curTab() !== 'grade') return;
   e.preventDefault(); if (k === 'y' || e.shiftKey) hRedo(); else hUndo();
 });
-idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => console.warn('IndexedDB keeps read failed', e));
+idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => { console.warn('IndexedDB keeps read failed', e); renderKeeps(); });
+/* ---------- Keep のファイル: 書き出し (全部 / 選んだもの / 1 件) と読み込み (全部 / 選んだもの) ----------
+ * 形式: { format: "yt-grade-studio-keeps", version: 1, exported, keeps: [{ name, created, grade: { ue, curves, amt, amtBase }, thumb: "data:image/jpeg;base64,…" }] }
+ * グレードはパラメータ (LUT ではない)。逆グレード・動画は入れない (Keep はグレードの設定だけ)。
+ * 同じ内容 = グレードのパラメータが同じ (値を確かめ、既定で埋め、小数 4 桁に丸めて比べる。名前・サムネイル・日時は内容に入れない)。
+ * 同じ内容は取り込まない (既にある Keep・組み込みのルック・同じファイルの前の項目)。内容が違って名前が同じなら、上書きせず名前に (2) を付けて足す */
+const KF = { format: 'yt-grade-studio-keeps', version: 1, maxBytes: 30e6, maxThumb: 400e3 };
+const gradeKey = g => JSON.stringify(gradeClean(g), (k, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
+const blobToURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
+const fileSafe = n => String(n).replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').slice(0, 40) || 'keep';
+const cleanName = n => typeof n === 'string' ? n.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60) : '';
+const okThumb = t => typeof t === 'string' && t.length <= KF.maxThumb && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(t) ? t : null; // 画像の data URL だけ (外部の URL・スクリプトは通さない)
+async function exportKeeps(list, fname) {
+  if (!list.length) return;
+  try {
+    const out = { format: KF.format, version: KF.version, app: 'YT Grade Studio', exported: new Date().toISOString(), keeps: [] };
+    for (const k of list) out.keeps.push({ name: k.name, created: new Date(k.created || Date.now()).toISOString(), grade: gradeClean(keepGrade(k)), thumb: k.thumb ? await blobToURL(k.thumb) : null });
+    const txt = JSON.stringify(out, null, 1); saveBlob(txt, fname, 'application/json');
+    toast(`Exported ${list.length} Keep${list.length > 1 ? 's' : ''} (${Math.max(1, Math.round(txt.length / 1024))} KB)`);
+  } catch (e) { console.error(e); toast('Export failed'); }
+}
+// 選ぶ画面 (書き出しと読み込みで共通): 行 = { name, img (URL), note, on, dis }。go(選んだ行) で実行
+function kioOpen(title, hint, rows, goLabel, go) {
+  const dlg = $('#kioDlg'), list = $('#kioList'); $('#kioT').textContent = title; $('#kioHint').textContent = hint; list.replaceChildren();
+  const cbs = rows.map(r => {
+    const l = document.createElement('label'); l.className = 'kioRow' + (r.dis ? ' dis' : '');
+    const c = document.createElement('input'); c.type = 'checkbox'; c.checked = !!r.on && !r.dis; c.disabled = !!r.dis;
+    const im = document.createElement(r.img ? 'img' : 'i'); if (r.img) { im.src = r.img; im.alt = ''; }
+    const n = document.createElement('span'); n.textContent = r.name; const t = document.createElement('small'); t.textContent = r.note || '';
+    l.append(c, im, n, t); list.append(l); return c;
+  });
+  const count = () => { const n = cbs.filter(c => c.checked).length; $('#kioGo').textContent = goLabel(n); $('#kioGo').disabled = !n; };
+  list.onchange = count; $('#kioAll').onclick = () => { for (const c of cbs) if (!c.disabled) c.checked = true; count(); }; $('#kioNone').onclick = () => { for (const c of cbs) c.checked = false; count(); };
+  $('#kioGo').onclick = () => { const sel = rows.filter((r, i) => cbs[i].checked); dlg.close(); go(sel); };
+  $('#kioCancel').onclick = () => dlg.close(); count(); dlg.showModal();
+}
+$('#keepExp').addEventListener('click', () => {
+  if (!keeps.length) return toast('No Keeps to export yet');
+  const urls = keeps.map(k => k.thumb ? URL.createObjectURL(k.thumb) : '');
+  kioOpen('Export Keeps', 'Choose the Keeps to put in one file (grade parameters and a small thumbnail each; the built-in looks are not included).',
+    keeps.map((k, i) => ({ k, name: k.name, img: urls[i], on: true })), n => `Export ${n}`,
+    sel => { exportKeeps(sel.map(r => r.k), sel.length === keeps.length ? `keeps-all-${new Date().toISOString().slice(0, 10)}.json` : `keeps-${sel.length}-${new Date().toISOString().slice(0, 10)}.json`); });
+  $('#kioDlg').addEventListener('close', () => urls.forEach(u => u && URL.revokeObjectURL(u)), { once: true });
+});
+$('#keepImp').addEventListener('click', () => $('#file').click());
+$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importKeepsFile(f); });
+{ // Keep の欄に .json を落としても読み込む (動画の受け口より先に受ける)
+  const w = $('#keepWrap'), isF = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  w.addEventListener('dragover', e => { if (!isF(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; w.classList.add('drop'); });
+  w.addEventListener('dragleave', () => w.classList.remove('drop'));
+  w.addEventListener('drop', e => { if (!isF(e)) return; e.preventDefault(); e.stopPropagation(); w.classList.remove('drop'); const f = [...e.dataTransfer.files].find(q => /\.json$/i.test(q.name) || q.type === 'application/json'); if (f) importKeepsFile(f); else toast('Drop a Keeps .json file here'); });
+}
+async function importKeepsFile(f) {
+  const bad = m => toast(m);
+  if (f.size > KF.maxBytes) return bad(`That file is too large (${(f.size / 1e6).toFixed(0)} MB): not a Keeps file`);
+  let o; try { o = JSON.parse(await f.text()); } catch (e) { return bad('Could not read that file: it is not valid JSON'); }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('That JSON is not a Keeps file');
+  let items, old = false;
+  if (o.format === KF.format) {
+    if (typeof o.version !== 'number' || o.version < 1) return bad('That Keeps file has no valid version');
+    if (o.version > KF.version) return bad('That Keeps file was made by a newer version of YT Grade Studio: reload this page to update, then import it again');
+    if (!Array.isArray(o.keeps)) return bad('That Keeps file has no list of Keeps');
+    if (o.keeps.length > KEEP_MAX) return bad(`That file has too many Keeps (${o.keeps.length}; the limit is ${KEEP_MAX})`);
+    items = o.keeps.filter(q => q && typeof q === 'object' && !Array.isArray(q) && q.grade && typeof q.grade === 'object' && !oldWheels(q.grade))
+      .map((q, i) => ({ name: cleanName(q.name) || `Imported ${i + 1}`, created: Number.isFinite(Date.parse(q.created)) ? Date.parse(q.created) : Number.isFinite(q.created) ? q.created : Date.now(), grade: gradeClean(q.grade), thumb: okThumb(q.thumb) }));
+  } else if (typeof o.format === 'string') return bad(`That JSON is from another tool (format "${String(o.format).slice(0, 40)}")`);
+  else if (oldWheels(o)) return bad('That is an old grade file made with the earlier color wheels: its values cannot be read');
+  else if (GRADE_KEYS.some(k => k in o)) { old = true; items = [{ name: cleanName(f.name.replace(/\.json$/i, '')) || 'Imported grade', created: Date.now(), grade: gradeClean(o), thumb: null }]; } // 以前の Save の JSON: グレードを Keep 1 件として
+  else return bad('That JSON is not a Keeps file');
+  if (!items.length) return bad('No Keeps in that file');
+  const have = new Map(); for (const k of keeps) have.set(gradeKey(keepGrade(k)), `same as "${k.name}"`); for (const b of BUILTIN) have.set(gradeKey(b.grade), `same as the built-in look "${b.name}"`);
+  const names = new Set(keeps.map(k => k.name));
+  const rows = items.map(it => {
+    const key = gradeKey(it.grade), same = have.get(key);
+    if (same) return { it, name: it.name, img: it.thumb, note: same + ' — skipped', dis: true };
+    have.set(key, `same as "${it.name}" above`);
+    let nm = it.name; for (let i = 2; names.has(nm); i++) nm = `${it.name} (${i})`; names.add(nm);
+    return { it: { ...it, name: nm }, name: nm, img: it.thumb, note: nm !== it.name ? `new — "${it.name}" exists with another grade, added as "${nm}"` : 'new', on: true };
+  });
+  const skip = rows.filter(r => r.dis).length;
+  kioOpen(old ? 'Import an old grade file' : `Import Keeps from "${f.name}"`, (old ? 'An older Save file: its grade becomes one Keep. ' : '') + `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name.`,
+    rows, n => `Import ${n}`, sel => importKeeps(sel.map(r => r.it), skip + rows.filter(r => !r.dis).length - sel.length, skip));
+}
+async function importKeeps(list, notChosen, dup) {
+  if (keeps.length + list.length > KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some, or import fewer`);
+  const added = [];
+  try {
+    for (const it of [...list].reverse()) { // 後ろから足す: 一覧 (新しい順) がファイルと同じ並びになる
+      let thumb = null;
+      if (it.thumb) try { thumb = await (await fetch(it.thumb)).blob(); await createImageBitmap(thumb); } catch (e) { thumb = null; } // 画像として読めないものは捨てて作り直す
+      if (!thumb) thumb = await sampleThumb(it.grade);
+      const rec = { name: it.name, created: it.created, grade: it.grade, thumb }; rec.id = await idb.keeps.put(rec); added.push(rec);
+    }
+  } catch (e) { console.error(e); toast('Import failed'); }
+  keeps = [...added, ...keeps].sort((p, q) => q.id - p.id); renderKeeps(); keepBar.scrollLeft = 0;
+  const msg = `${added.length} added` + (dup ? `, ${dup} skipped (already here)` : '') + (notChosen > dup ? `, ${notChosen - dup} not chosen` : '') + '.';
+  if (!added.length) return toast(msg);
+  toastUndo(msg, async () => { for (const r of added) await idb.keeps.del(r.id).catch(() => {}); const ids = new Set(added.map(r => r.id)); keeps = keeps.filter(k => !ids.has(k.id)); if (ids.has(activeKeep)) activeKeep = null; renderKeeps(); toast(`Import undone (${added.length} removed)`); });
+}
 
 /* ---------- de-grade: 元の映像から素の状態を推定し、素 → 元のルックの LUT を作る ---------- */
 // キャッシュバスター: index.html が app.js に付けた ?v= (tools/bump_version.py が更新) を、モデルと参照写真の URL にも付ける
@@ -2089,7 +2201,7 @@ async function dgToGrade() {
     // 前のグレードに手が入っていたら、数秒の Undo で戻せるようにする (Keep に入れたものは消えない)
     const g = { ...gradeOf(DEF()), ue: r.P }, had = !gradeIsDef() && JSON.stringify(gradeOf(state)) !== JSON.stringify(g);
     const undo = had ? gradeUndoable(`Look sent: the previous grade (wheels, curves, amount) was replaced — fit error ${r.mae.toFixed(1)} / 255.`) : null;
-    nt.on = true; state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); $('#look').selectedIndex = lookIdx = 0; activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    nt.on = true; state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
     if (undo) undo(); else toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
