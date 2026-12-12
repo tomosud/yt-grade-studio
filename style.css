@@ -198,6 +198,14 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
   opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 10;
 }
 #toast.show { opacity: 1; }
+#toast.act { pointer-events: auto; } #toast button { margin: 0 0 0 10px; padding: 2px 10px; }
+/* ヘッダーの Reset の確認 (ボタンの下に出る小さいポップオーバー) */
+#resetAsk { position: fixed; z-index: 30; width: 300px; padding: 12px 14px; background: #202227; border: 1px solid #4a4e57; border-radius: 8px; box-shadow: 0 8px 24px #000c; }
+#resetAsk p { margin: 6px 0 12px; color: var(--dim); font-size: 12px; line-height: 1.45; }
+#resetAsk div { display: flex; justify-content: flex-end; gap: 8px; }
+#resetAsk button { margin: 0; } #resetAsk button:focus { outline: 2px solid var(--acc); outline-offset: 1px; }
+#resetAsk .danger { background: #a3352b; border-color: #c4463a; color: #fff; }
+#reset:disabled { opacity: .4; cursor: default; }
 #defs { position: absolute; }
 
 @media (max-width: 900px) {

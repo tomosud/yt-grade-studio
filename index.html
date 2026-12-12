@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121357">
+<link rel="stylesheet" href="style.css?v=202612121402">
 </head>
 <body class="tab-dg">
 <header>
@@ -217,9 +217,14 @@
 </dialog>
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
+<div id="resetAsk" class="pop" role="dialog" aria-labelledby="resetAskT" hidden>
+  <b id="resetAskT">Reset the grade?</b>
+  <p>Wheels, white balance, curves and lens (sharpen / bloom) go back to default. The de-grade and everything else stay.</p>
+  <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
+</div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121357"></script>
-<script src="uegrade.js?v=202612121357"></script>
-<script src="app.js?v=202612121357"></script>
+<script src="colorlab.js?v=202612121402"></script>
+<script src="uegrade.js?v=202612121402"></script>
+<script src="app.js?v=202612121402"></script>
 </body>
 </html>

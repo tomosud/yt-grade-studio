@@ -192,7 +192,7 @@ function render() {
     gradeOv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  splitDraw(split && !off); sampDraw(); tabTint();
+  splitDraw(split && !off); sampDraw(); tabTint(); resetUI();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -758,14 +758,51 @@ $('#urlForm').addEventListener('submit', e => {
 
 /* ---------- toolbar ---------- */
 let toastT = 0;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.remove('act'); t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+// 押せる「Undo」付きの toast (数秒)。押すと undo() を呼ぶ
+function toastUndo(msg, undo) {
+  const t = $('#toast'), b = document.createElement('button'); t.textContent = msg + ' '; b.textContent = 'Undo'; t.append(b); t.classList.add('show', 'act');
+  b.addEventListener('click', () => { clearTimeout(toastT); t.classList.remove('show', 'act'); undo(); });
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show', 'act'), 6000);
+}
+/* グレードの設定 = ホイール (UE の値。ホワイトバランスと Shadows max / Highlights min・max を含む)・カーブ・レンズ。
+ * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
+const GRADE_KEYS = ['ue', 'curves', 'bloom', 'bloomTh', 'bloomRad', 'sharpen'];
+const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
+const gradeIsDef = () => JSON.stringify(gradeOf(state)) === JSON.stringify(gradeOf(DEF()));
+function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }); saveHash(); saveSession(); }
+// 置き換える前のグレードとルックの選択を覚えて、Undo の toast を出す
+let lookIdx = 0; // ルックの選択欄で最後に選ばれていた項目 (change の時点では選択はもう新しい方なので、別に覚える)
+function gradeUndoable(msg) { const g = gradeOf(state), li = lookIdx; return () => toastUndo(msg, () => { setGrade(g); $('#look').selectedIndex = lookIdx = li; }); }
+function resetUI() {
+  const b = $('#reset'), d = gradeIsDef(); if (b.disabled === d) return;
+  b.disabled = d; b.title = d ? 'The grade is already at default' : 'Reset the grade (wheels, white balance, curves, lens) to default — asks first';
+}
 for (const name in LOOKS) $('#look').add(new Option(name));
-$('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState({ ...l, neutral: state.neutral, gnt: state.gnt, dgFirst: state.dgFirst }); }); // ルックを替えても逆グレードは残す
+$('#look').addEventListener('change', e => { // ルックはグレードの設定だけを置き換える (逆グレードなどは残す)。前のグレードは toast の Undo で戻せる
+  const l = LOOKS[e.target.value]; if (!l) return;
+  const changed = !gradeIsDef(), undo = gradeUndoable(`Look "${e.target.value}" applied.`); setGrade({ ...gradeOf(DEF()), ...l }); lookIdx = e.target.selectedIndex; if (changed) undo();
+});
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
 $('#split').addEventListener('change', e => { split = e.target.checked; if (split) swLoud(2500); update(); });
 $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (!split) { split = $('#split').checked = true; } update(); });
-$('#reset').addEventListener('click', () => { $('#look').selectedIndex = 0; applyState({}); });
+/* ヘッダーの Reset: 確認してから、グレードの設定だけを既定に戻す。Esc・外側のクリック = やめる、Enter = 実行、既定のフォーカスは Cancel */
+{
+  const pop = $('#resetAsk'), btn = $('#reset');
+  const close = () => { pop.hidden = true; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', key, true); };
+  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); $('#look').selectedIndex = lookIdx = 0; setGrade(gradeOf(DEF())); undo(); };
+  const outside = e => { if (!pop.contains(e.target) && e.target !== btn) close(); };
+  const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); } };
+  btn.addEventListener('click', () => {
+    if (!pop.hidden) return close(); if (gradeIsDef()) return;
+    const r = btn.getBoundingClientRect(); pop.hidden = false;
+    pop.style.left = Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)) + 'px'; pop.style.top = (r.bottom + 8) + 'px';
+    $('#resetNo').focus(); addEventListener('pointerdown', outside, true); addEventListener('keydown', key, true);
+  });
+  $('#resetNo').addEventListener('click', close);
+  $('#resetYes').addEventListener('click', run);
+}
 $('#fs').addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => toast('Could not enter fullscreen')); });
 function setBig(b) { document.body.classList.toggle('big', b); $('#big').classList.toggle('on', b); update(); }
 $('#big').addEventListener('click', () => setBig(!document.body.classList.contains('big')));
@@ -1035,7 +1072,7 @@ keepBar.addEventListener('click', async e => {
       const n = prompt('Name', k.name); if (!n || !n.trim()) return;
       k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
     } else {
-      $('#look').selectedIndex = 0; applyState(k.state); activeKeep = k.id;
+      $('#look').selectedIndex = lookIdx = 0; applyState(k.state); activeKeep = k.id;
       // Keep に紐づく動画へ切り替える (URL 欄とアドレスバーにも反映)。同じ動画を再生中なら読み込み直さない
       if (k.video && (act === 'video' || ($('#keepVideo').checked && (!video || video.id !== k.video.id)))) loadVideo({ id: k.video.id, start: k.video.start || 0 });
       for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
