@@ -795,6 +795,8 @@ function toastUndo(msg, undo) {
  * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
 const GRADE_KEYS = ['ue', 'curves', 'bloom', 'bloomTh', 'bloomRad', 'sharpen'];
 const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
+// 保存物 (Keep・Save した JSON。古い形式は state 丸ごと) からグレードの設定だけを取り出す。無い項目は既定。① の解析結果などは読まない
+const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => s && typeof s === 'object' && q in s).map(q => [q, s[q]])) });
 const gradeIsDef = () => JSON.stringify(gradeOf(state)) === JSON.stringify(gradeOf(DEF()));
 function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }); saveHash(); saveSession(); }
 // 置き換える前のグレードとルックの選択を覚えて、Undo の toast を出す
@@ -859,7 +861,8 @@ $('#shareCopy').addEventListener('click', () => {
 });
 $('#export').addEventListener('click', () => {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 1)], { type: 'application/json' }));
+  // グレードの設定だけを書き出す (① の解析結果・逆グレード・オン/オフは入れない。① の結果を持ち越すのは共有 URL とセッションの復元だけ)
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'yt-grade-studio', kind: 'grade', v: 2, ...gradeOf(state) }, null, 1)], { type: 'application/json' }));
   a.download = 'grade.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $('#import').addEventListener('click', () => $('#file').click());
@@ -910,7 +913,15 @@ $('#ueClose').addEventListener('click', () => $('#ueDlg').close());
 $('#ueDo').addEventListener('click', () => navigator.clipboard.writeText($('#ueText').value).then(() => toast('UE values copied'), () => { $('#ueText').select(); toast('Copy failed. Please copy the selected text manually'); }));
 $('#file').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
-  try { applyState(JSON.parse(await f.text())); toast('Grade loaded'); } catch (err) { toast('Could not read that JSON file'); }
+  try { // 読むのはグレードの設定だけ。古いファイル (state 丸ごと) の ① の解析結果などは読み飛ばす: ① の結果を書き換えられるのは ① の操作だけ
+    const o = JSON.parse(await f.text()); if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('not an object');
+    const old = !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o);
+    if (!GRADE_KEYS.some(k => k in o) && !old) throw new Error('no grade');
+    const skipped = ['neutral', 'gnt', 'dgFirst'].some(k => k in o && o[k] != null);
+    const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(gradeFrom(o)), undo = gradeUndoable('Grade loaded (wheels, white balance, curves, lens)' + (skipped ? ' — the de-grade in the file was skipped: only ① De-grade changes it.' : '.') + (old ? ' Its old color wheels could not be carried over.' : ''));
+    setGrade(gradeFrom(o)); $('#look').selectedIndex = lookIdx = 0; activeKeep = null; renderKeeps();
+    if (changed) undo(); else toast('Grade loaded (same as the current grade)' + (skipped ? ' — the de-grade in the file was skipped.' : ''));
+  } catch (err) { console.warn(err); toast('Could not read that JSON file'); }
   e.target.value = '';
 });
 addEventListener('keydown', e => {
@@ -1087,7 +1098,7 @@ async function addKeep() {
 }
 $('#keepAdd').addEventListener('click', addKeep);
 // Keep のグレード。古い Keep (state を丸ごと保存していた) は、グレードの部分だけを取り出す (無い項目は既定)
-const keepGrade = k => { const s = k.grade || k.state || {}; return gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => q in s).map(q => [q, s[q]])) }); };
+const keepGrade = k => gradeFrom(k.grade || k.state || {});
 keepBar.addEventListener('click', async e => {
   const el = e.target.closest('.keep'); if (!el) return;
   const k = keeps.find(q => q.id === +el.dataset.id); if (!k) return;

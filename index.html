@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121414">
+<link rel="stylesheet" href="style.css?v=202612121416">
 </head>
 <body class="tab-dg">
 <header>
@@ -26,8 +26,8 @@
   <button id="fs">Fullscreen</button>
   <button id="reset" class="gonly">Reset</button>
   <button id="share">Share</button>
-  <button id="export">Save</button>
-  <button id="import">Open</button>
+  <button id="export" class="gonly" title="Save the grade (wheels, white balance, curves, lens) as JSON">Save</button>
+  <button id="import" class="gonly" title="Open a saved grade JSON (only the grade is read)">Open</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
 
@@ -226,8 +226,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121414"></script>
-<script src="uegrade.js?v=202612121414"></script>
-<script src="app.js?v=202612121414"></script>
+<script src="colorlab.js?v=202612121416"></script>
+<script src="uegrade.js?v=202612121416"></script>
+<script src="app.js?v=202612121416"></script>
 </body>
 </html>
