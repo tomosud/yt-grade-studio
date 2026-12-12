@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121836">
+<link rel="stylesheet" href="style.css?v=202612121841">
 </head>
 <body class="tab-dg">
 <header>
@@ -83,18 +83,18 @@
         <button id="dgCapBtn" class="primary" hidden>Allow tab capture</button>
         <input type="checkbox" id="dgAuto" checked hidden>
       </div>
-      <div class="dgrow">
+      <div class="dgrow dgManual">
         <button id="dgAnalyze" title="Analyze the current frame now (manual). Grabs the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
         <button id="dgAdd" title="Add another frame of the same video to make the estimate more stable">+ Frame</button>
-        <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
         <button id="dgClear" title="Remove the de-grade">Clear</button>
       </div>
       <div class="dgrow">
+        <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
         <button id="sampEdit" title="Choose the part of the video used for the estimate (avoid subtitles, logos, black bars, a presenter's frame). The de-grade still applies to the whole picture">Sample area…</button>
         <button id="sampFull" title="Use the whole frame again">Whole frame</button>
         <span id="sampInfo"></span>
       </div>
-      <div class="dgprev">
+      <div class="dgprev" hidden>
         <figure><canvas id="dgBefore" width="352" height="198"></canvas><figcaption>Original</figcaption></figure>
         <figure><canvas id="dgAfter" width="352" height="198"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
       </div>
@@ -113,7 +113,7 @@
       <div class="dgrow">
         <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the lens, wheels and curves are applied in the Grade tab on top of it (when “De-grade the video first” is on there)."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
-      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b><small>fits Unreal Engine color wheels to this look</small></button></div>
+      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b></button></div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
       <div class="phead sec"><b>LUT</b><small>left: tone curves of gray (R G B) on the color each gray turns into (cast ×2.5; bottom strips: output over input) · right: color shift · hover: the LUT itself</small></div>
       <div class="lutrow">
@@ -233,8 +233,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121836"></script>
-<script src="uegrade.js?v=202612121836"></script>
-<script src="app.js?v=202612121836"></script>
+<script src="colorlab.js?v=202612121841"></script>
+<script src="uegrade.js?v=202612121841"></script>
+<script src="app.js?v=202612121841"></script>
 </body>
 </html>

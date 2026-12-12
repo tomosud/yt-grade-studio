@@ -1391,6 +1391,7 @@ async function grRun() {
 async function dgRun(add) {
   if (DG.busy) return;
   if (PIN.it) return toast('A reference image is pinned: the analysis reads the video only. Back to the video first (click outside the image, or Esc).');
+  DG.fromImg = false;
   if (!video) return toast('Load a video first');
   DG.busy = true; $('#dgStatus').textContent = 'Grabbing the frame…';
   try {
@@ -1491,6 +1492,9 @@ function dgAutoOnState() {}
 function dgAutoUI() {
   const on = $('#dgAuto').checked, cap = canRead(), dg = document.body.classList.contains('tab-dg'), vid = !!video;
   lockUI();
+  // 手動のボタン (Analyze frame / + Frame / Clear) とサムネイル (Original / Neutral) は AUTO ANALYZE がオフのときだけ出す (オンなら結果は動画の上と Split で見える)。
+  // 静止画 (Image…) を読んだあとは動画の上に絵が出ないので、オンでもサムネイルを出す
+  $('.dgManual').hidden = $('.dgprev').hidden = on && !DG.fromImg; // 静止画のときは Clear で消せるように手動のボタンも出す
   const sup = capSupported(), gate = capLock() && !CAPG.closed, gateDg = gate && dg; // 共有が無いあいだは両方のタブで開始ボタンを出す
   if (!sup && !CAPG.err) CAPG.err = 'This browser cannot share a tab (use Chrome or Edge on a computer). Reference images and still images (Image…) still work.';
   const key = [on, cap, dg, vid, CAPG.closed, CAPG.err, gate, PIN.it].join('|'); if (DGA.ui === key) return; DGA.ui = key;
@@ -1498,8 +1502,8 @@ function dgAutoUI() {
   $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
   $('#dgAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
   $('#dgCapBtn').hidden = !on || cap || gateDg || !vid;
-  $('#dgAutoMsg').textContent = !on ? 'Nothing is analyzed automatically. Press “Analyze frame” to analyze the current frame yourself.'
-    : cap ? 'Next: pause the video. The paused frame is analyzed automatically (frame step and the time slider also re-analyze).'
+  $('#dgAutoMsg').textContent = !on ? 'Off: press “Analyze frame” to analyze the current frame.'
+    : cap ? 'Pause the video: the paused frame is analyzed.'
     : !vid ? 'Load a video, then press Start on the video.'
     : gateDg ? 'Press Start on the video: it allows this tab to be read and starts playback.'
     : 'To read the video frame, the browser needs your permission to capture this tab (once per visit). Choose “This tab” in the dialog.';
@@ -1556,11 +1560,11 @@ $('#dgFile').addEventListener('change', async e => { // 動画の代わりに静
     const bmp = await createImageBitmap(file), c = document.createElement('canvas'); c.width = 448; c.height = Math.max(8, Math.round(448 * bmp.height / bmp.width));
     c.getContext('2d', { willReadFrequently: true }).drawImage(bmp, 0, 0, c.width, c.height);
     DG.frames = [dgMakeFrame(c)]; $('#dgStatus').textContent = 'Estimating…';
-    await dgEstimate();
+    await dgEstimate(); DG.fromImg = true; DGA.ui = ''; dgAutoUI();
   } catch (err) { console.error(err); $('#dgStatus').textContent = 'De-grade failed: ' + (err && err.message || err); toast('De-grade failed'); }
   finally { DG.busy = false; }
 });
-$('#dgClear').addEventListener('click', () => { DG.frames = []; state.neutral = null; dgSync(); update(); });
+$('#dgClear').addEventListener('click', () => { DG.frames = []; state.neutral = null; DG.fromImg = false; dgSync(); dgAutoUI(); update(); });
 $('#dgMethod').addEventListener('change', () => { if (DG.frames.length && !DG.busy) { DG.busy = true; dgEstimate().catch(e => { console.error(e); toast('De-grade failed'); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); }).finally(() => { DG.busy = false; }); } });
 $('#dgOn').addEventListener('change', e => { if (state.neutral) { state.neutral.on = e.target.checked; update(); } });
 for (const [id, key] of [['dgTone', 'tone'], ['dgColor', 'color'], ['dgWbS', 'wbS'], ['dgWb', 'wb']]) {
