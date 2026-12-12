@@ -1714,6 +1714,24 @@ setInterval(() => {
   if (key === DGA.done[tk] || DG.busy || ++DGA.stable < 2) return;
   DGA.done[tk] = key; dg ? dgRun(false) : grRun();
 }, 250);
+/* 再生中の一言: 逆グレードの推定は一時停止したコマで行うので、再生中の絵は前に止めたコマの推定を別の場面に掛けたもの (正しくない)。
+ * それを動画の下の余白に薄く出す (余白が狭ければ絵の下端に重ねる)。一時停止・参照画像の固定・Bypass・共有待ち (開始の案内が優先) では出さない。
+ * De-grade タブ: AUTO ANALYZE がオンのとき。Grade タブ: DE-GRADE FIRST がオンのとき (グレードだけなら再生中も正しいので出さない) */
+function playHintText() {
+  if (!video || !pOK() || P().getPlayerState() !== 1 || PIN.it || bypass || capLock()) return '';
+  if (curTab() === 'dg') return $('#dgAuto').checked ? 'Playing: the de-grade fits the last paused frame — pause to analyze this one' : '';
+  if (!state.dgFirst) return '';
+  return grSource() === 'dg' ? 'Playing: the de-grade fits the frame analyzed in ① De-grade — re-analyze there for this scene'
+    : 'Playing: the de-grade fits the last paused frame — pause to de-grade and grade this one';
+}
+function playHint() {
+  const h = $('#playHint'), t = playHintText(); if (h.textContent !== t) h.textContent = t;
+  h.hidden = !t; if (!t) return;
+  const v = $('#viewer').getBoundingClientRect(), s = stage.getBoundingClientRect(), gap = v.bottom - s.bottom, over = gap < 16;
+  h.classList.toggle('over', over);
+  h.style.top = (over ? s.bottom - v.top - 18 : s.bottom - v.top) + 'px'; h.style.lineHeight = (over ? 16 : Math.min(gap, 40)) + 'px';
+}
+setInterval(playHint, 250);
 $('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
 $('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 /* ルック (素 → この映像の見た目) を UE のホイールの値に当てはめて Grade タブへ渡す。

@@ -339,3 +339,8 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #seekPrev[hidden] { display: none; }
 #seekPrev canvas { display: block; width: 180px; height: 102px; background: #000; }
 #seekPrev span { display: block; margin-top: 3px; font-size: 11px; color: #ddd; font-variant-numeric: tabular-nums; }
+
+/* 再生中の一言: 逆グレードが今のコマのものではない (一時停止すると直る) ことを、動画の下の余白に薄く出す。重ねて出すので周りは動かない */
+#playHint { position: absolute; left: 0; right: 0; z-index: 3; text-align: center; font-size: 11px; color: #ffffff6a; pointer-events: none; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
+#playHint.over { color: #ffffffa0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+#playHint[hidden] { display: none; }

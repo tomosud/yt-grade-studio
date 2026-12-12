@@ -148,6 +148,8 @@ Split のラベルにも同じ色の丸が付く。Grade タブで逆グレー�
 上の 2 つのタブのボタンの右端の色の丸は、そのタブが持つグレーディングの色。① De-grade = 取り出したルック、② Grade = 今のグレード (ホイール + ホワイトバランス + カーブ)。丸の中は左 (暗) → 右 (明) のグラデーションで、各明るさのグレーをその LUT に通したときの色かぶりを、LUT の図の背景と同じ計算 (2.5 倍に強調) で足した色。ルックが無い・グレードが既定ならただのグレー。Send の直後は 2 つの丸がほぼ同じ色になり、その後 ② で調整すると ② の丸だけ変わる (丸にマウスを載せると、Send から変えたかが出る)。
 今いるタブは今までどおりオレンジの塗りで示す。
 
+逆グレードの推定は一時停止したコマで行うので、再生中の絵は前に止めたコマの推定を別の場面に掛けたもの (正しくない)。再生中は動画の下の余白に薄く一言出る (余白が無いときは絵の下端に重ねる)。De-grade タブは AUTO ANALYZE がオンのとき「Playing: the de-grade fits the last paused frame — pause to analyze this one」。Grade タブは DE-GRADE FIRST がオンのとき「… — pause to de-grade and grade this one」、① De-grade の結果を使っているとき (一時停止しても Grade では推定し直さない) は「… fits the frame analyzed in ① De-grade — re-analyze there for this scene」。グレードだけ (DE-GRADE FIRST がオフ)・一時停止中・参照画像の固定中・Bypass 中・タブ共有の開始待ちでは出ない
+
 1. **De-grade** タブ (既定) で映像のルックを取り出す
 2. **Send the look to Grade (UE wheels) →** を押すと、ルックを UE のホイールの値に当てはめて **Grade** タブへ移る。逆グレードは映像に掛けたままなので、Grade タブの絵は「素の映像 + ホイール」= ほぼ元の見た目から始まる
 3. ホイールで加工し、**UE values** で UE に貼るテキストを取り出す (または **Export LUT**。UE では値か LUT のどちらか一方を使う)
