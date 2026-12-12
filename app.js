@@ -192,7 +192,7 @@ function render() {
   // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
   flip ^= 1;
   const f = filters[flip]; f.innerHTML = buildFilter(!BACKDROP);
-  const off = bypass || rawView, ref = off ? 'none' : `url(#${f.id})`;
+  const off = bypass || rawView || capLock(), ref = off ? 'none' : `url(#${f.id})`; // 共有が無いあいだは動画に色の処理を掛けない
   if (BACKDROP) {
     // Chromium: 動画がハードウェアオーバーレイに載ると iframe への filter:url() が無視されるため、
     // 上に重ねた透明レイヤーの backdrop-filter として掛ける
@@ -205,7 +205,7 @@ function render() {
     gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw();
+  splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -939,6 +939,24 @@ const scopeCv = $('#scope'), sg = scopeCv.getContext('2d');
 const smp = document.createElement('canvas'); smp.width = 256; smp.height = 144;
 const sctx = smp.getContext('2d', { willReadFrequently: true });
 let capVideo = null, capStream = null, scopeTimer = 0, capCropped = false;
+/* タブ共有が無いあいだは、動画に色の処理を掛けず、動画から読む・動画に掛ける操作を止める (capLock)。
+ * 共有が無いと解析も逆グレードの推定もできず、値と絵が合わなくなる: 間違った絵を正しいものと思わないように。
+ * 止めないもの: 固定した参照画像の上のグレード (動画ではない)、静止画の解析 (Image…)、LUT・UE values、Keep・Save・Open・Reset (値だけを扱う)。値は消さない */
+const capSupported = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+const capLock = () => !!video && !PIN.it && !capStream;
+// 止める部分: Grade タブは SOURCE からカーブまで (LUT の書き出しは残す)、De-grade タブは動画から読む操作
+const LOCK_DG = ['#dgAutoBar', '#dgAnalyze', '#dgAdd', '#sampEdit', '#sampFull'];
+let lockKey = '';
+function lockUI() {
+  const lk = capLock(), sup = capSupported(), key = [lk, sup].join('|'); if (key === lockKey) return; lockKey = key;
+  document.body.classList.toggle('caplock', lk);
+  const els = [...LOCK_DG.map(s => $(s))];
+  for (const c of $('#wheelsCol').children) { if (c.classList.contains('lockNote')) continue; if (c.querySelector && c.querySelector('#grLutUE') || (c.nextElementSibling && c.nextElementSibling.querySelector && c.nextElementSibling.querySelector('#grLutUE'))) break; if (!c.classList.contains('phead') || c !== $('#wheelsCol').firstElementChild) els.push(c); }
+  for (const e of els) if (e) { e.inert = lk; e.classList.toggle('vlock', lk); }
+  const msg = sup ? 'Tab capture is off: the video is shown as it is and these tools are off (without it the video cannot be read, so the picture would not match the values). Allow it to continue with the same values.'
+    : 'This browser cannot share a tab (use Chrome or Edge on a computer), so the tools are off on the video. Reference images (click one in REFERENCES) and still images (Image…) still work.';
+  for (const n of document.querySelectorAll('.lockNote')) { n.hidden = !lk; n.querySelector('span').textContent = msg; n.querySelector('button').hidden = !sup; }
+}
 const CAPG = { err: '', closed: false, ui: '' }; // De-grade の開始ボタン: err = 断られた理由、closed = 閉じた (帯の Allow tab capture で許可する)
 function drawScopeIdle() {
   sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
@@ -971,7 +989,7 @@ async function startScopes() {
   track.addEventListener('ended', stopScopes);
   $('#scopeBtn').textContent = 'Stop'; $('#scopeBtn').classList.add('on');
   scopeTimer = setInterval(drawScope, 66);
-  dgAutoUI();
+  dgAutoUI(); update();
   return true;
 }
 function stopScopes() {
@@ -980,7 +998,7 @@ function stopScopes() {
   capStream = capVideo = null; capCropped = false;
   $('#scopeBtn').textContent = 'Start'; $('#scopeBtn').classList.remove('on');
   drawScopeIdle();
-  CAPG.err = ''; CAPG.closed = false; dgAutoUI(); // 共有が切れたら De-grade の開始ボタンに戻す
+  CAPG.err = ''; CAPG.closed = false; dgAutoUI(); update(); // 共有が切れたら開始ボタンに戻し、動画の処理を止める (値は残す)
 }
 $('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startScopes());
 function drawScope() {
@@ -1324,8 +1342,10 @@ function dgAutoOnState() {}
 // De-grade タブで共有がまだ無いときは、動画の上に開始ボタン (#capGate) を出す: 1 回のクリックで共有の許可を求め、許可されたら再生する
 function dgAutoUI() {
   const on = $('#dgAuto').checked, cap = !!capStream, dg = document.body.classList.contains('tab-dg'), vid = !!video;
-  const gateDg = on && !cap && dg && vid && !CAPG.closed, gateGr = !dg && !cap && !CAPG.closed && grNeedsEst(), gate = gateDg || gateGr; // Grade: 逆グレードの推定にタブ共有が要るとき
-  const key = [on, cap, dg, vid, CAPG.closed, CAPG.err, gateGr].join('|'); if (DGA.ui === key) return; DGA.ui = key;
+  lockUI();
+  const sup = capSupported(), gate = capLock() && !CAPG.closed, gateDg = gate && dg; // 共有が無いあいだは両方のタブで開始ボタンを出す
+  if (!sup && !CAPG.err) CAPG.err = 'This browser cannot share a tab (use Chrome or Edge on a computer). Reference images and still images (Image…) still work.';
+  const key = [on, cap, dg, vid, CAPG.closed, CAPG.err, gate, PIN.it].join('|'); if (DGA.ui === key) return; DGA.ui = key;
   $('#dgAutoBar').className = on ? (cap ? 'on' : 'wait') : 'off';
   $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
   $('#dgAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
@@ -1337,7 +1357,7 @@ function dgAutoUI() {
     : 'To read the video frame, the browser needs your permission to capture this tab (once per visit). Choose “This tab” in the dialog.';
   const g = $('#capGate'); g.hidden = !gate; g.classList.toggle('err', !!CAPG.err);
   $('#capErr').textContent = CAPG.err; $('#capErr').hidden = !CAPG.err; $('#capClose').hidden = !CAPG.err;
-  $('#capGo').textContent = CAPG.err ? '▶ Try again — allow this tab & play' : '▶ Start — allow this tab & play';
+  $('#capGo').textContent = CAPG.err ? '▶ Try again — allow this tab & play' : '▶ Start — allow this tab & play'; $('#capGo').hidden = !sup;
 }
 $('#capGo').addEventListener('click', async () => {
   const ok = await startScopes(); // getDisplayMedia はこのクリックの中で呼ばれる
@@ -1345,7 +1365,8 @@ $('#capGo').addEventListener('click', async () => {
   if (playerOK && player.getPlayerState() !== 1) player.playVideo();
   const b = $(curTab() === 'dg' ? '#dgAutoBar' : '#grAutoBar'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); // 次にすること (一時停止) を目立たせる
 });
-$('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとは帯の Allow tab capture で許可できる
+$('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとも処理は止まったまま。左の列の Allow tab capture で許可できる
+for (const n of document.querySelectorAll('.lockNote button')) n.addEventListener('click', () => $('#capGo').click());
 setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
