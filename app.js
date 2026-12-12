@@ -1623,11 +1623,11 @@ function renderKeeps() {
       if (k.url) { const i = document.createElement('img'); i.alt = ''; i.src = k.url; d.append(i); }
       const n = document.createElement('span'); n.textContent = k.name; d.append(n); return d;
     }
-    d.title = `${k.name}\nHover: preview this grade (moving away puts yours back)\nClick: apply it`;
+    d.title = `${k.name}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
-    for (const [act, txt, tip] of [['export', '\u21E9', 'Export this Keep to a file'], ['rename', '\u270E', 'Rename'], ['del', '\u00D7', 'Delete']]) {
+    for (const [act, txt, tip] of [['export', '\u21E9', 'Export this Keep to a file'], ['rename', '\u270E', 'Rename (or double-click the name)'], ['del', '\u00D7', 'Delete']]) {
       const b = document.createElement('button'); b.dataset.act = act; b.textContent = txt; b.title = tip; acts.append(b);
     }
     d.append(acts); return d;
@@ -1653,7 +1653,25 @@ async function addKeep() {
 $('#keepAdd').addEventListener('click', addKeep);
 // Keep のグレード。古い Keep (state を丸ごと保存していた) は、グレードの部分だけを取り出す (無い項目は既定)
 const keepGrade = k => gradeFrom(k.grade || k.state || {});
+/* Keep の名前をその場で変える: ✎ か、名前の上のダブルクリック。Enter = 確定、Esc = やめる、外を押す = 確定、空 = 元の名前のまま。
+ * 名前は内容の同一性に入らない (同じグレードなら名前が違っても取り込みで重複として飛ばす)。組み込みのルックは変えられない */
+function keepRename(el, k) {
+  if (!el || !k || k.builtin || el.querySelector('input.kname')) return;
+  pvEnd(); const span = el.querySelector('span'), inp = document.createElement('input'); inp.className = 'kname'; inp.value = k.name; inp.maxLength = 60; inp.spellcheck = false;
+  el.classList.add('editing'); span.replaceWith(inp); inp.focus(); inp.select();
+  let done = false;
+  const end = async ok => {
+    if (done) return; done = true;
+    const n = cleanName(inp.value);
+    if (ok && n && n !== k.name) { k.name = n; try { await idb.keeps.put(k); } catch (e) { console.error(e); toast('Could not rename the Keep'); } }
+    renderKeeps();
+  };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); end(true); } else if (e.key === 'Escape') { e.preventDefault(); end(false); } });
+  inp.addEventListener('blur', () => end(true));
+}
+keepBar.addEventListener('dblclick', e => { const sp = e.target.closest('.keep:not(.look) > span'); if (sp) keepRename(sp.parentNode, keepById(sp.parentNode.dataset.id)); });
 keepBar.addEventListener('click', async e => {
+  if (e.target.closest('input.kname')) return; // 名前の入力中
   const el = e.target.closest('.keep'); if (!el) return;
   const k = keepById(el.dataset.id); if (!k) return;
   const act = k.builtin ? null : e.target.dataset.act;
@@ -1662,9 +1680,7 @@ keepBar.addEventListener('click', async e => {
     if (act === 'del') {
       if (!confirm(`Delete "${k.name}"? This cannot be undone.`)) return;
       await idb.keeps.del(k.id); keeps = keeps.filter(q => q !== k); renderKeeps();
-    } else if (act === 'rename') {
-      const n = prompt('Name', k.name); if (!n || !n.trim()) return;
-      k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
+    } else if (act === 'rename') { keepRename(el, k);
     } else {
       // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
       pvEnd(); // 試し見中なら、まず元の設定に戻してから当てる (見た目は同じ。Undo・保存は確定の値で)
@@ -1697,7 +1713,7 @@ keepBar.addEventListener('pointerover', e => {
   if (e.pointerType !== 'mouse' || e.buttons) return;
   const el = e.target.closest('.keep');
   if (!el) return; // タイルの間のすき間: 今の試し見のまま
-  if (e.target.closest('.acts')) { pvEnd(); return; } // 名前の変更・削除のボタンの上では試し見しない
+  if (e.target.closest('.acts') || el.classList.contains('editing')) { pvEnd(); return; } // 名前の変更・削除のボタンの上・名前の入力中は試し見しない
   const k = keepById(el.dataset.id); if (!k || (PV.on && PV.id === k.id)) return;
   clearTimeout(PV.tim);
   if (PV.on) pvShow(k); else PV.tim = setTimeout(() => { if (el.matches(':hover') && !el.querySelector('.acts:hover')) pvShow(k); }, PV_WAIT);
@@ -1764,12 +1780,14 @@ function kioOpen(title, hint, rows, goLabel, go) {
     const l = document.createElement('label'); l.className = 'kioRow' + (r.dis ? ' dis' : '');
     const c = document.createElement('input'); c.type = 'checkbox'; c.checked = !!r.on && !r.dis; c.disabled = !!r.dis;
     const im = document.createElement(r.img ? 'img' : 'i'); if (r.img) { im.src = r.img; im.alt = ''; }
-    const n = document.createElement('span'); n.textContent = r.name; const t = document.createElement('small'); t.textContent = r.note || '';
+    let n; if (r.edit) { n = document.createElement('input'); n.className = 'kioName'; n.value = r.name; n.maxLength = 60; n.spellcheck = false; n.title = 'Name of the new Keep (you can change it)'; n.addEventListener('click', e => e.preventDefault()); r.nameEl = n; }
+    else { n = document.createElement('span'); n.textContent = r.name; }
+    const t = document.createElement('small'); t.textContent = r.note || '';
     l.append(c, im, n, t); list.append(l); return c;
   });
   const count = () => { const n = cbs.filter(c => c.checked).length; $('#kioGo').textContent = goLabel(n); $('#kioGo').disabled = !n; };
   list.onchange = count; $('#kioAll').onclick = () => { for (const c of cbs) if (!c.disabled) c.checked = true; count(); }; $('#kioNone').onclick = () => { for (const c of cbs) c.checked = false; count(); };
-  $('#kioGo').onclick = () => { const sel = rows.filter((r, i) => cbs[i].checked); dlg.close(); go(sel); };
+  $('#kioGo').onclick = () => { const sel = rows.filter((r, i) => cbs[i].checked); for (const r of sel) if (r.nameEl && r.it) r.it.name = cleanName(r.nameEl.value) || r.it.name; dlg.close(); go(sel); };
   $('#kioCancel').onclick = () => dlg.close(); count(); dlg.showModal();
 }
 $('#keepExp').addEventListener('click', () => {
@@ -1793,7 +1811,7 @@ async function importKeepsFile(f) {
   if (f.size > KF.maxBytes) return bad(`That file is too large (${(f.size / 1e6).toFixed(0)} MB): not a Keeps file`);
   let o; try { o = JSON.parse(await f.text()); } catch (e) { return bad('Could not read that file: it is not valid JSON'); }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('That JSON is not a Keeps file');
-  let items, old = false;
+  let items;
   if (o.format === KF.format) {
     if (typeof o.version !== 'number' || o.version < 1) return bad('That Keeps file has no valid version');
     if (o.version > KF.version) return bad('That Keeps file was made by a newer version of YT Grade Studio: reload this page to update, then import it again');
@@ -1802,9 +1820,7 @@ async function importKeepsFile(f) {
     items = o.keeps.filter(q => q && typeof q === 'object' && !Array.isArray(q) && q.grade && typeof q.grade === 'object' && !oldWheels(q.grade))
       .map((q, i) => ({ name: cleanName(q.name) || `Imported ${i + 1}`, created: Number.isFinite(Date.parse(q.created)) ? Date.parse(q.created) : Number.isFinite(q.created) ? q.created : Date.now(), grade: gradeClean(q.grade), thumb: okThumb(q.thumb) }));
   } else if (typeof o.format === 'string') return bad(`That JSON is from another tool (format "${String(o.format).slice(0, 40)}")`);
-  else if (oldWheels(o)) return bad('That is an old grade file made with the earlier color wheels: its values cannot be read');
-  else if (GRADE_KEYS.some(k => k in o)) { old = true; items = [{ name: cleanName(f.name.replace(/\.json$/i, '')) || 'Imported grade', created: Date.now(), grade: gradeClean(o), thumb: null }]; } // 以前の Save の JSON: グレードを Keep 1 件として
-  else return bad('That JSON is not a Keeps file');
+  else return bad('That JSON is not a Keeps file'); // 以前の Save の JSON も受けない (開発中は古い形式との互換を持たない)
   if (!items.length) return bad('No Keeps in that file');
   const have = new Map(); for (const k of keeps) have.set(gradeKey(keepGrade(k)), `same as "${k.name}"`); for (const b of BUILTIN) have.set(gradeKey(b.grade), `same as the built-in look "${b.name}"`);
   const names = new Set(keeps.map(k => k.name));
@@ -1813,15 +1829,16 @@ async function importKeepsFile(f) {
     if (same) return { it, name: it.name, img: it.thumb, note: same + ' — skipped', dis: true };
     have.set(key, `same as "${it.name}" above`);
     let nm = it.name; for (let i = 2; names.has(nm); i++) nm = `${it.name} (${i})`; names.add(nm);
-    return { it: { ...it, name: nm }, name: nm, img: it.thumb, note: nm !== it.name ? `new — "${it.name}" exists with another grade, added as "${nm}"` : 'new', on: true };
+    return { it: { ...it, name: nm }, name: nm, img: it.thumb, note: nm !== it.name ? `new — "${it.name}" exists with another grade, added as "${nm}"` : 'new', on: true, edit: true };
   });
   const skip = rows.filter(r => r.dis).length;
-  kioOpen(old ? 'Import an old grade file' : `Import Keeps from "${f.name}"`, (old ? 'An older Save file: its grade becomes one Keep. ' : '') + `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name.`,
+  kioOpen(`Import Keeps from "${f.name}"`, `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name. You can rename the new ones here.`,
     rows, n => `Import ${n}`, sel => importKeeps(sel.map(r => r.it), skip + rows.filter(r => !r.dis).length - sel.length, skip));
 }
 async function importKeeps(list, notChosen, dup) {
   if (keeps.length + list.length > KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some, or import fewer`);
-  const added = [];
+  const added = [], names = new Set(keeps.map(k => k.name));
+  for (const it of list) { const b = it.name; for (let i = 2; names.has(it.name); i++) it.name = `${b} (${i})`; names.add(it.name); } // 同じ名前は上書きせず (2) を付ける
   try {
     for (const it of [...list].reverse()) { // 後ろから足す: 一覧 (新しい順) がファイルと同じ並びになる
       let thumb = null;
