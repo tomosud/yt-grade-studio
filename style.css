@@ -199,7 +199,7 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #curveTabs { display: flex; gap: 2px; margin-left: auto; }
 #curveTabs button { padding: 1px 8px; margin: 0; }
 #curveTabs + button { margin-left: 0; }
-#curve { width: 100%; height: 230px; flex: 0 0 auto; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
+#curve { width: 100%; height: 96px; flex: 0 0 auto; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
 
 #toast {
   position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
@@ -249,14 +249,30 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #grFlow .chip.waiting { border-style: dashed; border-color: var(--acc); color: var(--acc); opacity: .8; }
 #grFlow .chip.off { border-style: dashed; color: var(--dim); text-decoration: line-through; }
 #dgCapBtn, #grCapBtn { margin-top: 6px; }
-#grPrev { margin-top: 6px; }
+/* SOURCE: 小さいサムネイル 2 枚 (左) と 1〜2 行の説明 (右)。詳しい文は title */
+.srcrow { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+#grPrev { display: flex; gap: 3px; flex: 0 0 auto; }
 #grPrev[hidden] { display: none; }
-#grPrev .pair { display: flex; gap: 4px; }
-#grPrev figure { margin: 0; flex: 1; min-width: 0; }
-#grPrev canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; display: block; background: #000; border: 1px solid var(--line); }
-#grPrev figcaption { color: var(--dim); font-size: 10px; text-align: center; }
-#grPrevCap { display: block; color: var(--dim); font-size: 10px; }
-#grPrevCap:empty { display: none; }
+#grPrev figure { margin: 0; position: relative; }
+#grPrev canvas { width: 72px; height: 40.5px; display: block; background: #000; border: 1px solid var(--line); }
+#grPrev figcaption { position: absolute; left: 2px; bottom: 1px; color: #ddd; font-size: 9px; line-height: 11px; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none; }
+#grPrevCap { display: none; }
+#grAutoBar #grSrc { margin: 0; font-size: 10.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#grApprox { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 2px 0 0; }
+/* スライダー: 2 組ずつ横に並べて低く (マウスを載せると大きい調整用の表示が出る) */
+.sliders.sl2 { grid-template-columns: auto 1fr 34px auto 1fr 34px; gap: 1px 6px; font-size: 11px; }
+.sliders.sl2 + .sliders.sl2 { margin-top: 1px; }
+.sliders.sl2 input[type=range] { min-width: 0; height: 14px; }
+/* 拡大の調整パネル (スライダー・カーブ)。見た目はホイールの拡大と同じ */
+.bigp { position: fixed; z-index: 8; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; background: #1b1c21f2; border: 1px solid #5a5e68; border-radius: 8px; box-shadow: 0 10px 30px #000a; }
+.bigp[hidden] { display: none; }
+.bigp .wbhead { display: flex; align-items: center; gap: 8px; }
+.bigp .wbhead b { font-size: 13px; color: #fff; margin-right: auto; }
+.bigp .wbhead small { color: var(--dim); font-size: 10px; }
+.bigp .sliders { width: 420px; grid-template-columns: auto 1fr 52px; gap: 8px 10px; }
+.bigp .sliders output { font-size: 12px; }
+.bigp canvas { width: 420px; height: 300px; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
+.bigp .ctabs { display: flex; gap: 2px; } .bigp .ctabs button { padding: 1px 8px; } .bigp .ctabs button.on { background: var(--acc); color: #111; }
 
 #ueDlg { width: min(720px, 92vw); }
 #ueDlg textarea { width: 100%; box-sizing: border-box; font: 11px/1.4 ui-monospace, Consolas, monospace; background: #0b0c0e; color: var(--tx); border: 1px solid var(--line); border-radius: 4px; padding: 6px; resize: vertical; white-space: pre; }

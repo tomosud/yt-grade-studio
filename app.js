@@ -127,7 +127,7 @@ function gradeApprox() {
   gaShow(); return GA.ch;
 }
 function gaRefine() { if (!GA.key || GA.left <= 0) return; GA.left--; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.004); update(); GA.timer = setTimeout(gaRefine, 150); }
-function gaShow() { const e = $('#grApprox'); if (e) e.textContent = GA.key ? `Video preview is an approximation of the UE math (avg error ${GA.err.toFixed(1)} / 255). LUT export and UE values are exact.` : ''; }
+function gaShow() { const e = $('#grApprox'); if (e) e.title = e.textContent = GA.key ? `Video preview is an approximation of the UE math (avg error ${GA.err.toFixed(1)} / 255). LUT export and UE values are exact.` : ''; }
 UEG.ready.then(() => { ueReady = true; update(); }, e => { console.error(e); toast('Could not load the UE tone map table: the grade is not applied'); });
 
 /* ---------- filter graph ---------- */
@@ -343,12 +343,13 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
     l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
     const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
     const show = () => { o.textContent = (+i.value).toFixed(dec); };
-    i.addEventListener('input', () => { tgt()[k] = +i.value; show(); update(); });
-    const reset = () => { tgt()[k] = def()[k]; i.value = tgt()[k]; show(); update(); };
+    const big = () => { if (typeof BIG !== 'undefined' && BIG.sl[k]) BIG.sl[k](); };
+    i.addEventListener('input', () => { tgt()[k] = +i.value; show(); big(); update(); });
+    const reset = () => { tgt()[k] = def()[k]; i.value = tgt()[k]; show(); big(); update(); };
     i.addEventListener('dblclick', reset); l.addEventListener('dblclick', reset);
     l.title = 'Double-click to reset';
     root.append(l, i, o);
-    ctrls[k] = { set: v => { i.value = v; show(); }, get: () => tgt()[k] };
+    ctrls[k] = { set: v => { i.value = v; show(); if (typeof BIG !== 'undefined' && BIG.sl[k]) BIG.sl[k](); }, get: () => tgt()[k] };
   }
 }
 mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
@@ -477,11 +478,14 @@ for (const [rk, rname] of REGIONS) {
 }
 
 /* ---------- curves ---------- */
-const curveCv = $('#curve'), cg = curveCv.getContext('2d');
+// 小さいカーブ (#curve) と、マウスを載せると出る大きいカーブ (拡大パネル) の両方に同じものを描き、どちらでも操作できる
+const curveCv = $('#curve');
 let curveCh = 'm', dragPt = -1;
 const CCOL = { m: '#e6e6e6', r: '#ff5a5a', g: '#5ad36a', b: '#5a9bff' };
-function drawCurve() {
-  const W = curveCv.width, H = curveCv.height;
+const curveCvs = () => [curveCv, BIG.ccv].filter(c => c && c.isConnected && (c === curveCv || !BIG.el.hidden));
+function drawCurve() { for (const c of curveCvs()) drawCurveOn(c); }
+function drawCurveOn(cv) {
+  const cg = cv.getContext('2d'), W = cv.width, H = cv.height, R = cv === curveCv ? 3 : 5;
   cg.clearRect(0, 0, W, H);
   cg.strokeStyle = '#2c2f35'; cg.lineWidth = 1; cg.beginPath();
   for (let i = 1; i < 4; i++) { cg.moveTo(i * W / 4, 0); cg.lineTo(i * W / 4, H); cg.moveTo(0, i * H / 4); cg.lineTo(W, i * H / 4); }
@@ -493,38 +497,98 @@ function drawCurve() {
   }
   strokeCurve(curveCh, 1);
   cg.fillStyle = CCOL[curveCh];
-  for (const p of state.curves[curveCh]) { cg.beginPath(); cg.arc(p[0] * W, (1 - p[1]) * H, 4.5, 0, TAU); cg.fill(); }
+  for (const p of state.curves[curveCh]) { cg.beginPath(); cg.arc(p[0] * W, (1 - p[1]) * H, R, 0, TAU); cg.fill(); }
   function strokeCurve(ch, alpha) {
     const f = spline(state.curves[ch]);
-    cg.globalAlpha = alpha; cg.strokeStyle = CCOL[ch]; cg.lineWidth = 1.6; cg.beginPath();
+    cg.globalAlpha = alpha; cg.strokeStyle = CCOL[ch]; cg.lineWidth = cv === curveCv ? 1.4 : 2; cg.beginPath();
     for (let x = 0; x <= W; x += 2) { const y = (1 - clamp01(f(x / W))) * H; x ? cg.lineTo(x, y) : cg.moveTo(x, y); }
     cg.stroke(); cg.globalAlpha = 1;
   }
 }
-const curvePos = e => { const r = curveCv.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01(1 - (e.clientY - r.top) / r.height)]; };
-const nearPt = (x, y) => state.curves[curveCh].findIndex(p => Math.hypot(p[0] - x, p[1] - y) < 0.05);
-curveCv.addEventListener('pointerdown', e => {
-  const [x, y] = curvePos(e), pts = state.curves[curveCh];
-  dragPt = nearPt(x, y);
-  if (dragPt < 0) { dragPt = pts.findIndex(p => p[0] > x); if (dragPt < 0) dragPt = pts.length; pts.splice(dragPt, 0, [x, y]); }
-  curveCv.setPointerCapture(e.pointerId); drawCurve(); update();
-});
-curveCv.addEventListener('pointermove', e => {
-  if (dragPt < 0 || !curveCv.hasPointerCapture(e.pointerId)) return;
-  const [x, y] = curvePos(e), pts = state.curves[curveCh];
-  const lo = dragPt > 0 ? pts[dragPt - 1][0] + 0.01 : 0, hi = dragPt < pts.length - 1 ? pts[dragPt + 1][0] - 0.01 : 1;
-  pts[dragPt] = [clamp(x, lo, Math.max(lo, hi)), y]; drawCurve(); update();
-});
-curveCv.addEventListener('pointerup', () => { dragPt = -1; });
-curveCv.addEventListener('dblclick', e => {
-  const [x, y] = curvePos(e), pts = state.curves[curveCh], i = nearPt(x, y);
-  if (i >= 0 && pts.length > 2) { pts.splice(i, 1); drawCurve(); update(); }
-});
-$('#curveTabs').addEventListener('click', e => {
-  const c = e.target.dataset.c; if (!c) return;
-  curveCh = c; for (const b of $('#curveTabs').children) b.classList.toggle('on', b === e.target); drawCurve();
-});
-$('#curveReset').addEventListener('click', () => { state.curves[curveCh] = [[0, 0], [1, 1]]; drawCurve(); update(); });
+function curveBind(cv) {
+  const pos = e => { const r = cv.getBoundingClientRect(); return [clamp01((e.clientX - r.left) / r.width), clamp01(1 - (e.clientY - r.top) / r.height)]; };
+  const near = (x, y) => { const r = cv.getBoundingClientRect(), tol = 7 / Math.min(r.width, r.height); return state.curves[curveCh].findIndex(p => Math.hypot(p[0] - x, p[1] - y) < Math.max(0.03, tol)); };
+  cv.addEventListener('pointerdown', e => {
+    const [x, y] = pos(e), pts = state.curves[curveCh];
+    dragPt = near(x, y);
+    if (dragPt < 0) { dragPt = pts.findIndex(p => p[0] > x); if (dragPt < 0) dragPt = pts.length; pts.splice(dragPt, 0, [x, y]); }
+    cv.setPointerCapture(e.pointerId); drawCurve(); update();
+  });
+  cv.addEventListener('pointermove', e => {
+    if (dragPt < 0 || !cv.hasPointerCapture(e.pointerId)) return;
+    const [x, y] = pos(e), pts = state.curves[curveCh];
+    const lo = dragPt > 0 ? pts[dragPt - 1][0] + 0.01 : 0, hi = dragPt < pts.length - 1 ? pts[dragPt + 1][0] - 0.01 : 1;
+    pts[dragPt] = [clamp(x, lo, Math.max(lo, hi)), y]; drawCurve(); update();
+  });
+  cv.addEventListener('pointerup', () => { dragPt = -1; });
+  cv.addEventListener('dblclick', e => {
+    const [x, y] = pos(e), pts = state.curves[curveCh], i = near(x, y);
+    if (i >= 0 && pts.length > 2) { pts.splice(i, 1); drawCurve(); update(); }
+  });
+}
+curveBind(curveCv);
+function curveSetCh(c) {
+  curveCh = c; for (const b of document.querySelectorAll('#curveTabs button, .bigp .ctabs button')) b.classList.toggle('on', b.dataset.c === c); drawCurve();
+}
+function curveReset() { state.curves[curveCh] = [[0, 0], [1, 1]]; drawCurve(); update(); }
+$('#curveTabs').addEventListener('click', e => { const c = e.target.dataset.c; if (c) curveSetCh(c); });
+$('#curveReset').addEventListener('click', curveReset);
+
+/* 拡大の調整パネル (スライダーの組・カーブ): ホイールの拡大と同じ作り。小さい表示にマウスを載せて少し (220ms) 止めると、その上に大きい表示を重ねて出す。
+ * そこで値を動かせる (小さい表示と同じ値)。パネルの外へ出ると閉じる (ドラッグ中は閉じない)。Esc・外を押す・列のスクロールでも閉じる。タッチでは出さない */
+const BIG = { el: null, key: '', timer: 0, drag: false, ccv: null, sl: {} };
+function bigBuild() {
+  const el = document.createElement('div'); el.className = 'bigp'; el.id = 'ctlBig'; el.hidden = true; document.body.append(el); BIG.el = el;
+  el.addEventListener('pointerdown', () => { BIG.drag = true; });
+  addEventListener('pointerup', () => { if (BIG.drag) { BIG.drag = false; if (!el.matches(':hover')) bigClose(); } }, true);
+  el.addEventListener('pointerleave', () => { if (!BIG.drag) bigClose(); });
+}
+function bigClose() { clearTimeout(BIG.timer); if (BIG.el && !BIG.drag) { BIG.el.hidden = true; BIG.key = ''; BIG.sl = {}; } }
+function bigPlace(anchor) { // 小さい表示の左上に合わせて重ねる (画面の端では内側に寄せる)
+  const el = BIG.el, a = anchor.getBoundingClientRect(); el.hidden = false; const p = el.getBoundingClientRect();
+  el.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, a.left - 12)) + 'px';
+  el.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, a.top - 34)) + 'px';
+}
+function bigSliders(key, title, groups, anchor) { // groups: [[defs, tgt, def]]
+  if (!BIG.el) bigBuild(); if (BIG.key === key && !BIG.el.hidden) return;
+  const el = BIG.el; BIG.key = key; BIG.sl = {}; BIG.ccv = null;
+  el.innerHTML = `<div class="wbhead"><b>${title}</b><small>double-click: reset · move away: close</small></div>`;
+  const box = document.createElement('div'); box.className = 'sliders'; el.append(box);
+  for (const [defs, tgt, def] of groups) for (const [k, label, min, max, step] of defs) {
+    const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
+    l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
+    const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3, show = () => { o.textContent = (+i.value).toFixed(dec); };
+    const set = v => { tgt()[k] = v; if (ctrls[k]) ctrls[k].set(v); i.value = v; show(); update(); };
+    i.addEventListener('input', () => set(+i.value));
+    i.addEventListener('dblclick', () => set(def()[k])); l.addEventListener('dblclick', () => set(def()[k])); l.title = 'Double-click to reset';
+    i.value = tgt()[k]; show(); box.append(l, i, o); BIG.sl[k] = () => { i.value = tgt()[k]; show(); };
+  }
+  bigPlace(anchor);
+}
+function bigCurve(anchor) {
+  if (!BIG.el) bigBuild(); if (BIG.key === 'curve' && !BIG.el.hidden) return;
+  const el = BIG.el; BIG.key = 'curve'; BIG.sl = {};
+  el.innerHTML = '<div class="wbhead"><b>Curves</b><span class="ctabs">' + ['m', 'r', 'g', 'b'].map(c => `<button data-c="${c}">${c === 'm' ? 'Y' : c.toUpperCase()}</button>`).join('') + '</span><button class="creset">Reset</button></div>'
+    + '<canvas></canvas><small style="color:var(--dim);font-size:10px">click: add a point · drag: move · double-click: remove · move away: close</small>';
+  const cv = el.querySelector('canvas'), k = Math.min(2, devicePixelRatio || 1); cv.width = Math.round(420 * k); cv.height = Math.round(300 * k); BIG.ccv = cv; curveBind(cv);
+  el.querySelector('.ctabs').addEventListener('click', e => { const c = e.target.dataset.c; if (c) curveSetCh(c); });
+  el.querySelector('.creset').addEventListener('click', curveReset);
+  bigPlace(anchor); curveSetCh(curveCh);
+}
+const bigHover = (trigger, open) => {
+  trigger.addEventListener('pointerenter', e => { if (e.pointerType !== 'mouse' || e.buttons) return; clearTimeout(BIG.timer); BIG.timer = setTimeout(open, 220); });
+  trigger.addEventListener('pointerleave', () => clearTimeout(BIG.timer));
+  trigger.addEventListener('pointerdown', () => clearTimeout(BIG.timer)); // 小さい方を直に動かし始めたら、途中で重ねない
+};
+addEventListener('keydown', e => { if (e.key === 'Escape') { BIG.drag = false; bigClose(); } });
+addEventListener('blur', () => { BIG.drag = false; bigClose(); });
+addEventListener('pointerdown', e => { if (BIG.el && !BIG.el.hidden && !BIG.el.contains(e.target)) { BIG.drag = false; bigClose(); } }, true);
+$('#wheelsCol').addEventListener('scroll', () => { BIG.drag = false; bigClose(); });
+{
+  const rangesWb = [[REG, () => state.ue, () => UEG.DEF()], [PRIM, () => state.ue, () => UEG.DEF()]];
+  for (const id of ['#regRange', '#prim']) bigHover($(id), () => bigSliders('rwb', 'Ranges · White balance', rangesWb, $('#regRange')));
+  bigHover(curveCv, () => bigCurve(curveCv));
+}
 
 /* ---------- state I/O ---------- */
 function syncUI() {
@@ -1063,7 +1127,7 @@ function lockUI() {
   const lk = capLock(), sup = capSupported(), pin = !!PIN.it, key = [lk, sup, pin].join('|'); if (key === lockKey) return; lockKey = key;
   document.body.classList.toggle('caplock', lk);
   const els = [...LOCK_DG.map(s => $(s))];
-  for (const c of $('#wheelsCol').children) { if (c.classList.contains('lockNote')) continue; if (c.querySelector && c.querySelector('#grLutUE') || (c.nextElementSibling && c.nextElementSibling.querySelector && c.nextElementSibling.querySelector('#grLutUE'))) break; if (!c.classList.contains('phead') || c !== $('#wheelsCol').firstElementChild) els.push(c); }
+  for (const c of $('#wheelsCol').children) { if (c.classList.contains('lockNote')) continue; if (c.querySelector && c.querySelector('#grLutUE') || (c.nextElementSibling && c.nextElementSibling.querySelector && c.nextElementSibling.querySelector('#grLutUE'))) continue; /* LUT の節 (見出しと図) は止めない */ if (!c.classList.contains('phead') || c !== $('#wheelsCol').firstElementChild) els.push(c); }
   for (const e of els) if (e) { e.inert = lk; e.classList.toggle('vlock', lk); }
   for (const s of LOCK_DG) { const e = $(s); if (e && pin && !lk) { e.inert = true; e.classList.add('vlock'); e.title = e.title.replace(/ \(off while a reference image is pinned\)$/, '') + ' (off while a reference image is pinned)'; } else if (e) e.title = e.title.replace(/ \(off while a reference image is pinned\)$/, ''); } // 固定した参照画像は ① の解析の入力にしない
   const msg = sup ? 'Tab capture is off: the video is shown as it is and these tools are off (without it the video cannot be read, so the picture would not match the values). Allow it to continue with the same values.'
@@ -1800,7 +1864,7 @@ function grUI() {
       ? `De-grade: estimated here for this video (${M[g.method] || g.method}). ` + (cap ? 'Pausing on another frame (frame step and the time slider too) estimates it again.' : 'To estimate again when you pause, allow tab capture.')
       : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
       : 'Press Start on the video (it asks to share this tab), then pause: the paused frame is analyzed automatically. Until then the video is shown as it is.');
-  const e = $('#grSrc'); e.textContent = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src); flowDraw();
+  const e = $('#grSrc'); e.textContent = msg; e.title = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src); flowDraw();
   grThumbs(on && !!video && !PIN.it, src);
 }
 // SOURCE の小さいサムネイル: 推定に使ったフレーム (Original) と、それを逆グレードした絵 (De-graded)。推定が替わったときだけ描き直す
@@ -1812,6 +1876,7 @@ function grThumbs(show, src) {
   const bc = $('#grBefore'), ac = $('#grAfter'), bx = bc.getContext('2d'), ax = ac.getContext('2d'), W = bc.width, H = bc.height;
   bx.clearRect(0, 0, W, H); ax.clearRect(0, 0, W, H);
   $('#grPrevCap').textContent = !f ? (src === 'dg' ? 'The frame analyzed in ① De-grade is shown after it is analyzed again there.' : src ? 'Pause the video: the frame used for the estimate is shown here.' : 'No estimate yet.') : f.part ? 'Analyzed: the sample area set in ① De-grade.' : '';
+  box.title = $('#grPrevCap').textContent; // 説明は title に (画面には小さいサムネイルだけ)
   if (!f || !np) return;
   const k = Math.min(W / f.thumb.width, H / f.thumb.height), tw = Math.max(1, Math.round(f.thumb.width * k)), th = Math.max(1, Math.round(f.thumb.height * k)), ox = (W - tw) >> 1, oy = (H - th) >> 1; // 縦横比のまま中央に
   bx.drawImage(f.thumb, ox, oy, tw, th);
