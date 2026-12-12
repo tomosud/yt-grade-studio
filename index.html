@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121208">
+<link rel="stylesheet" href="style.css?v=202612121213">
 </head>
 <body class="tab-dg">
 <header>
@@ -20,7 +20,7 @@
   </form>
   <select id="look" class="gonly" title="Look (preset)"></select>
   <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
-  <label class="chk" title="Left: original / Right: graded"><input type="checkbox" id="split">Split
+  <label class="chk" title="Compare: A = original, B = processed. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways."><input type="checkbox" id="split">Split
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
   <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
   <button id="fs">Fullscreen</button>
@@ -121,7 +121,8 @@
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <img id="pinRef" alt="" hidden title="Double-click (or Esc): back to the video">
       <div id="gradeOv" class="ov"></div>
-      <div id="wipe" class="ov"></div>
+      <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA" title="A: original">A</span><span id="swB" title="B: processed">B</span></div>
+      <div id="swCatch" hidden></div>
       <div id="empty">
         <p>Paste a YouTube URL above and press Load</p>
         <small>Nothing is downloaded: the grade is applied in real time on top of the official YouTube player stream</small>
@@ -204,8 +205,8 @@
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121208"></script>
-<script src="uegrade.js?v=202612121208"></script>
-<script src="app.js?v=202612121208"></script>
+<script src="colorlab.js?v=202612121213"></script>
+<script src="uegrade.js?v=202612121213"></script>
+<script src="app.js?v=202612121213"></script>
 </body>
 </html>

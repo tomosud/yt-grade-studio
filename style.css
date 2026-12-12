@@ -71,7 +71,15 @@ dialog .chk { margin: 4px 0; }
 #yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 .ov { position: absolute; pointer-events: none; }
 #gradeOv { top: 0; right: 0; bottom: 0; left: 0; }
-#wipe { top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.7); display: none; }
+/* 比較の境界。線とノブだけがポインタを受け、ほかは動画の操作を素通しする */
+#swipe { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+#swipe[hidden], #swCatch[hidden] { display: none; }
+#swLine { position: absolute; left: 0; top: 0; width: 14px; pointer-events: auto; background: linear-gradient(90deg, transparent 6.5px, #ffffff8c 6.5px, #ffffff8c 7.5px, transparent 7.5px);
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24'%3E%3Cpath d='M18 8a7 7 0 1 0 1 6' fill='none' stroke='%23000' stroke-width='4'/%3E%3Cpath d='M18 8a7 7 0 1 0 1 6' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M20 3v6h-6z' fill='%23fff' stroke='%23000'/%3E%3C/svg%3E") 12 12, crosshair; }
+#swKnob { position: absolute; left: 0; top: 0; width: 11px; height: 11px; box-sizing: border-box; pointer-events: auto; cursor: move; background: #000a; border: 2px solid #fff; box-shadow: 0 0 0 1px #000a; }
+#swKnob::before { content: ''; position: absolute; inset: -7px; } /* 掴める範囲を見た目より広く */
+#swA, #swB { position: absolute; left: 0; top: 0; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; opacity: .8; pointer-events: none; }
+#swCatch { position: absolute; inset: 0; z-index: 3; cursor: move; }
 #empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
   align-items: center; justify-content: center; text-align: center; padding: 20px;

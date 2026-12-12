@@ -65,7 +65,7 @@ const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げる�
 };
 
 let state = DEF();
-let bypass = false, split = false, splitPos = 0.5;
+let bypass = false, split = false, splitPos = 0.5, splitY = 0.75, splitAng = 0; // 比較の境界: ノブの位置 (動画の枠に対する割合) と線の角度 (度。0 = 縦。法線の向きの側が処理後)
 const PIN = { it: null }; // Grade タブで動画の場所に固定した参照写真 (下の pinRef)
 let rawView = false; // フレームを取り込む間だけ true: フィルタも重ね描きも外して元の映像を出す
 let video = null; // {id, start}。今プレイヤーに出ている動画
@@ -165,9 +165,10 @@ function buildFilter(splitInFilter) {
     else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
   }
   if (GR && !curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
-  if (split && splitInFilter) { // 左:元映像 / 右:グレーディング後
-    const w = stage.clientWidth, hgt = stage.clientHeight, x = Math.round(w * splitPos);
-    const f = add('feFlood', `x="${x}" y="0" width="${Math.max(w - x, 1)}" height="${hgt}" flood-color="#fff"`);
+  if (split && splitInFilter) { // 境界の片側 (処理後) だけを残す。斜めの境界のため、多角形を描いた画像をマスクにする
+    const w = stage.clientWidth, hgt = stage.clientHeight, poly = splitPoly(w, hgt).map(q => q.map(v => v.toFixed(1)).join(',')).join(' ');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}"><polygon points="${poly}" fill="#fff"/></svg>`;
+    const f = add('feImage', `x="0" y="0" width="${w}" height="${hgt}" preserveAspectRatio="none" href="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}"`);
     const m = add('feComposite', `in="${cur}" in2="${f}" operator="in"`);
     h += `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="${m}"/></feMerge>`;
   }
@@ -187,13 +188,60 @@ function render() {
     // Chromium: 動画がハードウェアオーバーレイに載ると iframe への filter:url() が無視されるため、
     // 上に重ねた透明レイヤーの backdrop-filter として掛ける
     gradeOv.style.backdropFilter = ref;
-    gradeOv.style.left = split && !off ? splitPos * 100 + '%' : '0';
+    const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight); // 斜めの境界: 処理後の側だけを切り抜く (割合で持つので Theater / Fullscreen でもずれない)
+    gradeOv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  const wipe = $('#wipe'); wipe.style.display = split && !off ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
+  splitDraw(split && !off);
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
+/* ---------- 比較 (Split) の境界: ノブ = 移動、線 = ノブを中心に回転 (Fusion の A/B ワイプと同じ操作) ---------- */
+// 処理後の側の多角形 (w x h px の枠を、ノブを通る線で切った片側)。法線 (cos, sin) の向きの側が処理後 (角度 0 = 縦の線で右側)
+function splitPoly(w, h) {
+  const a = splitAng * Math.PI / 180, nx = Math.cos(a), ny = Math.sin(a);
+  const kx = splitPos * w, ky = splitY * h, side = q => (q[0] - kx) * nx + (q[1] - ky) * ny;
+  const box = [[0, 0], [w, 0], [w, h], [0, h]], out = [];
+  for (let i = 0; i < 4; i++) { // 1 本の線で多角形を切る (Sutherland–Hodgman)
+    const p = box[i], q = box[(i + 1) % 4], sp = side(p), sq = side(q);
+    if (sp >= 0) out.push(p);
+    if ((sp >= 0) !== (sq >= 0)) { const t = sp / (sp - sq); out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]); }
+  }
+  return out.length >= 3 ? out : [[0, 0], [0, 0], [0, 0]];
+}
+function splitDraw(on) {
+  const sw = $('#swipe'); sw.hidden = !on; if (!on) return;
+  const W = stage.clientWidth, H = stage.clientHeight, x = splitPos * W, y = splitY * H, L = Math.hypot(W, H) * 2;
+  const line = $('#swLine'); line.style.height = L + 'px'; line.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${splitAng}deg)`;
+  $('#swKnob').style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+  const a = splitAng * Math.PI / 180, nx = Math.cos(a), ny = Math.sin(a), d = 20; // A = 元 (法線の逆側)、B = 処理後
+  $('#swA').style.transform = `translate(${x - nx * d}px, ${y - ny * d}px) translate(-50%, -50%)`;
+  $('#swB').style.transform = `translate(${x + nx * d}px, ${y + ny * d}px) translate(-50%, -50%)`;
+  $('#splitPos').value = splitPos;
+}
+{
+  const SW = { mode: '', a0: 0, p0: 0 }, cat = $('#swCatch'), rel = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, r]; };
+  const start = (e, mode) => { // ドラッグ中だけ全面の受け皿を出し、YouTube のプレイヤーにポインタを取られないようにする
+    if (e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+    SW.mode = mode; cat.hidden = false; cat.style.cursor = mode === 'move' ? 'move' : getComputedStyle($('#swLine')).cursor; cat.setPointerCapture(e.pointerId);
+    const [px, py, r] = rel(e); SW.a0 = splitAng; SW.p0 = Math.atan2((py - splitY) * r.height, (px - splitPos) * r.width) * 180 / Math.PI;
+  };
+  $('#swKnob').addEventListener('pointerdown', e => start(e, 'move'));
+  $('#swLine').addEventListener('pointerdown', e => start(e, 'rot'));
+  cat.addEventListener('pointermove', e => {
+    if (!SW.mode) return; const [px, py, r] = rel(e);
+    if (SW.mode === 'move') { splitPos = clamp01(px); splitY = clamp01(py); }
+    else { // ノブを中心に、掴んだ所からの角度の差だけ回す (向きが裏返らない)。Shift で 15° 刻み
+      let a = SW.a0 + Math.atan2((py - splitY) * r.height, (px - splitPos) * r.width) * 180 / Math.PI - SW.p0;
+      a = ((a + 180) % 360 + 360) % 360 - 180; if (e.shiftKey) a = Math.round(a / 15) * 15;
+      splitAng = a;
+    }
+    update();
+  });
+  const end = () => { if (!SW.mode) return; SW.mode = ''; cat.hidden = true; saveSession(); };
+  cat.addEventListener('pointerup', end); cat.addEventListener('lostpointercapture', end);
+  $('#swKnob').addEventListener('dblclick', () => { splitPos = 0.5; splitY = 0.75; splitAng = 0; update(); saveSession(); }); // 既定 (横は中央・高さ 3/4・縦線) に戻す。中央は YouTube の再生ボタンなので避ける
+}
 
 /* ---------- sliders ---------- */
 function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
@@ -484,7 +532,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : tabVid[curTab()] },
-      state, split, splitPos, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
+      state, split, splitPos, splitY, splitAng, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
@@ -1342,6 +1390,8 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     applyState(s.state);
     split = !!s.split; $('#split').checked = split;
     if (Number.isFinite(s.splitPos)) { splitPos = clamp01(s.splitPos); $('#splitPos').value = splitPos; }
+    if (Number.isFinite(s.splitY)) splitY = clamp01(s.splitY);
+    if (Number.isFinite(s.splitAng)) splitAng = clamp(s.splitAng, -180, 180);
     setBig(!!s.big);
     for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, Math.floor(+q.start || 0)) }; }
     if (tabVid[curTab()]) loadVideo(tabVid[curTab()]);
