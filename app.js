@@ -612,10 +612,10 @@ function saveSession(now) {
   if (!restored || !idbReadOK) return; // 復元前に既定値で上書きしない
   clearTimeout(sessTimer);
   const write = () => {
-    const st = playerOK ? player.getPlayerState() : -1, t = (st === 1 || st === 2 || st === 3) ? curTime() : null;
+    const t = vidPos();
     idb.set('session', {
-      video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
-      videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : tabVid[curTab()] },
+      video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
+      videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: t ?? video.start ?? 0 } : tabVid[curTab()] },
       state, split, splitPos, splitY, splitAng, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
@@ -627,7 +627,7 @@ function saveHash() {
   clearTimeout(hashTimer);
   hashTimer = setTimeout(() => {
     const p = new URLSearchParams();
-    if (video) { p.set('v', video.id); if (video.start) p.set('t', video.start); }
+    if (video) { p.set('v', video.id); if (video.start >= 1) p.set('t', Math.floor(video.start)); }
     { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (o && video && o.id !== video.id) p.set('vo', o.id); } // もう一方のタブの動画 (違うときだけ)
     if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
     if (document.body.classList.contains('big')) p.set('big', '1');
@@ -635,13 +635,15 @@ function saveHash() {
     history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
   }, 300);
 }
-function loadHash() {
+// known: 起動時の復元から渡す、タブごとに前回覚えた位置 ({ dg, grade })。同じ動画なら、リンクの t (整数秒) と一致するとき / t が無い (vo) ときはそちらの細かい位置を使う
+function loadHash(known) {
   const p = new URLSearchParams(location.hash.slice(1));
+  const at = (k, id, t) => { const q = known && known[k]; return q && q.id === id && (t == null || Math.floor(+q.start || 0) === t) ? Math.max(0, +q.start || 0) : t || 0; };
   if (p.get('g')) { try { applyState(JSON.parse(b64d(p.get('g')))); } catch (e) { console.warn('grade parse failed', e); } }
   if (p.has('big')) setBig(p.get('big') === '1');
   if (typeof setTab === 'function' && restored) setTab(linkTab(p));
-  const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: parseInt(p.get('t')) || 0 });
-  const vo = p.get('vo'); if (vo && /^[\w-]{11}$/.test(vo)) tabVid[curTab() === 'dg' ? 'grade' : 'dg'] = { id: vo, start: 0 };
+  const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: at(curTab(), v, parseInt(p.get('t')) || 0) });
+  const vo = p.get('vo'), ok = curTab() === 'dg' ? 'grade' : 'dg'; if (vo && /^[\w-]{11}$/.test(vo)) tabVid[ok] = { id: vo, start: at(ok, vo, null) };
 }
 
 /* ---------- YouTube ---------- */
@@ -687,14 +689,14 @@ function attachPlayer() {
   if (!apiReady || player || !video) return;
   try {
     player = new YT.Player(yt, { events: {
-      onReady: () => { playerOK = true; noteTitle(); },
+      onReady: () => { playerOK = true; noteTitle(); if (video && video.start % 1 && player.getPlayerState() !== 1) player.cueVideoById({ videoId: video.id, startSeconds: video.start }); }, // URL の start は整数秒: 秒の端数まで合わせ直す
       onStateChange: e => { if (e.data === 1) stepT = null; noteTitle(); if (typeof dgAutoOnState === 'function') dgAutoOnState(e.data); },
     } });
   } catch (e) { console.warn('YT API attach failed', e); }
 }
 function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動画に戻すだけ
   if (!sw) { // Grade で別の動画を読むと De-grade は前の動画のまま残る。De-grade で読むと、同じ動画を見ていた Grade も一緒に変わる
-    const prev = video ? { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) } : null;
+    const prev = video ? { id: video.id, start: posNow() } : null;
     if (curTab() === 'grade' && !tabVid.dg && prev && prev.id !== v.id) tabVid.dg = prev;
     if (curTab() === 'dg' && tabVid.grade && prev && tabVid.grade.id === prev.id) tabVid.grade = null;
   }
@@ -703,12 +705,25 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
   $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
   if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
   else {
-    yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start ? '&start=' + v.start : ''}`;
+    yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start >= 1 ? '&start=' + Math.floor(v.start) : ''}`;
     attachPlayer();
   }
   $('#empty').style.display = 'none'; tabUI();
   update();
 }
+// 今の動画の実際の再生位置 (秒)。取れないとき (プレイヤーの準備中・別の動画を読み込み中・頭出し待ちで 0 を返すとき) は null。
+// タブの切り替えや保存でこれを使い、取れないときは前に覚えた位置 (video.start) のままにする: 0 で上書きして頭に戻さない
+function vidPos() {
+  if (!playerOK || !video) return null;
+  let d = null; try { d = player.getVideoData && player.getVideoData(); } catch (e) {}
+  if (d && d.video_id && d.video_id !== video.id) return null;
+  const t = curTime(); if (t == null) return null;
+  const st = player.getPlayerState(), s0 = video.start || 0;
+  if ((st === 5 || st === -1) && t < 0.5 && s0 >= 0.5) return null;
+  if (st === 5 && Math.abs(t - s0) < 1) return s0; // 頭出し待ち: 埋め込み URL の start は整数秒なので、覚えている細かい位置のほうが正しい
+  return Math.round(t * 1000) / 1000; // 秒の端数も残す: 一時停止したコマにそのまま戻る (切り捨てると別のコマになり、自動解析が走り直す)
+}
+const posNow = () => vidPos() ?? (video && video.start) ?? 0;
 function curTime() {
   if (!playerOK) return null;
   if (stepT != null && performance.now() - stepAt < 1500) return stepT;
@@ -1227,7 +1242,7 @@ function dgSync() { // パネルを state.neutral に合わせる
 }
 // 自動解析: 動画を一時停止するたびに、その場面で Analyze frame を実行する (De-grade タブを開いている間だけ)
 // 停止中の再生位置を見張る: 一時停止・コマ送り・タイムスライダーの移動のどれでも、位置が変わって 0.5 秒落ち着いたら解析する
-const DGA = { seen: -1, stable: 0, done: -1 };
+const DGA = { seen: -1, stable: 0, done: { dg: '', grade: '' } }; // done: タブごとに、最後に自動解析した「動画@位置」
 function dgAutoOnState() {}
 // 自動解析の帯: 今の状態 (ON / OFF / タブ共有待ち) と、次に何をすればよいかを 1 か所に出す
 // De-grade タブで共有がまだ無いときは、動画の上に開始ボタン (#capGate) を出す: 1 回のクリックで共有の許可を求め、許可されたら再生する
@@ -1262,8 +1277,9 @@ setInterval(() => {
   if (!(dg ? $('#dgAuto').checked : grAuto()) || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
   const t = player.getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
-  if (t === DGA.done || DG.busy || ++DGA.stable < 2) return;
-  DGA.done = t; dg ? dgRun(false) : grRun();
+  const key = video.id + '@' + t, tk = dg ? 'dg' : 'grade';
+  if (key === DGA.done[tk] || DG.busy || ++DGA.stable < 2) return;
+  DGA.done[tk] = key; dg ? dgRun(false) : grRun();
 }, 250);
 $('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
 $('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
@@ -1511,14 +1527,14 @@ function grThumbs(show, src) {
   for (let i = 0; i < d.length; i += 4) { const c = CL.cmcApply(np, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]); d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; }
   ax.putImageData(im, ox, oy);
 }
-$('#grAutoBtn').addEventListener('click', () => { state.dgFirst = !state.dgFirst; GRS.err = ''; DGA.ui = ''; DGA.done = -1; grUI(); update(); }); // オンに戻したら、止まっているフレームを推定し直す
+$('#grAutoBtn').addEventListener('click', () => { state.dgFirst = !state.dgFirst; GRS.err = ''; DGA.ui = ''; DGA.done.grade = ''; grUI(); update(); }); // オンに戻したら、止まっているフレームを推定し直す
 $('#grCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 function setTab(t) {
   const dg = t === 'dg', old = curTab();
-  if (old !== t && video && tabVid[old]) tabVid[old] = { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) }; // 戻ったときに同じ位置から
+  if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = { id: video.id, start: at }; } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
   document.body.classList.toggle('tab-dg', dg);
   if (dg) { pinRef(null); wbClose(); }
-  DGA.done = -1; DGA.ui = ''; GRS.err = '';
+  DGA.ui = ''; GRS.err = ''; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
   refsLoad(); GS.key = ''; refsDraw(); tabUI();
@@ -1552,7 +1568,7 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
   const p = new URLSearchParams(location.hash.slice(1));
   { const fl = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash); document.body.classList.toggle('tab-dg', (fl ? linkTab(p) : s && s.tab ? s.tab : 'dg') === 'dg'); } // 動画を読む前にタブを決める
   // URL に動画/グレードがあり、それが前回自分で書いたものと違えば共有リンクとして優先。それ以外は IndexedDB から復元
-  if ((p.has('v') || p.has('g')) && !(s && s.hash === location.hash)) loadHash();
+  if ((p.has('v') || p.has('g')) && !(s && s.hash === location.hash)) loadHash(s && s.videos);
   else if (s) {
     applyState(s.state);
     split = !!s.split; $('#split').checked = split;
@@ -1560,15 +1576,15 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     if (Number.isFinite(s.splitY)) splitY = clamp01(s.splitY);
     if (Number.isFinite(s.splitAng)) splitAng = clamp(s.splitAng, -180, 180);
     setBig(!!s.big);
-    for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, Math.floor(+q.start || 0)) }; }
+    for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0) }; }
     if (tabVid[curTab()]) loadVideo(tabVid[curTab()]);
-    else if (s.video && /^[\w-]{11}$/.test(s.video.id)) { const keep = { ...tabVid }; loadVideo({ id: s.video.id, start: Math.max(0, Math.floor(+s.video.start || 0)) }); Object.assign(tabVid, keep); }
+    else if (s.video && /^[\w-]{11}$/.test(s.video.id)) { const keep = { ...tabVid }; loadVideo({ id: s.video.id, start: Math.max(0, +s.video.start || 0) }); Object.assign(tabVid, keep); }
   }
   const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
   setTab(curTab());
   restored = true; saveSession();
 })();
-addEventListener('hashchange', loadHash);
+addEventListener('hashchange', () => loadHash());
 setInterval(saveSession, 5000); // 再生位置を定期保存
 addEventListener('pagehide', () => saveSession(true));
 $('#fps').addEventListener('change', () => saveSession());
