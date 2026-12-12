@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121034">
+<link rel="stylesheet" href="style.css?v=202612121051">
 </head>
 <body class="tab-dg">
 <header>
@@ -126,6 +126,14 @@
         <p>Paste a YouTube URL above and press Load</p>
         <small>Nothing is downloaded: the grade is applied in real time on top of the official YouTube player stream</small>
       </div>
+      <div id="capGate" hidden>
+        <div class="card">
+          <button id="capGo" class="primary">▶ Start — allow this tab &amp; play</button>
+          <p class="how">The browser asks to share <b>this tab</b>: press <b>Allow</b> (or pick <b>This tab</b>, then <b>Share</b>). It is only used to read the paused frame, inside your browser.</p>
+          <p id="capErr" hidden></p>
+          <button id="capClose" hidden>Close — just watch the video</button>
+        </div>
+      </div>
     </div>
   </div>
   <div id="transport">
@@ -192,10 +200,11 @@
   <p class="hint" id="ueNote"></p>
   <div class="row"><button id="ueDo" class="primary">Copy</button><button id="ueClose">Close</button></div>
 </dialog>
+<div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121034"></script>
-<script src="uegrade.js?v=202612121034"></script>
-<script src="app.js?v=202612121034"></script>
+<script src="colorlab.js?v=202612121051"></script>
+<script src="uegrade.js?v=202612121051"></script>
+<script src="app.js?v=202612121051"></script>
 </body>
 </html>

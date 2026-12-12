@@ -379,18 +379,45 @@ function applyState(o) {
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 /* リロードしても動画・再生位置・グレード・表示状態が残るよう IndexedDB に保存する */
+// IndexedDB が使えない・止まっているときに画面の下に出す一言 (kind: slow / error / newer / ready)
+function idbWarn(kind, e) {
+  const n = $('#idbNote'); if (!n) return;
+  const msg = {
+    slow: 'Saved data is not available: another tab of YT Grade Studio with an older version is still open and blocks the update. Close the other tabs of this site, then reload. Nothing is lost.',
+    error: `Saved data cannot be used in this browser${e && e.name ? ' (' + e.name + ')' : ''}: the session, Keeps, Recent videos and your own reference images are not remembered.`,
+    newer: 'A newer version of YT Grade Studio was opened in another tab: reload this tab to keep saving.',
+    ready: 'Saved data is available again: reload to restore your last session.',
+  }[kind];
+  n.querySelector('span').textContent = msg; n.querySelector('.reload').hidden = kind === 'error'; n.hidden = false;
+}
 const idb = (() => {
-  let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('yt-grade-studio', 3);
+  // 開くのを待つのは最初の 3 秒だけ。古い版のタブが版上げを止めている (blocked) ときも、ほかの処理は止めずに失敗として返す
+  let db = null, err = null, slow = false, req = null;
+  const start = () => req || (req = new Promise((res, rej) => {
+    if (!window.indexedDB) return rej(new Error('IndexedDB is not available'));
+    let r; try { r = indexedDB.open('yt-grade-studio', 3); } catch (e) { return rej(e); }
     r.onupgradeneeded = () => {
-      const db = r.result;
-      if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
-      if (!db.objectStoreNames.contains('keeps')) db.createObjectStore('keeps', { keyPath: 'id', autoIncrement: true });
-      if (!db.objectStoreNames.contains('refs')) db.createObjectStore('refs', { keyPath: 'id', autoIncrement: true }); // 自分で足した参照写真
+      const d = r.result;
+      if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
+      if (!d.objectStoreNames.contains('keeps')) d.createObjectStore('keeps', { keyPath: 'id', autoIncrement: true });
+      if (!d.objectStoreNames.contains('refs')) d.createObjectStore('refs', { keyPath: 'id', autoIncrement: true }); // 自分で足した参照写真
     };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  }));
+    r.onblocked = () => console.warn('IndexedDB upgrade is blocked by another open tab of this site');
+    r.onsuccess = () => {
+      db = r.result;
+      db.onversionchange = () => { db.close(); db = null; req = null; idbWarn('newer'); }; // 新しい版のタブの邪魔をしない
+      if (slow) idbWarn('ready');
+      res(db);
+    };
+    r.onerror = () => rej(r.error);
+  }).catch(e => { err = e; idbWarn('error', e); throw e; }));
+  const open = () => {
+    if (db) return Promise.resolve(db);
+    if (err) return Promise.reject(err);
+    const p = start();
+    if (slow) return Promise.reject(new Error('IndexedDB is not open (blocked)'));
+    return Promise.race([p, new Promise((_, rej) => setTimeout(() => { if (!db && !err) { slow = true; idbWarn('slow'); rej(new Error('IndexedDB did not open in time')); } }, 3000))]);
+  };
   const run = (mode, fn, store = 'kv') => open().then(db => new Promise((res, rej) => {
     const q = fn(db.transaction(store, mode).objectStore(store));
     q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
@@ -409,9 +436,9 @@ const idb = (() => {
     },
   };
 })();
-let restored = false, sessTimer = 0;
+let restored = false, sessTimer = 0, idbReadOK = false; // idbReadOK: 起動時に保存データを読めた。読めなかったときは書き込まない (後で開けたときに古いデータを既定値で消さない)
 function saveSession(now) {
-  if (!restored) return; // 復元前に既定値で上書きしない
+  if (!restored || !idbReadOK) return; // 復元前に既定値で上書きしない
   clearTimeout(sessTimer);
   const write = () => {
     const st = playerOK ? player.getPlayerState() : -1, t = (st === 1 || st === 2 || st === 3) ? curTime() : null;
@@ -475,7 +502,7 @@ function renderRecent() {
   for (const r of recent) s.add(new Option(r.title || 'youtu.be/' + r.id, r.id));
   s.disabled = !recent.length;
 }
-function saveRecent() { renderRecent(); idb.set('recent', recent).catch(e => console.warn('IndexedDB write failed', e)); }
+function saveRecent() { renderRecent(); if (idbReadOK) idb.set('recent', recent).catch(e => console.warn('IndexedDB write failed', e)); }
 function pushRecent(id) {
   const old = recent.find(r => r.id === id);
   recent = [{ id, title: old ? old.title : '' }, ...recent.filter(r => r.id !== id)].slice(0, RECENT_MAX); saveRecent();
@@ -651,25 +678,40 @@ const scopeCv = $('#scope'), sg = scopeCv.getContext('2d');
 const smp = document.createElement('canvas'); smp.width = 256; smp.height = 144;
 const sctx = smp.getContext('2d', { willReadFrequently: true });
 let capVideo = null, capStream = null, scopeTimer = 0, capCropped = false;
+const CAPG = { err: '', closed: false, ui: '' }; // De-grade の開始ボタン: err = 断られた理由、closed = 閉じた (帯の Allow tab capture で許可する)
 function drawScopeIdle() {
   sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
   sg.fillStyle = '#555'; sg.font = '12px sans-serif'; sg.textAlign = 'center';
   sg.fillText('Scopes stopped', scopeCv.width / 2, scopeCv.height / 2);
 }
+// タブ共有が断られた理由を、次に何をすればよいかが分かる言葉にする
+function capErrText(e) {
+  const n = e && e.name;
+  if (n === 'NotAllowedError') return 'Tab sharing was not allowed: Cancel was pressed, or the browser or the system blocks screen capture for this site.';
+  if (n === 'InvalidStateError') return 'The browser only asks for sharing right after a click. Press the button again.';
+  if (n === 'NotFoundError' || n === 'NotReadableError' || n === 'AbortError') return 'The tab could not be captured (' + n + '). Try again; if it keeps failing, reload the page.';
+  return 'Tab sharing failed' + (n ? ' (' + n + ')' : '') + '.';
+}
+// 共有を始める。成功したら true。断られたら理由を CAPG.err に残す (De-grade の開始ボタンに出す)
+// getDisplayMedia は、押したボタンの処理の中で最初に呼ぶ (間に await を挟むと、ブラウザが許可を求めない)
 async function startScopes() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) return toast('This browser does not support screen capture');
+  CAPG.err = '';
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { CAPG.err = 'This browser cannot share a tab. Use Chrome or Edge on a computer.'; dgAutoUI(); toast('This browser does not support screen capture'); return false; }
   try {
     capStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
-  } catch (e) { return toast('Capture was not allowed'); }
+  } catch (e) { CAPG.err = capErrText(e); dgAutoUI(); toast('Capture was not allowed'); return false; }
   const track = capStream.getVideoTracks()[0];
-  let cropped = false;
-  try { if (window.CropTarget && track.cropTo) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
+  let cropped = false, canCrop = !!(window.CropTarget && track.cropTo);
+  try { if (canCrop) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
+  if (canCrop && !cropped) setTimeout(() => toast('Another tab or window seems to be shared: for correct results stop sharing and choose “This tab”'), 300); // 切り出せるブラウザで失敗 = 別のタブ・画面を選んだ
   capCropped = cropped;
   $('#scopeHint').textContent = cropped ? 'Analyzing the player area (graded).' : 'Analyzing the whole shared surface (region cropping is unavailable in this browser; choose "This tab" for best results).';
   capVideo = document.createElement('video'); capVideo.muted = true; capVideo.srcObject = capStream; await capVideo.play();
   track.addEventListener('ended', stopScopes);
   $('#scopeBtn').textContent = 'Stop'; $('#scopeBtn').classList.add('on');
   scopeTimer = setInterval(drawScope, 66);
+  dgAutoUI();
+  return true;
 }
 function stopScopes() {
   clearInterval(scopeTimer); scopeTimer = 0;
@@ -677,6 +719,7 @@ function stopScopes() {
   capStream = capVideo = null; capCropped = false;
   $('#scopeBtn').textContent = 'Start'; $('#scopeBtn').classList.remove('on');
   drawScopeIdle();
+  CAPG.err = ''; CAPG.closed = false; dgAutoUI(); // 共有が切れたら De-grade の開始ボタンに戻す
 }
 $('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startScopes());
 function drawScope() {
@@ -970,16 +1013,30 @@ function dgSync() { // パネルを state.neutral に合わせる
 const DGA = { seen: -1, stable: 0, done: -1 };
 function dgAutoOnState() {}
 // 自動解析の帯: 今の状態 (ON / OFF / タブ共有待ち) と、次に何をすればよいかを 1 か所に出す
+// De-grade タブで共有がまだ無いときは、動画の上に開始ボタン (#capGate) を出す: 1 回のクリックで共有の許可を求め、許可されたら再生する
 function dgAutoUI() {
-  const on = $('#dgAuto').checked, cap = !!capStream, key = on + '|' + cap; if (DGA.ui === key) return; DGA.ui = key;
+  const on = $('#dgAuto').checked, cap = !!capStream, dg = document.body.classList.contains('tab-dg'), vid = !!video;
+  const gate = on && !cap && dg && vid && !CAPG.closed, key = [on, cap, dg, vid, CAPG.closed, CAPG.err].join('|'); if (DGA.ui === key) return; DGA.ui = key;
   $('#dgAutoBar').className = on ? (cap ? 'on' : 'wait') : 'off';
   $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
   $('#dgAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
-  $('#dgCapBtn').hidden = !on || cap;
+  $('#dgCapBtn').hidden = !on || cap || gate || !vid;
   $('#dgAutoMsg').textContent = !on ? 'Nothing is analyzed automatically. Press “Analyze frame” to analyze the current frame yourself.'
-    : cap ? 'Pause the video: the paused frame is analyzed automatically. Frame step and the time slider also re-analyze.'
+    : cap ? 'Next: pause the video. The paused frame is analyzed automatically (frame step and the time slider also re-analyze).'
+    : !vid ? 'Load a video, then press Start on the video.'
+    : gate ? 'Press Start on the video: it allows this tab to be read and starts playback.'
     : 'To read the video frame, the browser needs your permission to capture this tab (once per visit). Choose “This tab” in the dialog.';
+  const g = $('#capGate'); g.hidden = !gate; g.classList.toggle('err', !!CAPG.err);
+  $('#capErr').textContent = CAPG.err; $('#capErr').hidden = !CAPG.err; $('#capClose').hidden = !CAPG.err;
+  $('#capGo').textContent = CAPG.err ? '▶ Try again — allow this tab & play' : '▶ Start — allow this tab & play';
 }
+$('#capGo').addEventListener('click', async () => {
+  const ok = await startScopes(); // getDisplayMedia はこのクリックの中で呼ばれる
+  if (!ok) return;
+  if (playerOK && player.getPlayerState() !== 1) player.playVideo();
+  const b = $('#dgAutoBar'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); // 次にすること (一時停止) を目立たせる
+});
+$('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとは帯の Allow tab capture で許可できる
 setInterval(() => {
   dgAutoUI();
   if (!$('#dgAuto').checked || !document.body.classList.contains('tab-dg') || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
@@ -1070,10 +1127,10 @@ function refsAdd(src, name, id, first) {
   };
   im.src = src;
 }
-function refsLoad() { // De-grade タブを初めて開いたときに読む。自分の画像が先、同梱の写真が後
+function refsLoad() { // 起動時に読む。同梱の写真はすぐ並べ、自分で足した画像は IndexedDB から読めたら先頭に足す (DB が遅い・使えなくても同梱の写真は出る)
   if (REFS.items) return; REFS.items = [];
-  idb.refs.all().then(a => { for (const r of a.sort((p, q) => p.id - q.id)) if (r.blob) refsAdd(URL.createObjectURL(r.blob), r.name || 'image', r.id, true); }).catch(e => console.warn('IndexedDB refs read failed', e))
-    .finally(() => { for (const src of REF_FILES) refsAdd(src, src); });
+  for (const src of REF_FILES) refsAdd(src, src);
+  idb.refs.all().then(a => { for (const r of a.sort((p, q) => p.id - q.id)) if (r.blob) refsAdd(URL.createObjectURL(r.blob), r.name || 'image', r.id, true); }).catch(e => console.warn('IndexedDB refs read failed', e));
 }
 // マウスを載せた写真を大きく見せる (右の列の左隣、動画の上に重ねる。操作は素通し)
 function refsZoom(it) {
@@ -1156,13 +1213,16 @@ function setTab(t) {
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.tab) { setTab(b.dataset.tab); saveHash(); } });
 
 /* ---------- init ---------- */
-syncUI(); drawScopeIdle(); render();
+syncUI(); drawScopeIdle(); render(); refsLoad();
+$('#idbNote .reload').addEventListener('click', () => location.reload());
+$('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; });
 (async () => {
   let s = null;
   try {
     s = await idb.get('session');
     const r = await idb.get('recent');
     if (Array.isArray(r)) recent = r.filter(q => q && /^[\w-]{11}$/.test(q.id)).slice(0, RECENT_MAX).map(q => ({ id: q.id, title: typeof q.title === 'string' ? q.title : '' }));
+    idbReadOK = true;
   } catch (e) { console.warn('IndexedDB read failed', e); }
   renderRecent();
   if (s) {
