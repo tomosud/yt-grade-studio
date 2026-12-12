@@ -949,7 +949,8 @@ idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps()
 // キャッシュバスター: index.html が app.js に付けた ?v= (tools/bump_version.py が更新) を、モデルと参照写真の URL にも付ける
 const VER = (() => { try { return new URL(document.currentScript.src).search; } catch (e) { return ''; } })();
 const DG = { frames: [], busy: false, sess: null };
-const REF_FILES = ['cabin', 'cine_alley_rain_night', 'restaurant_close', 'bus', 'desk_still', 'platform', 'parking', 'barber', 'bike_shop', 'parked_car_dusk', 'barn', 'community_hall', 'side_portrait_m', 'bar_day', 'empty_classroom', 'laundromat', 'rainy_living', 'convenience', 'metro', 'old_woman_window', 'porch', 'doctor', 'garden', 'after_sunset', 'market_overcast', 'cine_car_day', 'kitchen_night', 'breakfast', 'construction', 'cafe_window', 'chart_table', 'gray_card_hand', 'portrait_shade', 'tennis_court', 'park_bench', 'harbor', 'residential', 'train_day', 'laundry_window', 'rooftop', 'youth_soccer', 'hospital_hall', 'chart_outdoor', 'fog_forest', 'man_shade', 'studio_apartment', 'gallery', 'kitchen_cook', 'greenhouse', 'overcast_coast', 'dry_field', 'school_yard', 'beach_family'].map(n => 'refs/' + n + '.jpg' + VER); // 中立な参照写真 (画像生成 AI で作成、グレーディング前の撮影素材ふう)。暗い場面から明るい場面へ、輝度の中央値の順
+const REF_SCENES = ['cabin', 'cine_alley_rain_night', 'restaurant_close', 'bus', 'desk_still', 'platform', 'parking', 'barber', 'bike_shop', 'parked_car_dusk', 'barn', 'community_hall', 'side_portrait_m', 'bar_day', 'empty_classroom', 'laundromat', 'rainy_living', 'convenience', 'metro', 'old_woman_window', 'porch', 'doctor', 'garden', 'after_sunset', 'market_overcast', 'cine_car_day', 'kitchen_night', 'breakfast', 'construction', 'cafe_window', 'portrait_shade', 'tennis_court', 'park_bench', 'harbor', 'residential', 'train_day', 'laundry_window', 'rooftop', 'youth_soccer', 'hospital_hall', 'fog_forest', 'man_shade', 'studio_apartment', 'gallery', 'kitchen_cook', 'greenhouse', 'overcast_coast', 'dry_field', 'school_yard', 'beach_family']; // 中立な参照写真 (画像生成 AI で作成、グレーディング前の撮影素材ふう)。暗い場面から明るい場面へ、元の照明の輝度の中央値の順
+const REF_LIGHTS = {'cabin': ['overcast window light', 'night, tungsten lamp', 'low afternoon sun', 'blue hour'], 'cine_alley_rain_night': ['rainy night, streetlight', 'overcast day after rain', 'low sun, late afternoon', 'dawn, blue'], 'restaurant_close': ['night, partial lights', 'daytime, all lights on', 'morning sun through window', 'single work lamp'], 'bus': ['night, half lights', 'overcast day', 'hard sun through windows', 'sunset, golden'], 'desk_still': ['night, floor lamp', 'overcast morning', 'hard afternoon sun', 'moonlight, lamp off'], 'platform': ['night, platform lights', 'overcast midday', 'sunset backlight', 'morning fog'], 'parking': ['white fluorescent', 'daylight from open side', 'few lights only', 'sodium lamps'], 'barber': ['evening, shop lights', 'bright midday sun', 'night, fluorescent', 'overcast morning, lights off'], 'bike_shop': ['overcast, open shutter', 'night, hanging work lamp', 'hard afternoon sun', 'dusk, fluorescent on'], 'parked_car_dusk': ['blue hour, streetlights', 'harsh noon sun', 'night, sodium streetlight', 'rainy overcast day'], 'barn': ['overcast, door light', 'morning sun beams', 'night, bare bulb', 'golden hour backlight'], 'community_hall': ['daylight, high windows', 'evening, fluorescent', 'hard sun patches', 'dim winter overcast'], 'side_portrait_m': ['soft window light', 'night, warm table lamp', 'hard direct sun', 'blue hour'], 'bar_day': ['afternoon window light', 'night, warm pendants', 'hard morning sun', 'rainy dim'], 'empty_classroom': ['low evening sun', 'overcast, fluorescent on', 'night, corridor light', 'cool early morning'], 'laundromat': ['night, fluorescent', 'sunny daytime', 'half the lights off', 'dusk, blue outside'], 'rainy_living': ['rainy afternoon window', 'night, table lamps', 'hard morning sun', 'golden sunset'], 'convenience': ['night, shop light', 'overcast daytime', 'dusk, lights coming on', 'rainy night'], 'metro': ['underground, white lights', 'old warm lighting', 'dim, few lights', 'old greenish fluorescent'], 'old_woman_window': ['rainy day window', 'night, lamp', 'hard sun on face', 'sunset'], 'porch': ['after sunset, porch lamp', 'rainy day', 'night, light from windows', 'overcast morning'], 'doctor': ['soft light through blinds', 'hard sun through blinds', 'night, ceiling fluorescent', 'overcast with desk lamp'], 'garden': ['low morning sun', 'overcast', 'night, light from house', 'dusk after sunset'], 'after_sunset': ['just after sunset', 'sunny midday', 'night under streetlight', 'morning fog'], 'market_overcast': ['overcast', 'rain under the tents', 'blue dusk', 'golden hour'], 'cine_car_day': ['sunny day', 'night driving', 'rainy overcast', 'sunset through side window'], 'kitchen_night': ['night, ceiling light', 'morning sun', 'sunset from offscreen window', 'range hood lamp only'], 'breakfast': ['morning window light', 'night, pendant lamp', 'hard morning sun', 'rainy dim'], 'construction': ['overcast', 'harsh noon sun', 'night floodlights', 'golden hour'], 'cafe_window': ['daylight, side window', 'night, cafe pendants', 'hard sun on table', 'rainy overcast'], 'portrait_shade': ['open shade', 'night streetlight', 'golden hour sun on face', 'overcast drizzle'], 'tennis_court': ['sunny afternoon', 'night floodlights', 'overcast', 'sunset backlight'], 'park_bench': ['thin overcast', 'night, LED streetlight', 'dappled sunlight', 'morning fog after rain'], 'harbor': ['overcast', 'sunny morning', 'night, harbor lamps', 'sunset'], 'residential': ['overcast', 'after rain, wet street', 'night, streetlights', 'dawn mist'], 'train_day': ['daylight windows', 'night, interior lights', 'rainy day', 'sunset'], 'laundry_window': ['bright window light', 'evening, ceiling light', 'hard sun', 'rainy dim'], 'rooftop': ['overcast', 'harsh noon sun', 'sunset backlight', 'dusk, city lights'], 'youth_soccer': ['overcast', 'sunny afternoon', 'night floodlights', 'morning fog'], 'hospital_hall': ['bright daylight', 'night, ceiling lights', 'early morning, half lights', 'rainy overcast'], 'fog_forest': ['fog', 'sunny, dappled', 'dusk', 'pre-dawn blue'], 'man_shade': ['open shade', 'night street lamp', 'hard direct sun', 'overcast'], 'studio_apartment': ['soft daylight', 'night, floor lamp', 'hard sun', 'blue hour'], 'gallery': ['soft skylight', 'night, spotlights', 'strong skylight sun', 'dim overcast'], 'kitchen_cook': ['window daylight', 'night, range hood lamp only', 'rainy dim day', 'sunset'], 'greenhouse': ['diffuse through plastic', 'hard noon sun', 'night, work lamp', 'rainy dim day'], 'overcast_coast': ['overcast', 'sunny', 'sunset', 'twilight'], 'dry_field': ['sunny, side sun', 'overcast', 'golden hour backlight', 'dusk, blue'], 'school_yard': ['bright overcast', 'dusk, building lights on', 'late afternoon low sun', 'rainy overcast, wet ground'], 'beach_family': ['overcast', 'sunny midday', 'sunset', 'blue hour']}; // 場面ごとの照明条件: [元, 照明違い 1..3]。画像は refs/<名前>.jpg, refs/<名前>_v1..3.jpg、一覧用の縮小版は refs/thumbs/
 const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.append(s); });
@@ -1221,7 +1222,7 @@ function pinRef(it) {
   PIN.it = it; const im = $('#pinRef');
   stage.classList.toggle('pinned', !!it);
   if (it) {
-    it.el.classList.add('pinned'); im.src = it.im.src; im.hidden = false;
+    it.el.classList.add('pinned'); im.src = it.full || it.im.src; im.hidden = false;
     $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + ' — double-click or Esc: back to video';
     if (playerOK && player.getPlayerState() === 1) player.pauseVideo();
   } else { im.hidden = true; im.removeAttribute('src'); }
@@ -1230,15 +1231,17 @@ function pinRef(it) {
 $('#pinRef').addEventListener('dblclick', () => pinRef(null));
 addEventListener('keydown', e => { if (e.key === 'Escape' && PIN.it) pinRef(null); });
 // 1 枚ぶんのタイルを作る。id があれば自分で足した画像 (IndexedDB に保存、× で消せる)
-function refsAdd(src, name, id, first) {
-  const im = new Image(), el = document.createElement('div'); el.className = 'ref'; el.title = name;
-  if (first) $('#refs').prepend(el); else $('#refs').append(el); // 読み込みの完了順ではなく、呼んだ順に並べる
+// box: 同梱の写真は場面ごとに 2x2 の枠 (照明条件の違う 4 枚) に入れる。full: 拡大・固定で使う元の解像度の画像 (src は一覧用の縮小版)
+function refsAdd(src, name, id, first, box, full) {
+  const im = new Image(), el = document.createElement('div'), host = box || $('#refs'); el.className = 'ref'; el.title = name;
+  if (first) host.prepend(el); else host.append(el); // 読み込みの完了順ではなく、呼んだ順に並べる
   im.onerror = () => el.remove();
   im.onload = () => {
-    const w = Math.min(im.naturalWidth, 320), c = document.createElement('canvas'); // 一覧は軽い縮小版で描き、拡大表示のときだけ元の解像度で計算する c.width = w; c.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
+    const w = Math.min(im.naturalWidth, box ? 160 : 320), c = document.createElement('canvas'); // 一覧は軽い縮小版で描き、拡大表示のときだけ元の解像度で計算する
+    c.width = w; c.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
     el.append(c);
-    const it = { c, x, el, id, im, src: x.getImageData(0, 0, c.width, c.height) };
+    const it = { c, x, el, id, im, full, src: x.getImageData(0, 0, c.width, c.height) };
     if (id != null) {
       const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove this image';
       del.addEventListener('click', ev => { ev.stopPropagation(); idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); if (PIN.it === it) pinRef(null); });
@@ -1258,16 +1261,25 @@ function refsAdd(src, name, id, first) {
 }
 function refsLoad() { // 起動時に読む。同梱の写真はすぐ並べ、自分で足した画像は IndexedDB から読めたら先頭に足す (DB が遅い・使えなくても同梱の写真は出る)
   if (REFS.items) return; REFS.items = [];
-  for (const src of REF_FILES) refsAdd(src, src);
+  for (const n of REF_SCENES) { // 場面ごとに 2x2: 左上が元の照明、残りが時間帯・天気・光源の違う 3 枚
+    const box = document.createElement('div'); box.className = 'refq'; $('#refs').append(box);
+    REF_LIGHTS[n].forEach((lb, i) => { const f = n + (i ? '_v' + i : ''); refsAdd('refs/thumbs/' + f + '.jpg' + VER, n + ' — ' + lb, undefined, false, box, 'refs/' + f + '.jpg' + VER); });
+  }
   idb.refs.all().then(a => { for (const r of a.sort((p, q) => p.id - q.id)) if (r.blob) refsAdd(URL.createObjectURL(r.blob), r.name || 'image', r.id, true); }).catch(e => console.warn('IndexedDB refs read failed', e));
 }
+// 拡大・固定用の元の解像度の画像。一覧は縮小版なので、初めてマウスを載せたときに読み、読めたら拡大表示を描き直す
+function refsFull(it) {
+  if (!it.full) return it.im;
+  if (!it.fullIm) { const f = new Image(); it.fullIm = f; f.onload = () => { if (REFS.hover === it) refsZoom(it, true); }; f.src = it.full; }
+  return it.fullIm.complete && it.fullIm.naturalWidth ? it.fullIm : it.im;
+}
 // マウスを載せた写真を大きく見せる (右の列の左隣、動画の上に重ねる。操作は素通し)
-function refsZoom(it) {
+function refsZoom(it, keepRaw) {
   if (it && REFS.noZoom === it) it = null;
-  REFS.hover = it; REFS.hoverRaw = false; const z = $('#refZoom'); z.hidden = !it; if (!it) { REFS.hoverSrc = null; return; }
-  const zc = z.firstElementChild, a = $('#scopes').getBoundingClientRect(), r = it.el.getBoundingClientRect(), zx = zc.getContext('2d', { willReadFrequently: true });
-  zc.width = Math.min(it.im.naturalWidth, 1280); zc.height = Math.max(1, Math.round(zc.width * it.im.naturalHeight / it.im.naturalWidth));
-  zx.drawImage(it.im, 0, 0, zc.width, zc.height); REFS.hoverSrc = zx.getImageData(0, 0, zc.width, zc.height);
+  REFS.hover = it; if (!keepRaw) REFS.hoverRaw = false; const z = $('#refZoom'); z.hidden = !it; if (!it) { REFS.hoverSrc = null; return; }
+  const zc = z.firstElementChild, a = $('#scopes').getBoundingClientRect(), r = it.el.getBoundingClientRect(), zx = zc.getContext('2d', { willReadFrequently: true }), fi = refsFull(it);
+  zc.width = Math.min(fi.naturalWidth, 1280); zc.height = Math.max(1, Math.round(zc.width * fi.naturalHeight / fi.naturalWidth));
+  zx.drawImage(fi, 0, 0, zc.width, zc.height); REFS.hoverSrc = zx.getImageData(0, 0, zc.width, zc.height);
   const side = a.left > 420, maxW = side ? Math.max(360, a.left - $('#viewCol').getBoundingClientRect().left - 16) : innerWidth - 16, /* 広い画面では動画の列に収め、左の操作パネルを隠さない */ w = Math.min(maxW, zc.width, (innerHeight - 48) * zc.width / zc.height), h = w * zc.height / zc.width + 24;
   z.style.width = w + 'px';
   z.style.left = (side ? a.left - w - 12 : (innerWidth - w) / 2) + 'px';

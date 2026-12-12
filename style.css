@@ -118,6 +118,7 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 #refsCol > .phead { position: sticky; top: 0; z-index: 2; background: var(--panel); padding-bottom: 4px; }
 #refs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 #refs canvas { width: 100%; height: auto; display: block; background: #000; }
+.refq { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; } /* 1 場面の照明違い 4 枚 (左上が元の照明) */
 .ref { position: relative; }
 .ref:hover { outline: 1px solid var(--acc); }
 .ref button { position: absolute; top: 2px; right: 2px; display: none; padding: 0 5px; font-size: 12px; line-height: 16px; background: #000c; border-color: #555; }
