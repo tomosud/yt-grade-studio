@@ -46,6 +46,11 @@ h1 span { color: var(--tx); font-weight: 400; }
 #recentPop .rrow img { width: 100%; height: 100%; object-fit: cover; display: block; }
 #recentPop .rrow i small { position: absolute; right: 1px; bottom: 1px; background: #000c; font-size: 9px; font-style: normal; padding: 0 2px; border-radius: 2px; }
 #recentPop .rrow span { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+#recentPop .rrow.slim { padding: 1px 4px; }
+#recentPop .rrow.slim i { flex-basis: 40px; height: 22px; }
+#recentPop .rrow.slim i small { display: none; }
+#recentPop .rrow.slim span { -webkit-line-clamp: 1; font-size: 12px; }
+#recentPop .rrow.slim::after { content: attr(data-len); color: var(--dim); font-size: 11px; font-variant-numeric: tabular-nums; }
 #recentPop .rrow .x { flex: 0 0 auto; padding: 0 6px; background: none; border-color: transparent; color: var(--dim); visibility: hidden; }
 #recentPop .rrow:hover .x { visibility: visible; }
 #recentPop .rrow .x:hover { color: var(--tx); border-color: var(--line); }

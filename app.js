@@ -996,6 +996,11 @@ window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(0); attac
 const REELS = [
   { id: 'JvvNQRHczp8', title: 'Cinematic Color Grades: Reference Reel', len: '11:10' },
   { id: 'fLV68MUtQQo', title: 'Everyday Cinematic Looks: Reference Reel of Common Grades', len: '16:53' },
+  // 全部入りの長尺 (約 3 時間・無音)。一覧では "Full collection" の見出しの下に、短い名前 (short) の 1 行で詰めて出す
+  { id: 'QgLiP4N8eyU', title: 'Cinematic Color Grades: Reference Reel Sorted by Hue', short: 'Sorted by hue', len: '2:56:31', full: true },
+  { id: 'ifHlbZCW2vM', title: 'Cinematic Color Grades: Reference Reel Sorted by Brightness', short: 'Sorted by brightness', len: '2:56:31', full: true },
+  { id: 'GocnrJFA4gs', title: 'Cinematic Color Grades: Reference Reel Sorted by Look Type', short: 'Sorted by look type', len: '2:56:31', full: true },
+  { id: 'wZm0GOJwWKs', title: 'Cinematic Color Grades: Reference Reel from Common to Distinctive Looks', short: 'From common to distinctive', len: '2:56:31', full: true },
 ].filter(r => /^[\w-]{11}$/.test(r.id));
 const isReel = id => REELS.some(r => r.id === id);
 const RECENT_MAX = 12;
@@ -1005,7 +1010,7 @@ function recentRow(r, del) { // 1 行: サムネイル・題名 (・×)
   const b = document.createElement('div'); b.className = 'rrow' + (video && !video.local && video.id === r.id ? ' cur' : ''); b.title = (r.title || 'youtu.be/' + r.id) + (r.len ? ' (' + r.len + ')' : '') + ' — click to load in this tab';
   const im = new Image(); im.loading = 'lazy'; im.alt = ''; im.src = thumb(r.id); im.onerror = () => { im.style.visibility = 'hidden'; }; im.onload = () => { if (im.naturalWidth <= 120) im.style.visibility = 'hidden'; }; // 読めなければ枠だけ (無い動画は 120×90 の灰色の画像が返る)
   const i = document.createElement('i'); i.append(im); if (r.len) { const l = document.createElement('small'); l.textContent = r.len; i.append(l); }
-  const t = document.createElement('span'); t.textContent = r.title || 'youtu.be/' + r.id; b.append(i, t);
+  const t = document.createElement('span'); t.textContent = r.short || r.title || 'youtu.be/' + r.id; b.append(i, t); if (r.full) { b.classList.add('slim'); b.dataset.len = r.len || ''; }
   b.addEventListener('click', () => { recentShow(false); loadVideo({ id: r.id, start: 0 }); saveHash(); saveSession(); });
   if (del) { const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.title = 'Remove from the history'; x.addEventListener('click', e => { e.stopPropagation(); del(); }); b.append(x); }
   return b;
@@ -1014,7 +1019,9 @@ function renderRecent() {
   const hist = recent.filter(r => !isReel(r.id)), pop = $('#recentPop'), h = (txt, tip) => { const e = document.createElement('div'); e.className = 'rhead'; e.title = tip; e.textContent = txt; return e; };
   $('#recent').textContent = `Recent (${hist.length}) ▾`;
   const parts = [];
-  if (REELS.length) parts.push(h('Reference reels', 'Reference videos of graded shots: always listed here, not part of the history'), ...REELS.map(r => recentRow(r)));
+  const best = REELS.filter(r => !r.full), full = REELS.filter(r => r.full); // サムネイルは開くたびに作り直すので、YouTube 側でまだ無くても後で出る
+  if (best.length) parts.push(h('Reference reels', 'Reference videos of graded shots: always listed here, not part of the history'), ...best.map(r => recentRow(r)));
+  if (full.length) parts.push(h('Full collection', 'Every shot of the collection (about 3 hours each, silent), in different orders: always listed here, not part of the history'), ...full.map(r => recentRow(r)));
   parts.push(h('Recent', `Videos you loaded, newest first (last ${RECENT_MAX}, stored in this browser). × removes one`));
   if (hist.length) for (const r of hist) parts.push(recentRow(r, () => recentDel(r.id)));
   else { const e = document.createElement('div'); e.className = 'rnone'; e.textContent = 'No videos yet'; parts.push(e); }
@@ -1137,8 +1144,8 @@ $('#stepF').addEventListener('click', () => stepFrame(1));
 $('#playBtn').addEventListener('click', togglePlay);
 setInterval(() => {
   const t = curTime(); if (t == null) return;
-  const fps = +$('#fps').value, m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.floor((t % 1) * fps + 1e-6);
-  $('#tc').textContent = `${m}:${String(s).padStart(2, '0')}.${String(f).padStart(2, '0')}` + (isLocal() && Number.isFinite(lv.duration) ? ' / ' + fmtT(lv.duration, fps) : '');
+  const fps = +$('#fps').value;
+  $('#tc').textContent = fmtT(t, fps) + (isLocal() && Number.isFinite(lv.duration) ? ' / ' + fmtT(lv.duration, fps) : '');
 }, 200);
 /* ---------- ローカルの動画のシークバーとサムネイル ----------
  * 参考: RamPlayer_web のタイムライン。帯を幅に応じた枠 (20〜30 個、4K 級は 10〜16 個) に分け、各枠の真ん中の時刻のコマを 96x54 で作って
@@ -1147,7 +1154,10 @@ setInterval(() => {
  * RamPlayer_web は Mediabunny (WebCodecs) で復号するが、ここは依存を増やさないため、見えない別の <video> を動かして canvas に描く */
 const SEEK = { cv: $('#seek'), drag: false, url: '', dur: 0, tv: null, thumbs: new Map(), hov: null, hovT: -1, gen: 0, busy: false, prev: null, want: -1 };
 const SEEK_TW = 96, SEEK_TH = 54, SEEK_HOV_MAX = 40;
-const fmtT = (t, fps) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.floor((t % 1) * fps + 1e-6); return `${m}:${String(s).padStart(2, '0')}.${String(f).padStart(2, '0')}`; };
+function fmtT(t, fps) { // M:SS.ff、1 時間を超えたら H:MM:SS.ff (長尺の参照リールは約 3 時間)
+  t = Math.max(0, t || 0); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = Math.floor(t % 60), f = Math.floor((t % 1) * fps + 1e-6), p = v => String(v).padStart(2, '0');
+  return (h ? `${h}:${p(m)}` : `${m}`) + `:${p(s)}.${p(f)}`;
+}
 function seekSlots() {
   const w = SEEK.cv.clientWidth || 1, px = (lv.videoWidth || 0) * (lv.videoHeight || 0);
   return px >= 8e6 ? Math.max(10, Math.min(16, Math.floor(w / 72))) : px >= 3.5e6 ? Math.max(14, Math.min(22, Math.floor(w / 56))) : Math.max(20, Math.min(30, Math.floor(w / 44)));
