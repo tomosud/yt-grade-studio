@@ -35,7 +35,7 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
 // 全体の強さ state.dgAmt (① の DE-GRADE AMOUNT) を ① と Grade タブの逆グレード (neutral / gnt) の両方に掛ける。noWb (WB を測るとき) は強さ 1 で
 const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 1) : 1; };
 const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
-const neutralParams = () => (state.neutral && state.neutral.on && !neutralForeign()) ? neutralEff(state.neutral) : null;
+const neutralParams = () => (state.neutral && !neutralForeign()) ? neutralEff(state.neutral) : null;
 // Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
 function grSource() {
   if (!video) return null;
@@ -62,7 +62,7 @@ const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げる�
 };
 
 let state = DEF();
-let bypass = false, split = false, splitPos = 0.5, splitY = 0.75, splitAng = 0; // 比較の境界: ノブの位置 (動画の枠に対する割合) と線の角度 (度。0 = 縦。法線の向きの側が処理後)
+let bypass = false, split = true, splitPos = 0.5, splitY = 0.75, splitAng = 0; // 比較の境界: ノブの位置 (動画の枠に対する割合) と線の角度 (度。0 = 縦。法線の向きの側が処理後)
 const PIN = { it: null }; // Grade タブで動画の場所に固定した参照写真 (下の pinRef)
 let rawView = false; // フレームを取り込む間だけ true: フィルタも重ね描きも外して元の映像を出す
 let video = null; // {id, start}。今プレイヤーに出ている動画
@@ -81,10 +81,10 @@ const vidNeutral = () => PIN.it ? null : curTab() === 'grade' ? grNeutral() : ne
 let splitA = 'dg';
 /* Split はタブごとに別々に持つ (オン/オフ・ノブの位置・線の角度)。上の変数は今いるタブの値。タブを替えるとき SPL に預けて、行き先の値を戻す */
 const SPL = { dg: null, grade: null };
-const splDef = () => ({ on: false, x: 0.5, y: 0.75, a: 0 });
+const splDef = () => ({ on: true, x: 0.5, y: 0.75, a: 0 });
 const splGet = () => ({ on: split, x: splitPos, y: splitY, a: splitAng });
-const splParse = o => { const d = splDef(), num = v => typeof v === 'number' && Number.isFinite(v); if (!o || typeof o !== 'object') return d; return { on: !!o.on, x: num(o.x) ? clamp01(o.x) : d.x, y: num(o.y) ? clamp01(o.y) : d.y, a: num(o.a) ? clamp(o.a, -180, 180) : d.a }; };
-function splSet(o) { o = splParse(o); split = o.on; splitPos = o.x; splitY = o.y; splitAng = o.a; $('#split').checked = split; $('#splitPos').value = splitPos; }
+const splParse = o => { const d = splDef(), num = v => typeof v === 'number' && Number.isFinite(v); if (!o || typeof o !== 'object') return d; return { on: true, x: num(o.x) ? clamp01(o.x) : d.x, y: num(o.y) ? clamp01(o.y) : d.y, a: num(o.a) ? clamp(o.a, -180, 180) : d.a }; };
+function splSet(o) { o = splParse(o); split = o.on; splitPos = o.x; splitY = o.y; splitAng = o.a; $('#splitPos').value = splitPos; }
 const splitADg = () => splitA === 'dg' && curTab() === 'grade' && !!vidNeutral();
 const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
 
@@ -224,7 +224,7 @@ function buildFilter(splitInFilter, onlyDg) {
     else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
   }
   if (GR && !curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
-  if (split && splitInFilter) { // 境界の片側 (処理後) だけを残す。斜めの境界のため、多角形を描いた画像をマスクにする
+  if (splitInFilter) { // 境界の片側 (処理後) だけを残す。斜めの境界のため、多角形を描いた画像をマスクにする
     const w = stage.clientWidth, hgt = stage.clientHeight, poly = splitPoly(w, hgt).map(q => q.map(v => v.toFixed(1)).join(',')).join(' ');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}"><polygon points="${poly}" fill="#fff"/></svg>`;
     const f = add('feImage', `x="0" y="0" width="${w}" height="${hgt}" preserveAspectRatio="none" href="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}"`);
@@ -251,19 +251,19 @@ function render() {
     gradeOv.style.backdropFilter = ref;
     const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight); // 斜めの境界: 処理後の側だけを切り抜く (割合で持つので Theater / Fullscreen でもずれない)
     const poly = sg => `polygon(${splitPoly(W, H, sg).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})`;
-    gradeOv.style.clipPath = split && !off ? poly(1) : '';
+    gradeOv.style.clipPath = !off ? poly(1) : '';
     // Split の元の側を De-graded にするとき: もう 1 枚の重ねレイヤーで、元の側にだけ逆グレードの段を掛ける
-    const aDg = split && !off && splitADg(), fa = filtersA[flip]; fa.innerHTML = aDg ? buildFilter(false, true) : ''; filtersA[flip ^ 1].innerHTML = '';
+    const aDg = !off && splitADg(), fa = filtersA[flip]; fa.innerHTML = aDg ? buildFilter(false, true) : ''; filtersA[flip ^ 1].innerHTML = '';
     gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
   } else { for (const e of ytEls) e.style.filter = ref; lv.style.filter = $('#pinRef').style.filter = ref; }
   filters[flip ^ 1].innerHTML = '';
   { const cv = $('#pinCv'); if (!cv.hidden) { // De-grade タブの固定した参照画像: 処理後 (ルックを掛けた絵) を、Split なら処理後の側だけ出す
     const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight);
-    cv.style.visibility = off ? 'hidden' : ''; cv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H, 1).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : ''; } }
-  pinHints(); splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
+    cv.style.visibility = off ? 'hidden' : ''; cv.style.clipPath = !off ? `polygon(${splitPoly(W, H, 1).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : ''; } }
+  pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
-new ResizeObserver(() => { if (split) update(); }).observe(stage);
+new ResizeObserver(() => update()).observe(stage);
 /* ---------- 比較 (Split) の境界: ノブ = 移動、線 = ノブを中心に回転 (Fusion の A/B ワイプと同じ操作) ---------- */
 // 処理後の側の多角形 (w x h px の枠を、ノブを通る線で切った片側)。法線 (cos, sin) の向きの側が処理後 (角度 0 = 縦の線で右側)
 function splitPoly(w, h, sg = 1) { // sg = -1: 反対側 (元の側)
@@ -1298,8 +1298,7 @@ function resetUI() {
 }
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
-$('#split').addEventListener('change', e => { split = e.target.checked; if (split) swLoud(2500); update(); });
-$('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (!split) { split = $('#split').checked = true; } update(); });
+$('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; update(); });
 /* ヘッダーの Reset: 確認してから、グレードの設定だけを既定に戻す。Esc・外側のクリック = やめる、Enter = 実行、既定のフォーカスは Cancel */
 {
   const pop = $('#resetAsk'), btn = $('#reset');
@@ -2043,7 +2042,6 @@ function lutDraw(cv, fn) { cv._fn = fn; (cv._hover ? lutSlices : lutViz)(cv, fn)
 for (const id of ['#lutLook', '#lutInv', '#lutGrade']) { const cv = $(id); cv.addEventListener('pointerenter', () => { cv._hover = true; lutDraw(cv, cv._fn); }); cv.addEventListener('pointerleave', () => { cv._hover = false; lutDraw(cv, cv._fn); }); }
 function dgSync() { // パネルを state.neutral に合わせる
   const nt = state.neutral, has = !!(nt && nt.p), np = has ? neutralEff(nt) : null;
-  $('#dgOn').checked = has && nt.on; $('#dgOn').disabled = !has;
   if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
   for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
   $('#dgWbS').disabled = $('#dgWb').value === 'off';
@@ -2081,7 +2079,6 @@ function dgEffect(tab) {
   if (!nt) return tab === 'dg' && domTC ? { off: [{ why: 'Tone and Color are 0 (the next analysis will not de-grade)', ...fixTC }], weak: [] } : null;
   const off = [], weak = [], f = v => v.toFixed(2), tone = nt.tone ?? 1, color = nt.color ?? 1, wb = !!(nt.wb && nt.wb !== 'off' && nt.wbGain), k = dgAmtK();
   if (bypass) off.push({ why: 'Bypass is on (B)', fix: 'Turn Bypass off', act: () => setBypass(false) });
-  if (tab === 'dg' && !nt.on) off.push({ why: 'Apply to the video is off', fix: 'Turn it on', act: () => { nt.on = true; dgSync(); update(); saveHash(); saveSession(); } });
   if (k === 0) off.push({ why: 'DE-GRADE AMOUNT is 0', fix: 'Set DE-GRADE AMOUNT to 1.00', act: () => { state.dgAmt = 1; syncUI(); update(); saveHash(); saveSession(); } });
   if (tone === 0 && color === 0 && !wb) off.push({ why: 'Tone and Color are 0', ...fixTC });
   if (!off.length) {
@@ -2247,7 +2244,6 @@ $('#dgFile').addEventListener('change', async e => { // 動画の代わりに静
 });
 $('#dgClear').addEventListener('click', () => { DG.frames = []; state.neutral = null; DG.fromImg = false; dgSync(); dgAutoUI(); update(); });
 $('#dgMethod').addEventListener('change', () => { if (DG.frames.length && !DG.busy) { DG.busy = true; dgEstimate().catch(e => { console.error(e); toast('De-grade failed'); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); }).finally(() => { DG.busy = false; }); } });
-$('#dgOn').addEventListener('change', e => { if (state.neutral) { state.neutral.on = e.target.checked; update(); } });
 for (const [id, key] of [['dgTone', 'tone'], ['dgColor', 'color'], ['dgWbS', 'wbS'], ['dgWb', 'wb']]) {
   $('#' + id).addEventListener(id === 'dgWb' ? 'change' : 'input', e => {
     const nt = state.neutral; if (!nt) return dgSync();
@@ -2475,7 +2471,7 @@ function flowDraw() {
   const on = state.dgFirst && !PIN.it, has = !!vidNeutral(), G = { orig: '#777', grade: '#777', ...TT.grad }, aDg = splitADg();
   const chip = (cls, dot, name, tip, mark) => `<span class="chip ${cls}${mark ? ' cmp' : ''}" title="${tip}">${dot ? `<i class="ldot" style="background:${dot}"></i>` : ''}${name}${mark ? '<em>Split</em>' : ''}</span>`;
   const pickTip = has ? ' Click: compare the grade against this picture in Split.' : '';
-  const parts = [chip('orig' + (has ? ' sel' : ''), G.orig, PIN.it ? 'Pinned image' : 'Original', (PIN.it ? 'The pinned reference image (neutral material).' : 'The video as it is.') + pickTip, split && !aDg)];
+  const parts = [chip('orig' + (has ? ' sel' : ''), G.orig, PIN.it ? 'Pinned image' : 'Original', (PIN.it ? 'The pinned reference image (neutral material).' : 'The video as it is.') + pickTip, !aDg)];
   if (on) parts.push(chip(has ? 'dg sel' : 'dg waiting', has ? G.dg : '', has ? 'De-grade' : 'De-grade (waiting)', has ? 'De-grade: removes the look of the video (same color as the de-grade LUT). The grade starts from this picture.' + pickTip + ' Turn off: the button above.' : 'De-grade: no estimate yet — the video is shown as it is until it is estimated.', split && aDg));
   else if (!PIN.it && video) parts.push(chip('dg off', '', 'De-grade off', 'De-grade first is off. Click: turn on'));
   parts.push(chip('', G.grade, 'Grade', 'The wheels, white balance and curves (the color in the ② Grade tab)'));
@@ -2485,7 +2481,6 @@ $('#grFlow').addEventListener('click', e => { // Original / De-grade のチッ�
   const c = e.target.closest('.chip'); if (!c) return;
   if (c.classList.contains('off')) return $('#grAutoBtn').click();
   if (!c.classList.contains('sel')) return;
-  if (!split) { split = true; $('#split').checked = true; swLoud(2500); }
   setSplitA(c.classList.contains('dg') ? 'dg' : 'orig'); flowDraw(); update();
 });
 function grUI() {

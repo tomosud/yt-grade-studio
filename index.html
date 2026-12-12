@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612130100">
+<link rel="stylesheet" href="style.css?v=202612130116">
 </head>
 <body class="tab-dg">
 <header>
@@ -22,7 +22,7 @@
     <input type="file" id="vfile" accept="video/*,.mkv,.mov" hidden>
   </form>
   <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
-  <label class="chk" title="Compare the original and the processed picture: labels by the line say which side is which. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways."><input type="checkbox" id="split">Split
+  <label class="chk" title="Compare the original and the processed picture: labels by the line say which side is which. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways (all the way to an edge: one side on the whole picture).">Split
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
   <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
   <button id="fs">Fullscreen</button>
@@ -119,9 +119,6 @@
         <select id="dgWb"><option value="off">Off</option><option value="gray" selected>Gray world</option><option value="shades">Shades of gray</option><option value="white">White patch</option></select>
         <label for="dgWbS">WB strength</label>
         <input type="range" id="dgWbS" min="0" max="1" step="0.01" value="1"><output id="dgWbSOut">1.00</output>
-      </div>
-      <div class="dgrow">
-        <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the wheels and curves are applied in the Grade tab on top of it (when “De-grade the video first” is on there)."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
       <p id="dgNone" hidden></p>
@@ -243,8 +240,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612130100"></script>
-<script src="uegrade.js?v=202612130100"></script>
-<script src="app.js?v=202612130100"></script>
+<script src="colorlab.js?v=202612130116"></script>
+<script src="uegrade.js?v=202612130116"></script>
+<script src="app.js?v=202612130116"></script>
 </body>
 </html>
