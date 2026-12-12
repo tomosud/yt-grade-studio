@@ -58,6 +58,7 @@ const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げる�
 
 let state = DEF();
 let bypass = false, split = false, splitPos = 0.5, grainSeed = 1;
+const PIN = { it: null }; // Grade タブで動画の場所に固定した参照写真 (下の pinRef)
 let rawView = false; // フレームを取り込む間だけ true: フィルタも重ね描きも外して元の映像を出す
 let video = null; // {id, start}。今プレイヤーに出ている動画
 // タブごとの動画。null のタブは、もう一方のタブの動画をそのまま見せる (= 同じ動画)
@@ -130,7 +131,7 @@ function buildFilter(splitInFilter) {
 
   // Chromium は feComponentTransfer の表の出力を 8bit に切り捨てるので、半階調ぶん足して四捨五入にする (CPU 側の計算 = LUT 書き出しと合わせるため。実測で確認)
   const HALF = 0.5 / 255, up = t => t.split(' ').map(v => Math.min(1, +v + HALF).toFixed(4)).join(' ');
-  const np = neutralParams();
+  const np = PIN.it ? null : neutralParams(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない
   if (np) { // 逆グレード: カーブ → 行列 → カーブ。ユーザーのグレードはこの後に掛かる
     const tv = k => k.map(v => Math.min(1, +v + HALF).toFixed(4)).join(' '), tf = c => ['R', 'G', 'B'].map((n, i) => `<feFunc${n} type="table" tableValues="${tv(c[i])}"/>`).join('');
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c1));
@@ -187,7 +188,7 @@ function render() {
     // 上に重ねた透明レイヤーの backdrop-filter として掛ける
     gradeOv.style.backdropFilter = ref;
     gradeOv.style.left = split && !off ? splitPos * 100 + '%' : '0';
-  } else yt.style.filter = ref;
+  } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
   const inner = Math.round((1 - S.vigSize) * 70);
   $('#vig').style.background = (!off && S.vig > 0 && curTab() === 'grade')
@@ -249,9 +250,9 @@ function wheelSet(k, a, x, y) { // 円盤の位置 → RGB (W はそのまま)
   if (k === 'off') { const v = vecRGB(x, y); for (let i = 0; i < 3; i++) a[i] = +(v[i] * OFFK).toFixed(4); return; }
   const r = Math.min(1, Math.hypot(x, y)), h = ((Math.atan2(y, x) / TAU) % 1 + 1) % 1, v = hsv1(h, r * r); for (let i = 0; i < 3; i++) a[i] = +v[i].toFixed(4);
 }
-const wheelBg = off => {
-  const c = document.createElement('canvas'); c.width = c.height = WR * 4;
-  const x = c.getContext('2d'), im = x.createImageData(c.width, c.height), R = WR * 2;
+const wheelBg = (size = WR * 4) => { // 円盤の背景。size = canvas の画素数 (拡大表示用に大きいものも作る)
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const x = c.getContext('2d'), im = x.createImageData(c.width, c.height), R = size / 2;
   for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
     const dx = (px - R) / R, dy = (py - R) / R, r = Math.hypot(dx, dy), i = (py * c.width + px) * 4;
     if (r > 1) continue;
@@ -262,7 +263,64 @@ const wheelBg = off => {
   x.putImageData(im, 0, 0); return c;
 };
 const wheelBgImg = wheelBg();
+// 円盤と今の値の点を描く。大きさは canvas の画素数に合わせる (小さいホイールと拡大表示で共通)
+function wheelPaint(g, cv, bg, k, a) {
+  const R = cv.width / 2, s = cv.width / (WR * 4), p = wheelPos(k, a), d = Math.hypot(p[0], p[1]), q = d > 1 ? [p[0] / d, p[1] / d] : p;
+  g.clearRect(0, 0, cv.width, cv.height); g.drawImage(bg, 0, 0, cv.width, cv.height);
+  g.strokeStyle = '#fff3'; g.lineWidth = s; g.beginPath(); g.moveTo(R, 14 * s); g.lineTo(R, cv.height - 14 * s); g.moveTo(14 * s, R); g.lineTo(cv.width - 14 * s, R); g.stroke();
+  g.strokeStyle = '#fff'; g.lineWidth = 3 * Math.min(s, 1.6); g.beginPath(); g.arc(R + q[0] * R * 0.86, R + q[1] * R * 0.86, 9 * Math.min(s, 1.6), 0, TAU); g.stroke();
+  g.fillStyle = '#000a'; g.fill();
+}
+// ポインタの位置 → 円盤の値。表示上の大きさ (getBoundingClientRect) で割るので、拡大しても位置と値がずれない
+function wheelXY(cv, k, a, e) {
+  const r = cv.getBoundingClientRect();
+  let x = ((e.clientX - r.left) / r.width * 2 - 1) / 0.86, y = ((e.clientY - r.top) / r.height * 2 - 1) / 0.86;
+  const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
+  wheelSet(k, a, x, y);
+}
 const wheelDraw = {};
+/* 拡大表示: 小さいホイールにマウスを載せて少し (220ms) 止めると、そのホイール 1 個を約 300px で重ねて出す。
+ * 点の位置は小さいホイールと同じ所に来るよう、拡大した円盤の中心を小さいホイールの中心に合わせる (画面の端では内側に寄せる)。
+ * パネルの外へ出ると閉じる (ドラッグ中は閉じない)。Esc でも閉じる。タッチ (ホバーが無い) では出さない */
+const WB = { el: null, cv: null, g: null, bg: null, rec: null, timer: 0, drag: false };
+function wbBuild() {
+  const el = document.createElement('div'); el.id = 'wheelBig'; el.hidden = true;
+  el.innerHTML = '<div class="wbhead"><b></b><small>double-click: reset · move away: close</small></div><canvas></canvas><div class="wbvals"></div><label class="wbw"><span>W</span><input type="range"><output></output></label>';
+  document.body.append(el);
+  const cv = el.querySelector('canvas'), px = Math.round(300 * Math.min(2, devicePixelRatio || 1)); cv.width = cv.height = px;
+  Object.assign(WB, { el, cv, g: cv.getContext('2d'), bg: wheelBg(px) });
+  const m = el.querySelector('input'), val = () => WB.rec.val(), redraw = () => { WB.rec.draw(); update(); };
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); WB.drag = true; wheelXY(cv, WB.rec.k, val(), e); redraw(); });
+  cv.addEventListener('pointermove', e => { if (cv.hasPointerCapture(e.pointerId)) { wheelXY(cv, WB.rec.k, val(), e); redraw(); } else if (WB.drag && !e.buttons) WB.drag = false; });
+  cv.addEventListener('lostpointercapture', () => { WB.drag = false; if (!el.matches(':hover')) wbClose(); }); // 離したときに外にいれば閉じる
+  cv.addEventListener('dblclick', () => { const a = val(); a[0] = a[1] = a[2] = WB.rec.off ? 0 : 1; redraw(); });
+  m.addEventListener('input', () => { val()[3] = +m.value; redraw(); });
+  m.addEventListener('dblclick', () => { val()[3] = WB.rec.off ? 0 : 1; redraw(); });
+  el.addEventListener('pointerleave', () => { if (!WB.drag) wbClose(); });
+}
+function wbDraw() {
+  const r = WB.rec, a = r.val(), m = WB.el.querySelector('input');
+  wheelPaint(WB.g, WB.cv, WB.bg, r.k, a);
+  WB.el.querySelector('.wbvals').textContent = `R ${a[0].toFixed(3)}   G ${a[1].toFixed(3)}   B ${a[2].toFixed(3)}`;
+  m.value = a[3]; WB.el.querySelector('output').textContent = a[3].toFixed(2);
+}
+function wbOpen(rec) {
+  if (!WB.el) wbBuild();
+  const el = WB.el, m = el.querySelector('input');
+  WB.rec = rec; m.min = rec.off ? -1 : 0; m.max = rec.off ? 1 : 2; m.step = 0.005;
+  el.querySelector('.wbhead b').textContent = `${rec.rname} · ${rec.label}`; el.title = rec.uname;
+  wbDraw(); el.hidden = false;
+  const s = rec.cv.getBoundingClientRect(), p = el.getBoundingClientRect(), c = WB.cv.getBoundingClientRect();
+  const left = s.left + s.width / 2 - (c.left - p.left) - c.width / 2, top = s.top + s.height / 2 - (c.top - p.top) - c.height / 2;
+  el.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, left)) + 'px';
+  el.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, top)) + 'px';
+}
+function wbClose() { clearTimeout(WB.timer); if (WB.el && !WB.drag) { WB.el.hidden = true; WB.rec = null; } }
+addEventListener('keydown', e => { if (e.key === 'Escape') { WB.drag = false; wbClose(); } });
+// 離したのが YouTube のプレイヤーの上 (別のフレーム) だと pointerup が届かないことがあるので、フォーカスが移ったときと外を押したときにも閉じる
+addEventListener('blur', () => { WB.drag = false; wbClose(); });
+addEventListener('pointerdown', e => { if (WB.el && !WB.el.hidden && !WB.el.contains(e.target)) { WB.drag = false; wbClose(); } }, true);
+$('#wheelsCol').addEventListener('scroll', () => wbClose());
 for (const [rk, rname] of REGIONS) {
  const sec = document.createElement('div'), head = document.createElement('div'), grid = document.createElement('div');
  sec.className = 'reg'; head.className = 'reghead'; grid.className = 'reggrid';
@@ -275,25 +333,22 @@ for (const [rk, rname] of REGIONS) {
   const cap = document.createElement('span');
   box.append(cv, m, cap); grid.append(box);
   const g = cv.getContext('2d'), val = () => state.ue[rk][k], uname = 'Color' + UEG.UNAME[k] + UEG.RNAME[rk];
-  const draw = () => {
-    const a = val(), R = WR * 2, p = wheelPos(k, a), d = Math.hypot(p[0], p[1]), q = d > 1 ? [p[0] / d, p[1] / d] : p;
-    g.clearRect(0, 0, cv.width, cv.height); g.drawImage(wheelBgImg, 0, 0);
-    g.strokeStyle = '#fff3'; g.lineWidth = 1; g.beginPath(); g.moveTo(R, 14); g.lineTo(R, cv.height - 14); g.moveTo(14, R); g.lineTo(cv.width - 14, R); g.stroke();
-    g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(R + q[0] * R * 0.86, R + q[1] * R * 0.86, 9, 0, TAU); g.stroke();
-    g.fillStyle = '#000a'; g.fill();
+  const rec = { rk, k, off, label, rname, uname, cv, val };
+  const draw = rec.draw = () => {
+    const a = val();
+    wheelPaint(g, cv, wheelBgImg, k, a);
     m.value = a[3]; cap.textContent = `${label} ${a[3].toFixed(2)}`;
-    box.title = `${uname}  R ${a[0].toFixed(3)}  G ${a[1].toFixed(3)}  B ${a[2].toFixed(3)}  W ${a[3].toFixed(3)}\nDisc: color (double-click to reset). Slider: W (double-click to reset).`;
+    box.title = `${uname}  R ${a[0].toFixed(3)}  G ${a[1].toFixed(3)}  B ${a[2].toFixed(3)}  W ${a[3].toFixed(3)}\nDisc: color (double-click to reset). Slider: W (double-click to reset). Hold the mouse still on the disc to enlarge it.`;
+    if (WB.rec === rec) wbDraw();
   };
   wheelDraw[rk + k] = draw;
-  const setXY = e => {
-    const r = cv.getBoundingClientRect();
-    let x = ((e.clientX - r.left) / r.width * 2 - 1) / 0.86, y = ((e.clientY - r.top) / r.height * 2 - 1) / 0.86;
-    const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
-    wheelSet(k, val(), x, y); draw(); update();
-  };
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); setXY(e); });
+  const setXY = e => { wheelXY(cv, k, val(), e); draw(); update(); };
+  cv.addEventListener('pointerdown', e => { clearTimeout(WB.timer); cv.setPointerCapture(e.pointerId); setXY(e); });
   cv.addEventListener('pointermove', e => { if (cv.hasPointerCapture(e.pointerId)) setXY(e); });
   cv.addEventListener('dblclick', () => { const a = val(); a[0] = a[1] = a[2] = off ? 0 : 1; draw(); update(); });
+  // マウスを載せて少し止めたら拡大。通り過ぎるだけなら出さない
+  cv.addEventListener('pointerenter', e => { if (e.pointerType !== 'mouse' || e.buttons) return; clearTimeout(WB.timer); WB.timer = setTimeout(() => wbOpen(rec), 220); });
+  cv.addEventListener('pointerleave', () => clearTimeout(WB.timer));
   m.addEventListener('input', () => { val()[3] = +m.value; draw(); update(); });
   m.addEventListener('dblclick', () => { val()[3] = off ? 0 : 1; draw(); update(); });
  }
@@ -527,6 +582,7 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
     if (curTab() === 'grade' && !tabVid.dg && prev && prev.id !== v.id) tabVid.dg = prev;
     if (curTab() === 'dg' && tabVid.grade && prev && tabVid.grade.id === prev.id) tabVid.grade = null;
   }
+  if (PIN.it) pinRef(null);
   video = v; tabVid[curTab()] = v; stepT = null; pushRecent(v.id);
   $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
   if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
@@ -1103,6 +1159,23 @@ for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCu
 
 /* ---------- 参照写真: 標準的な露出・ホワイトバランスの写真にルック LUT を掛けて、取り出したルックを見て確かめる ---------- */
 const REFS = { items: null, raw: false, timer: 0, hover: null };
+/* Grade タブ: 参照写真をクリックすると、動画の場所にその写真を固定して表示する。動画と同じ SVG フィルタ (ホイール・カーブ・エフェクト) が掛かる
+ * 別の写真をクリック = 切り替え、固定した写真か同じサムネイルをダブルクリック / Esc = 動画に戻る。De-grade タブへ移ると外す */
+function pinRef(it) {
+  if (it && curTab() !== 'grade') it = null;
+  if (PIN.it === it) return;
+  if (PIN.it) PIN.it.el.classList.remove('pinned');
+  PIN.it = it; const im = $('#pinRef');
+  stage.classList.toggle('pinned', !!it);
+  if (it) {
+    it.el.classList.add('pinned'); im.src = it.im.src; im.hidden = false;
+    $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + ' — double-click or Esc: back to video';
+    if (playerOK && player.getPlayerState() === 1) player.pauseVideo();
+  } else { im.hidden = true; im.removeAttribute('src'); }
+  update();
+}
+$('#pinRef').addEventListener('dblclick', () => pinRef(null));
+addEventListener('keydown', e => { if (e.key === 'Escape' && PIN.it) pinRef(null); });
 // 1 枚ぶんのタイルを作る。id があれば自分で足した画像 (IndexedDB に保存、× で消せる)
 function refsAdd(src, name, id, first) {
   const im = new Image(), el = document.createElement('div'); el.className = 'ref'; el.title = name;
@@ -1115,13 +1188,16 @@ function refsAdd(src, name, id, first) {
     const it = { c, x, el, id, im, src: x.getImageData(0, 0, c.width, c.height) };
     if (id != null) {
       const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove this image';
-      del.addEventListener('click', ev => { ev.stopPropagation(); idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); });
+      del.addEventListener('click', ev => { ev.stopPropagation(); idb.refs.del(id).catch(e => console.warn('IndexedDB refs delete failed', e)); el.remove(); REFS.items = REFS.items.filter(q => q !== it); if (REFS.hover === it) refsZoom(null); if (PIN.it === it) pinRef(null); });
       el.append(del);
     }
     // 押している間だけ、拡大表示を無加工 (LUT なし) にする
-    el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; if (REFS.hover !== it) refsZoom(it); REFS.hoverRaw = true; refsZoomPaint(); });
+    el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; REFS.downAt = performance.now(); if (REFS.hover !== it) refsZoom(it); REFS.hoverRaw = true; refsZoomPaint(); });
+    // Grade タブ: 短いクリックで動画の場所に固定 (長押しは今までどおり「元の写真を見る」)。同じサムネイルのダブルクリックで動画に戻る
+    el.addEventListener('click', e => { if (e.target.tagName === 'BUTTON' || curTab() !== 'grade' || performance.now() - (REFS.downAt || 0) > 350) return; pinRef(it); REFS.noZoom = it; refsZoom(null); }); // 固定した写真の上に拡大表示を重ねない (マウスが離れるまで)
+    el.addEventListener('dblclick', e => { if (e.target.tagName === 'BUTTON' || curTab() !== 'grade') return; if (PIN.it === it) pinRef(null); });
     for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { if (REFS.hoverRaw) { REFS.hoverRaw = false; refsZoomPaint(); } });
-    el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => refsZoom(null));
+    el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => { REFS.noZoom = null; refsZoom(null); });
     REFS.items.push(it);
     refsPaint(it);
   };
@@ -1134,6 +1210,7 @@ function refsLoad() { // 起動時に読む。同梱の写真はすぐ並べ、�
 }
 // マウスを載せた写真を大きく見せる (右の列の左隣、動画の上に重ねる。操作は素通し)
 function refsZoom(it) {
+  if (it && REFS.noZoom === it) it = null;
   REFS.hover = it; REFS.hoverRaw = false; const z = $('#refZoom'); z.hidden = !it; if (!it) { REFS.hoverSrc = null; return; }
   const zc = z.firstElementChild, a = $('#scopes').getBoundingClientRect(), r = it.el.getBoundingClientRect(), zx = zc.getContext('2d', { willReadFrequently: true });
   zc.width = Math.min(it.im.naturalWidth, 1280); zc.height = Math.max(1, Math.round(zc.width * it.im.naturalHeight / it.im.naturalWidth));
@@ -1205,6 +1282,7 @@ function setTab(t) {
   const dg = t === 'dg', old = curTab();
   if (old !== t && video && tabVid[old]) tabVid[old] = { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) }; // 戻ったときに同じ位置から
   document.body.classList.toggle('tab-dg', dg);
+  if (dg) { pinRef(null); wbClose(); }
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
   refsLoad(); GS.key = ''; refsDraw(); tabUI();

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121051">
+<link rel="stylesheet" href="style.css?v=202612121057">
 </head>
 <body class="tab-dg">
 <header>
@@ -117,6 +117,7 @@
       <iframe id="yt" title="YouTube player"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
+      <img id="pinRef" alt="" hidden title="Double-click (or Esc): back to the video">
       <div id="gradeOv" class="ov"></div>
       <div id="vig" class="ov"></div>
       <div id="barT" class="ov bar"></div>
@@ -126,6 +127,7 @@
         <p>Paste a YouTube URL above and press Load</p>
         <small>Nothing is downloaded: the grade is applied in real time on top of the official YouTube player stream</small>
       </div>
+      <div id="pinCap"></div>
       <div id="capGate" hidden>
         <div class="card">
           <button id="capGo" class="primary">▶ Start — allow this tab &amp; play</button>
@@ -203,8 +205,8 @@
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121051"></script>
-<script src="uegrade.js?v=202612121051"></script>
-<script src="app.js?v=202612121051"></script>
+<script src="colorlab.js?v=202612121057"></script>
+<script src="uegrade.js?v=202612121057"></script>
+<script src="app.js?v=202612121057"></script>
 </body>
 </html>
