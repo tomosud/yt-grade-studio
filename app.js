@@ -909,6 +909,10 @@ const LP = {
 const P = () => isLocal() ? LP : player, pOK = () => isLocal() ? LP.ok : playerOK;
 lv.addEventListener('loadedmetadata', () => { LP.ok = true; if (isLocal() && video.start) LP.seekTo(video.start); update(); });
 lv.addEventListener('play', () => { stepT = null; });
+lv.addEventListener('loadeddata', () => { // このセッションの履歴に出す動画のサムネイル (最初に出たコマ)
+  const it = isLocal() && !video.img && IMGS.find(q => q.vid && q.id === video.id); if (!it || it.thumb || !lv.videoWidth) return;
+  setTimeout(() => { try { if (!lv.videoWidth || video.id !== it.id) return; const t = document.createElement('canvas'); t.height = 54; t.width = Math.max(1, Math.round(lv.videoWidth * 54 / lv.videoHeight)); t.getContext('2d').drawImage(lv, 0, 0, t.width, t.height); it.thumb = t.toDataURL('image/jpeg', 0.8); } catch (e) {} }, 300);
+});
 lv.addEventListener('error', () => { if (isLocal()) toast('This video file cannot be played in this browser (try mp4 / H.264 or webm)'); });
 function lvResumeUI(ask) {
   const b = $('#lvResume'), r = lvWant(), show = !!r;
@@ -923,6 +927,7 @@ async function openLocal(file, handle, play = true) {
   if (!file || !/^video\/|\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.type || file.name)) return toast('That is not a video file');
   const meta = { name: file.name, size: file.size, mod: file.lastModified }, id = fileId(meta);
   if (!LFILES.has(id)) LFILES.set(id, { ...meta, url: URL.createObjectURL(file), handle });
+  { const i = IMGS.findIndex(q => q.id === id), it = i >= 0 ? IMGS.splice(i, 1)[0] : { id, name: file.name, vid: true, thumb: '' }; it.file = file; it.handle = handle || it.handle || null; IMGS.unshift(it); IMGS.splice(IMG_MAX); } // このセッションで開いた動画
   LOCAL.rec = { handle: handle || null, ...meta, savedAt: Date.now() }; LOCAL.recs[id] = LOCAL.rec;
   if (idbReadOK) idb.set('localVideo', LOCAL.rec).catch(e => console.warn('IndexedDB write failed', e)); // 最後に開いたファイル (以前の形式)
   lvResumeUI();
@@ -935,9 +940,10 @@ async function openLocal(file, handle, play = true) {
 /* ---------- 静止画を動画の代わりに (File… / 動画の枠へのドロップ / 貼り付け) ----------
  * 画像は「1 コマだけの動画」として扱う: 縮めた絵を canvas に描き、その captureStream を <video id="lv"> の srcObject にする。
  * 表示・① の解析・スコープ・Keep のサムネイルはローカルの動画と同じ経路 (lv / localFrame) で動き、圧縮も掛からない。再生はしない。
- * 入れた画像は、このページを開いているあいだだけ覚える (IMGS。IndexedDB には入れない。再読み込みで消える) */
+ * 入れた画像と、開いたローカルの動画は、このページを開いているあいだだけ覚える (IMGS。IndexedDB には入れない。再読み込みで消える)。
+ * 動画は File の参照を持つだけ (中身は複製しない): 許可の出し直しやファイルの選び直しなしで、その場で切り替えられる */
 const IMG_MAX = 24, IMG_EDGE = 3840; // 覚える枚数と、長辺の上限 (メモリを抑える)
-const IMGS = []; // { id, name, blob, thumb } 新しい順
+const IMGS = []; // 画像 { id, name, blob, thumb, w, h } / 動画 { id, name, vid: true, file, handle, thumb } 新しい順 (合わせて IMG_MAX 件)
 let imgSeq = 0;
 const isImgFile = f => !!f && (/^image\//.test(f.type) || /\.(png|jpe?g|webp|avif|gif|bmp)$/i.test(f.name || ''));
 const isStill = () => isLocal() && !!video.img;
@@ -1091,12 +1097,14 @@ function renderRecent() {
   const best = REELS.filter(r => !r.full), full = REELS.filter(r => r.full); // サムネイルは開くたびに作り直すので、YouTube 側でまだ無くても後で出る
   if (best.length) parts.push(h('Reference reels', 'Reference videos of graded shots: always listed here, not part of the history'), ...best.map(r => recentRow(r)));
   if (full.length) parts.push(h('Full collection', 'Every shot of the collection (about 3 hours each, silent), in different orders: always listed here, not part of the history'), ...full.map(r => recentRow(r)));
-  if (IMGS.length) { // 開いた・貼った画像 (このページを開いているあいだだけ)
-    parts.push(h('Images (this session)', `Images you opened, dropped or pasted, newest first (last ${IMG_MAX}). Forgotten when the page is reloaded`));
+  if (IMGS.length) { // このセッションで開いた画像と動画 (ページを開いているあいだだけ)
+    parts.push(h('Opened this session', `Video files and images you opened, dropped or pasted, newest first (last ${IMG_MAX}). Forgotten when the page is reloaded`));
     for (const it of IMGS) {
-      const b = document.createElement('div'); b.className = 'rrow' + (video && video.id === it.id ? ' cur' : ''); b.title = `${it.name} (${it.w}×${it.h}) — click to show it in this tab`;
-      const i = document.createElement('i'), im = new Image(); im.alt = ''; im.src = it.thumb; i.append(im); const t = document.createElement('span'); t.textContent = it.name; b.append(i, t);
-      b.addEventListener('click', () => { recentShow(false); openImage(it.blob, it.name, it); }); parts.push(b);
+      const b = document.createElement('div'); b.className = 'rrow' + (video && video.id === it.id ? ' cur' : ''); b.title = `${it.vid ? 'Video file' : `Image (${it.w}×${it.h})`}: ${it.name} — click to show it in this tab`;
+      const i = document.createElement('i'); if (it.thumb) { const im = new Image(); im.alt = ''; im.src = it.thumb; i.append(im); }
+      const k = document.createElement('b'); k.className = 'kind'; k.textContent = it.vid ? '▶' : '▣'; i.append(k);
+      const t = document.createElement('span'); t.textContent = it.name; b.append(i, t);
+      b.addEventListener('click', () => { recentShow(false); if (it.vid) openLocal(it.file, it.handle); else openImage(it.blob, it.name, it); }); parts.push(b);
     }
   }
   parts.push(h('Recent', `Videos you loaded, newest first (last ${RECENT_MAX}, stored in this browser). × removes one`));
