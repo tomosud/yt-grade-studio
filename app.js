@@ -1240,13 +1240,29 @@ let keeps = [], activeKeep = null, keepURLs = [];
 function loadImg(src) {
   return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
 }
+// Keep のサムネイル: 画面全体が最終のグレード後の絵 (Split の比較元の側・線・ノブ・サンプル領域の枠などの UI は入れない)。
+// 素の絵を読み、画面と同じ処理 (逆グレード → グレード: fullColorFn) を canvas の上で掛ける
 async function makeThumb() {
   const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H;
   const x = c.getContext('2d', { willReadFrequently: true });
+  const fit = (src, sw, sh, sx = 0, sy = 0, sW = sw, sH = sh) => { // 縦横比のまま中央に (余白は黒)
+    const k = Math.min(W / sw, H / sh), tw = sw * k, th = sh * k; x.fillStyle = '#000'; x.fillRect(0, 0, W, H);
+    x.drawImage(src, sx, sy, sW, sH, (W - tw) / 2, (H - th) / 2, tw, th); return x.getImageData(0, 0, W, H);
+  };
   let graded = false, im = null;
-  if (capVideo && capCropped && capVideo.readyState >= 2 && !bypass) { x.drawImage(capVideo, 0, 0, W, H); graded = true; } // スコープ用キャプチャ中なら実際の画面 (グレード済み)
+  const pin = $('#pinRef');
+  if (PIN.it && pin.complete && pin.naturalWidth) im = fit(pin, pin.naturalWidth, pin.naturalHeight); // 固定した参照画像 (逆グレードは掛けない: fullColorFn も固定中は掛けない)
   else if (isLocal() && lv.readyState >= 2) { x.drawImage(lv, 0, 0, W, H); im = x.getImageData(0, 0, W, H); } // ローカルの動画: 今のコマ (グレードは下で掛ける)
-  else if (video && !video.local) {
+  else if (video && !video.local && capVideo && capVideo.readyState >= 2 && !capLock()) { // タブ共有中: フィルタと重ね描きを外した素の画面を読む
+    rawView = true; render();
+    try {
+      await sleep(400); // フィルタなしの画面がキャプチャに届くまで待つ
+      const vw = capVideo.videoWidth, vh = capVideo.videoHeight, r = stage.getBoundingClientRect();
+      if (vw && vh) im = capCropped ? fit(capVideo, r.width, r.height, 0, 0, vw, vh)
+        : fit(capVideo, r.width, r.height, r.left * vw / innerWidth, r.top * vh / innerHeight, r.width * vw / innerWidth, r.height * vh / innerHeight);
+    } finally { rawView = false; render(); }
+  }
+  if (!im && video && !video.local) {
     try { x.drawImage(await loadImg(`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`), 0, 0, W, H); im = x.getImageData(0, 0, W, H); } catch (e) { im = null; }
   }
   if (!graded) {
