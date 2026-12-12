@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121954">
+<link rel="stylesheet" href="style.css?v=202612121958">
 </head>
 <body class="tab-dg">
 <header>
@@ -47,7 +47,7 @@
       </div>
       <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
     </div>
-    <div id="amtRow" class="sliders" title="How strongly the whole grade (wheels, white balance, curves) acts: 0 = no grade, 1 = as set, 2 = twice the effect. The wheels keep their own values; the picture, the LUT and the UE values use the scaled values. Double-click: back to 1.00. Hover: enlarge"></div>
+    <div id="amtRow" class="sliders amtRow" title="How strongly the whole grade (wheels, white balance, curves) acts: 0 = no grade, 1 = as set, 2 = twice the effect. The wheels keep their own values; the picture, the LUT and the UE values use the scaled values. Double-click: back to 1.00. Hover: enlarge"></div>
     <datalist id="amtTicks"><option value="0"></option><option value="1"></option><option value="2"></option></datalist>
     <div class="phead sec"><b>LUT</b><small>wheels + curves · left: gray curves · right: color shift · hover: the LUT</small></div>
     <div class="lutrow">
@@ -81,6 +81,7 @@
         <button id="dgCapBtn" class="primary" hidden>Allow tab capture</button>
         <input type="checkbox" id="dgAuto" checked hidden>
       </div>
+      <div id="dgAmtRow" class="sliders amtRow" title="How strongly the whole de-grade acts (tone, color and white balance together): 0 = the original picture, 1 = as estimated, 2 = twice the estimated change (overshoots). Below 1 it scales Tone / Color / WB strength; above 1 it extrapolates the transform away from no change. The look LUT and Send follow it. Double-click: back to 1.00. Hover: enlarge"></div>
       <div class="dgrow dgManual">
         <button id="dgAnalyze" title="Analyze the current frame now (manual). Grabs the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
         <button id="dgAdd" title="Add another frame of the same video to make the estimate more stable">+ Frame</button>
@@ -99,13 +100,13 @@
       <div class="phead sec"><b>LUT</b><small>left: gray curves · right: color shift · hover: the LUT</small></div>
       <div class="lutrow">
         <canvas id="lutLook" width="448" height="200" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-        <div class="lutinfo"><b>Look</b><small>neutral → this look</small>
+        <div class="lutinfo"><b>Look</b><small id="dgLookNote">neutral → this look</small>
           <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
           <span><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></span></div>
       </div>
       <div class="lutrow">
         <canvas id="lutInv" width="448" height="200" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
-        <div class="lutinfo"><b>De-grade</b><small>original → neutral</small>
+        <div class="lutinfo"><b>De-grade</b><small id="dgInvNote">original → neutral</small>
           <span><button id="dgInvUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="33-point .cube">.cube</button></span></div>
       </div>
       <p class="hint">The look LUT is the exact inverse of the de-grade.</p>
@@ -234,8 +235,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121954"></script>
-<script src="uegrade.js?v=202612121954"></script>
-<script src="app.js?v=202612121954"></script>
+<script src="colorlab.js?v=202612121958"></script>
+<script src="uegrade.js?v=202612121958"></script>
+<script src="app.js?v=202612121958"></script>
 </body>
 </html>

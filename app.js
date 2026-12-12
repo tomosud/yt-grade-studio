@@ -19,6 +19,7 @@ const DEF = () => ({
   neutral: null,
   // Grade タブ: 動画を逆グレードしてからグレードする (既定オン)。gnt = ① と違う動画のとき、Grade タブで推定したその動画の逆グレード ({ vid, …neutral と同じ形 })
   dgFirst: true, gnt: null,
+  dgAmt: 1, // 逆グレード全体の強さ (0 = なし、1 = 推定どおり、2 = 倍に外挿)。グレードの設定ではない (Reset・Keep では変えない)
 });
 
 const PRIM = [ // state.ue の値 (UE の White Balance)
@@ -30,8 +31,10 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
   ['hiMin', 'Highlights min', 0, 1, 0.005],
   ['hiMax', 'Highlights max', 1, 10, 0.05],
 ];
-// 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)
-const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1 }) : null;
+// 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)。
+// 全体の強さ state.dgAmt (① の DE-GRADE AMOUNT) を ① と Grade タブの逆グレード (neutral / gnt) の両方に掛ける。noWb (WB を測るとき) は強さ 1 で
+const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 2) : 1; };
+const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
 const neutralParams = () => (state.neutral && state.neutral.on && !neutralForeign()) ? neutralEff(state.neutral) : null;
 // Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
 function grSource() {
@@ -375,6 +378,8 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
 }
 const AMTDEF = [['amt', 'GRADE AMOUNT', 0, 2, 0.01]];
 mkSliders($('#amtRow'), AMTDEF); $('#amtRow input').setAttribute('list', 'amtTicks');
+const DGAMTDEF = [['dgAmt', 'DE-GRADE AMOUNT', 0, 2, 0.01]]; // ① の対のつまみ (同じ部品・同じ置き方)
+mkSliders($('#dgAmtRow'), DGAMTDEF); $('#dgAmtRow input').setAttribute('list', 'amtTicks');
 mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
 mkSliders($('#regRange'), REG, () => state.ue, () => UEG.DEF());
 
@@ -612,6 +617,7 @@ $('#wheelsCol').addEventListener('scroll', () => { BIG.drag = false; bigClose();
   for (const id of ['#regRange', '#prim']) bigHover($(id), () => bigSliders('rwb', 'Ranges · White balance', rangesWb, $('#regRange')));
   bigHover(curveCv, () => bigCurve(curveCv));
   bigHover($('#amtRow'), () => bigSliders('amt', 'Grade amount (0 = none · 1 = as set · 2 = twice)', [[AMTDEF, () => state, () => DEF()]], $('#amtRow')));
+  bigHover($('#dgAmtRow'), () => bigSliders('dgAmt', 'De-grade amount (0 = none · 1 = as estimated · 2 = twice)', [[DGAMTDEF, () => state, () => DEF()]], $('#dgAmtRow')));
 }
 
 /* ---------- state I/O ---------- */
@@ -638,7 +644,7 @@ function applyState(o) {
     else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;
     else if (num(o[k])) d[k] = o[k];
   }
-  d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 2);
+  d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 2); d.dgAmt = clamp(num(d.dgAmt) ? d.dgAmt : 1, 0, 2);
   // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
   if (o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
@@ -1118,6 +1124,10 @@ function gradeUndoable(msg) { const g = gradeOf(state), li = lookIdx; return () 
 function amtUI() {
   const k = amtK(), chg = Math.abs(k - 1) > 1e-9; ueEff(); $('#amtRow').classList.toggle('chg', chg);
   const n = $('#grLutNote'); if (n) n.textContent = chg ? `wheels + curves × amount ${k.toFixed(2)} (no de-grade)` : 'wheels + curves only (no de-grade)';
+  const kd = dgAmtK(), dchg = Math.abs(kd - 1) > 1e-9; $('#dgAmtRow').classList.toggle('chg', dchg);
+  $('#dgLookNote').textContent = dchg ? `neutral → this look × amount ${kd.toFixed(2)}` : 'neutral → this look';
+  $('#dgInvNote').textContent = dchg ? `original → neutral × amount ${kd.toFixed(2)}` : 'original → neutral';
+  if (AMT.dg !== state.dgAmt) { AMT.dg = state.dgAmt; if (typeof dgSync === 'function') setTimeout(dgSync); } // ① の LUT とプレビューを描き直す
   const u = $('#ueAmt'); if (u) { u.hidden = !chg; u.textContent = chg ? `Grade amount ${k.toFixed(2)} applied: these are the scaled values (the wheels show the values as set).${AMT.clamped ? ' Some values reached the Unreal Engine limit and were clamped.' : ''}` : ''; }
 }
 function resetUI() {
@@ -1988,7 +1998,7 @@ function gradeSide() {
  * 今いるタブは今までどおりオレンジの塗りで示す。sent = Send したときのグレード (比べて title に「Send から変えたか」を出す。保存はしない) */
 // grad: 同じ作りのグラデーション (CSS)。orig = 無彩色、look = ① のルック、dg = 今の映像に掛けている逆グレードの変換 (#lutInv と同じ向き)、grade = 今のグレード。
 // 流れの図 (SOURCE) と Split のラベルの丸もこれを使う
-const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt]), ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
+const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt]), ttKey = () => { const nt = state.neutral; return JSON.stringify([state.dgAmt, nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
 function swGrad(fn) { // グレーの暗 → 明をその変換に通した色かぶり (LUT の図と同じ lutCast、2.5 倍) を、明るめのグレーに足した横のグラデーション
   const f = fn || (c => c), stops = [];
   for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
