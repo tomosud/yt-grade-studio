@@ -34,7 +34,7 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
 // 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)。
 // 全体の強さ state.dgAmt (① の DE-GRADE AMOUNT) を ① と Grade タブの逆グレード (neutral / gnt) の両方に掛ける。noWb (WB を測るとき) は強さ 1 で
 const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 1) : 1; };
-const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
+const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? 1, color: nt.color ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
 const neutralParams = () => (state.neutral && !neutralForeign()) ? neutralEff(state.neutral) : null;
 // Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
 function grSource() {
@@ -76,6 +76,9 @@ let flip = 0;
 const gradeOv = $('#gradeOv'), gradeOvA = $('#gradeOvA'), filtersA = [$('#gradeA0'), $('#gradeA1')];
 // 今の映像に掛けている逆グレード: De-grade タブは ① の結果 (Apply to the video がオンのとき)、Grade タブは grNeutral。固定した参照写真には掛けない
 const vidNeutral = () => PIN.it ? null : curTab() === 'grade' ? grNeutral() : neutralParams();
+// 再生中の追従 (live.js) の仮の逆グレード。画面のフィルタとスコープにだけ使う (保存・URL・Send・Keep・UE values・Undo・印・知らせは確定の値 = vidNeutral)
+const liveNp = () => typeof liveShown === 'function' ? liveShown() : null;
+const shownNeutral = () => liveNp() || vidNeutral(); // 画面に掛かっている逆グレード
 // Split の比較元 (元の側): 'dg' = 逆グレードしただけの絵 (グレードが始まる絵。既定)、'orig' = 元の映像。
 // Grade タブで逆グレードが掛かっているときだけ効く。掛かっていない (オフ・推定待ち・固定した参照写真・De-grade タブ) ときは Original。選んだ方はセッションに保存
 let splitA = 'dg';
@@ -85,7 +88,7 @@ const splDef = () => ({ on: true, x: 0.5, y: 0.75, a: 0 });
 const splGet = () => ({ on: split, x: splitPos, y: splitY, a: splitAng });
 const splParse = o => { const d = splDef(), num = v => typeof v === 'number' && Number.isFinite(v); if (!o || typeof o !== 'object') return d; return { on: true, x: num(o.x) ? clamp01(o.x) : d.x, y: num(o.y) ? clamp01(o.y) : d.y, a: num(o.a) ? clamp(o.a, -180, 180) : d.a }; };
 function splSet(o) { o = splParse(o); split = o.on; splitPos = o.x; splitY = o.y; splitAng = o.a; $('#splitPos').value = splitPos; }
-const splitADg = () => splitA === 'dg' && curTab() === 'grade' && !!vidNeutral();
+const splitADg = () => splitA === 'dg' && curTab() === 'grade' && !!shownNeutral();
 const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
 
 /* ---------- math ---------- */
@@ -208,7 +211,7 @@ function buildFilter(splitInFilter, onlyDg) {
 
   // Chromium は feComponentTransfer の表の出力を 8bit に切り捨てるので、半階調ぶん足して四捨五入にする (CPU 側の計算 = LUT 書き出しと合わせるため。実測で確認)
   const HALF = 0.5 / 255, up = t => t.split(' ').map(v => Math.min(1, +v + HALF).toFixed(4)).join(' ');
-  const np = vidNeutral(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない
+  const np = shownNeutral(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない (vidNeutral が null。再生中の追従も出さない)
   if (np) { // 逆グレード: カーブ → 行列 → カーブ。ユーザーのグレードはこの後に掛かる
     const tv = k => k.map(v => Math.min(1, +v + HALF).toFixed(4)).join(' '), tf = c => ['R', 'G', 'B'].map((n, i) => `<feFunc${n} type="table" tableValues="${tv(c[i])}"/>`).join('');
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c1));
@@ -240,7 +243,13 @@ function render() {
   raf = 0; if (typeof gradeSide === 'function') gradeSide();
   if (typeof chgMarks === 'function') { chgMarks(); dgEffUI(); } // 既定から動いたつまみの印と、逆グレードが効いていないときの知らせ
   if (amtSync()) { for (const k in ctrls) ctrls[k].set(ctrls[k].get()); for (const k in wheelDraw) wheelDraw[k](); drawCurve(); } // 強さで値が動いたら、ホイール・スライダー・カーブを合わせる
-  const S = state;
+  const off = applyFilter();
+  pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
+  saveHash(); saveSession();
+}
+// フィルタを作り直して掛ける。共有が無い・Bypass・読み取りの間 (rawView) は外す。外したら true。
+// 再生中の追従 (live.js) はこれだけを呼ぶ (保存・パネルの表示は確定の値のままなので描き直さない)
+function applyFilter() {
   // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
   flip ^= 1;
   const f = filters[flip]; f.innerHTML = buildFilter(!BACKDROP);
@@ -260,8 +269,7 @@ function render() {
   { const cv = $('#pinCv'); if (!cv.hidden) { // De-grade タブの固定した参照画像: 処理後 (ルックを掛けた絵) を、Split なら処理後の側だけ出す
     const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight);
     cv.style.visibility = off ? 'hidden' : ''; cv.style.clipPath = !off ? `polygon(${splitPoly(W, H, 1).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : ''; } }
-  pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
-  saveHash(); saveSession();
+  return off;
 }
 new ResizeObserver(() => update()).observe(stage);
 /* ---------- 比較 (Split) の境界: ノブ = 移動、線 = ノブを中心に回転 (Fusion の A/B ワイプと同じ操作) ---------- */
@@ -720,8 +728,8 @@ function parseState(o) { // 保存・共有リンク・Keep の値を確かめ�
   const crvParse = (src, wide) => { const C = DEF().curves; for (const c in C) { const a = src && src[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) C[c] = a.map(p => [clamp01(p[0]), wide ? clamp(p[1], -1e3, 1e3) : clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } return C; };
   const ntParse = q => { // 逆グレードの値を確かめて読む (state.neutral と state.gnt で共通)
     const pp = q && CL.cmcValidate(q.p); if (!pp) return null;
-    const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
-    return { on: q.on !== false, method: ['stat', 'none'].includes(q.method) ? q.method : 'ml', p: pp, tone: num(q.tone) ? clamp01(q.tone) : s0, color: num(q.color) ? clamp01(q.color) : s0,
+    const gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
+    return { on: q.on !== false, method: ['stat', 'none'].includes(q.method) ? q.method : 'ml', p: pp, tone: num(q.tone) ? clamp01(q.tone) : 1, color: num(q.color) ? clamp01(q.color) : 1,
       wb: gain && ['gray', 'shades', 'white'].includes(q.wb) ? q.wb : 'off', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: gain };
   };
   if (o && typeof o === 'object') for (const k in d) {
@@ -745,14 +753,14 @@ function parseState(o) { // 保存・共有リンク・Keep の値を確かめ�
   d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 1); d.dgAmt = clamp(num(d.dgAmt) ? d.dgAmt : 1, 0, 1); // 以前の 0..2 の値は 1 に丸める
   return d;
 }
-const oldWheels = o => !!o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o); // 以前の版 (独自のホイール) のグレード
 function applyState(o) {
   AMT.load = true; // 強さ: 読み込んだ元の設定から見えている値を作り直す (amtSync)
   const d = parseState(o);
-  // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
-  if (oldWheels(o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
 }
+// 保存の形式の版 (共有 URL の fv、セッションの fv)。今は以前の形式の移行をしない (互換を保ち始めるときに、ここを見て読み分ける)
+const FMT = 1;
+const fmtNewer = v => Number.isFinite(+v) && +v > FMT;
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 /* リロードしても動画・再生位置・グレード・表示状態が残るよう IndexedDB に保存する */
@@ -823,7 +831,7 @@ function saveSession(now) {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? vref(video, t ?? video.start ?? 0) : tabVid[curTab()] },
       state: realState(), split, splitPos, splitY, splitAng, splitA, splitTabs: { dg: SPL.dg, grade: SPL.grade, [curTab()]: splGet() }, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
-      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, autoAn: $('#dgAuto').checked,
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, fv: FMT, hash: location.hash, autoAn: $('#dgAuto').checked, live: $('#dgLive').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
   if (now === true) write(); else sessTimer = setTimeout(write, 400);
@@ -839,12 +847,14 @@ function saveHash() {
     { const st = realState(); if (JSON.stringify(st) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(st))); }
     if (document.body.classList.contains('big')) p.set('big', '1');
     p.set('tab', document.body.classList.contains('tab-dg') ? 'dg' : 'grade');
+    if (p.has('g')) p.set('fv', FMT);
     history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
   }, 300);
 }
 // known: 起動時の復元から渡す、タブごとに前回覚えた位置 ({ dg, grade })。同じ動画なら、リンクの t (整数秒) と一致するとき / t が無い (vo) ときはそちらの細かい位置を使う
 function loadHash(known) {
   const p = new URLSearchParams(location.hash.slice(1));
+  if (fmtNewer(p.get('fv'))) setTimeout(() => toast('This link was made by a newer version of this tool: some settings may not load. Reload the page to get the newest version.'), 300);
   const at = (k, id, t) => { const q = known && known[k]; return q && q.id === id && (t == null || Math.floor(+q.start || 0) === t) ? Math.max(0, +q.start || 0) : t || 0; };
   if (p.get('g')) { try { applyState(JSON.parse(b64d(p.get('g')))); } catch (e) { console.warn('grade parse failed', e); } }
   if (p.has('big')) setBig(p.get('big') === '1');
@@ -1074,7 +1084,7 @@ function attachPlayer(i) {
     s.p = new YT.Player(ytEls[i], { events: {
       onReady: () => { s.ok = true; if (i === slot) { player = s.p; playerOK = true; } noteTitle(); const v = s.want; if (v && v.id === s.vid && v.start % 1 && s.p.getPlayerState() !== 1) s.p.cueVideoById({ videoId: v.id, startSeconds: v.start }); }, // URL の start は整数秒: 秒の端数まで合わせる // URL の start は整数秒: 秒の端数まで合わせ直す
       onError: e => { if (i !== slot) return; const c = e.data; toast(c === 101 || c === 150 ? 'This video cannot be played here: its owner does not allow embedding, or it does not exist. Pick another video' : c === 100 ? 'This video was not found (removed or private). Pick another video' : `YouTube could not play this video (error ${c}). Pick another video`); },
-      onStateChange: e => { if (i !== slot) return; if (e.data === 1) stepT = null; noteTitle(); if (typeof dgAutoOnState === 'function') dgAutoOnState(e.data); },
+      onStateChange: e => { if (i !== slot) return; if (e.data === 1) stepT = null; noteTitle(); },
     } });
     if (i === slot) player = s.p;
   } catch (e) { console.warn('YT API attach failed', e); }
@@ -1325,7 +1335,7 @@ function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本�
     const t = $('#shareT').checked ? Math.floor(curTime() ?? video.start ?? 0) : 0;
     if (t > 0) p.set('t', t);
   }
-  if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
+  if (JSON.stringify(state) !== JSON.stringify(DEF())) { p.set('g', b64e(JSON.stringify(state))); p.set('fv', FMT); }
   if ($('#shareBig').checked) p.set('big', '1');
   return location.origin + location.pathname + (p.toString() ? '#' + p : '');
 }
@@ -1417,6 +1427,29 @@ const scopeCv = $('#scope'), sg = scopeCv.getContext('2d');
 const smp = document.createElement('canvas'); smp.width = 256; smp.height = 144;
 const sctx = smp.getContext('2d', { willReadFrequently: true });
 let capVideo = null, capStream = null, scopeTimer = 0, capCropped = false;
+/* 共有の切り出し: 'crop' = #stage (重ねたフィルタごと写る。一時停止の解析・Keep のサムネイル・スコープの今の経路) /
+ * 'elem' = Element Capture で #vidWrap (動画だけ) を写す。使えるときは共有中ずっと (再生中の追従とスコープ)。一時停止の解析・Keep のサムネイルは 'crop' に戻して読む。
+ * elemOK: このタブを切り出せていて、ブラウザに Element Capture がある (Chrome 132 以降)。frameAt: 最後にコマが届いた時刻 (切り替えの後の古いコマを読まないため) */
+const CAP = { mode: 'crop', want: 'crop', at: 0, frameAt: 0, elemOK: false, cropT: null, elemT: null, job: null, hold: 0 }; // hold: 今の切り出しで読んでいる途中 (live.js は切り替えない)
+function capSetMode(m) {
+  if (!capStream || (m === 'elem' && !CAP.elemOK)) return Promise.resolve();
+  if (CAP.want === m && CAP.job) return CAP.job; CAP.want = m;
+  const stream = capStream;
+  return CAP.job = (CAP.job || Promise.resolve()).then(async () => {
+    if (CAP.want !== m || CAP.mode === m || capStream !== stream) return;
+    const tr = stream.getVideoTracks()[0];
+    try {
+      if (m === 'elem') await tr.restrictTo(CAP.elemT || (CAP.elemT = await RestrictionTarget.fromElement($('#vidWrap'))));
+      else await tr.cropTo(CAP.cropT || (CAP.cropT = await CropTarget.fromElement(stage)));
+      CAP.mode = m; CAP.at = performance.now();
+    } catch (e) { console.warn('capture mode ' + m + ' failed', e); if (m === 'elem') { CAP.elemOK = false; CAP.want = ''; capSetMode('crop'); } }
+  });
+}
+// 切り替えの後のコマが届くまで待つ (最長 ms)。切り替えていなければすぐ返る
+function capFresh(ms = 1500) {
+  if (CAP.frameAt > CAP.at || !capVideo) return Promise.resolve();
+  return new Promise(res => { const t0 = performance.now(), w = () => (CAP.frameAt > CAP.at || performance.now() - t0 > ms ? res() : setTimeout(w, 20)); w(); });
+}
 /* タブ共有が無いあいだは、動画に色の処理を掛けず、動画から読む・動画に掛ける操作を止める (capLock)。
  * 共有が無いと解析も逆グレードの推定もできず、値と絵が合わなくなる: 間違った絵を正しいものと思わないように。
  * 止めないもの: 固定した参照画像の上のグレード (動画ではない)、静止画の解析 (Image…)、LUT・UE values、Keep・Save・Open・Reset (値だけを扱う)。値は消さない */
@@ -1465,8 +1498,10 @@ async function startScopes() {
   try { if (canCrop) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
   if (canCrop && !cropped) setTimeout(() => toast('Another tab or window seems to be shared: for correct results stop sharing and choose “This tab”'), 300); // 切り出せるブラウザで失敗 = 別のタブ・画面を選んだ
   capCropped = cropped;
-  $('#scopeHint').textContent = cropped ? 'Analyzing the player area (graded).' : 'Analyzing the whole shared surface (region cropping is unavailable in this browser; choose "This tab" for best results).';
+  Object.assign(CAP, { mode: 'crop', want: 'crop', at: performance.now(), frameAt: 0, job: null, elemT: null, cropT: null, elemOK: cropped && !!(window.RestrictionTarget && track.restrictTo) });
+  $('#scopeHint').textContent = cropped ? 'Measuring the processed picture.' : 'Analyzing the whole shared surface (region cropping is unavailable in this browser; choose "This tab" for best results).';
   capVideo = document.createElement('video'); capVideo.muted = true; capVideo.srcObject = capStream; await capVideo.play();
+  { const v = capVideo, cb = () => { if (capVideo !== v) return; CAP.frameAt = performance.now(); v.requestVideoFrameCallback(cb); }; if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(cb); else CAP.frameAt = Infinity; } // コマが届いた時刻
   track.addEventListener('ended', stopScopes);
   $('#scopeBtn').textContent = 'Stop'; $('#scopeBtn').classList.add('on');
   scopeTimer = setInterval(drawScope, 66);
@@ -1476,30 +1511,75 @@ async function startScopes() {
 function stopScopes() {
   clearInterval(scopeTimer); scopeTimer = 0;
   if (capStream) capStream.getTracks().forEach(t => t.stop());
-  capStream = capVideo = null; capCropped = false;
+  capStream = capVideo = null; capCropped = false; Object.assign(CAP, { mode: 'crop', want: 'crop', elemOK: false, job: null, elemT: null, cropT: null, hold: 0 });
   $('#scopeBtn').textContent = 'Start'; $('#scopeBtn').classList.remove('on');
   drawScopeIdle();
   CAPG.err = ''; CAPG.closed = false; dgAutoUI(); update(); // 共有が切れたら開始ボタンに戻し、動画の処理を止める (値は残す)
 }
 $('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startScopes());
+// スコープは処理後の絵を測る。元の絵を読めるとき (ローカルの動画は <video> を直接、YouTube は Element Capture で動画の部分だけ) は、
+// 画面と同じ色の処理 (逆グレード → Grade タブはホイールとカーブ) を 17^3 の LUT で掛けて、Split の位置に関係なく全面を測る。
+// 掛け方は LUT の書き出しと同じ CPU の計算 (画面のフィルタはその近似)。読めないとき (退避) は、画面を写したものの処理後の側だけを測る
+const SCL = { key: '', L: null, N: 17 };
+function scopeGrade(d) {
+  const np = bypass ? null : shownNeutral(), gr = !bypass && curTab() === 'grade' && !PIN.it;
+  const key = JSON.stringify([np, gr && [state.ue, state.curves, state.amt], ueReady]);
+  if (key !== SCL.key) { SCL.key = key; const g = gr ? gradeColorFn() : null; SCL.L = np || g ? CL.lutFromFn(c => { const x = np ? CL.cmcApply(np, c) : c; return g ? g(x) : x; }, SCL.N) : null; }
+  if (!SCL.L) return; const o = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) { CL.lutSample(SCL.L, SCL.N, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], o); d[i] = o[0] * 255; d[i + 1] = o[1] * 255; d[i + 2] = o[2] * 255; }
+}
+const SCOPE_LF = document.createElement('canvas'); // ローカルの動画を枠の形 (黒帯込み) に縮めて描く (localFrame と同じ置き方、小さく)
+function scopeLocal() {
+  const vw = lv.videoWidth, vh = lv.videoHeight, sr = stage.getBoundingClientRect(), A = sr.width / Math.max(1, sr.height);
+  const W0 = 640, H0 = Math.max(1, Math.round(W0 / A)), k = Math.min(W0 / vw, H0 / vh), c = SCOPE_LF;
+  if (c.width !== W0) c.width = W0; if (c.height !== H0) c.height = H0;
+  const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W0, H0); g.drawImage(lv, (W0 - vw * k) / 2, (H0 - vh * k) / 2, vw * k, vh * k);
+  return c;
+}
+// 画面を写したもの (退避の経路) から測るとき: Split の処理後の側だけを残す。線から 8px・ノブ・両側のラベルの近くは外す (alpha = 0)。残った割合を返す
+function scopeMaskSplit(d, sw, sh, rx, ry, rw, rh) {
+  const sr = stage.getBoundingClientRect(), W = sr.width, H = sr.height, a = splitAng * Math.PI / 180, nx = Math.cos(a), ny = Math.sin(a), kx = splitPos * W, ky = splitY * H;
+  const avoid = ['#swKnob', '#swA', '#swB'].map(s => $(s)).filter(e => e && !$('#swipe').hidden && e.style.visibility !== 'hidden').map(e => { const r = e.getBoundingClientRect(); return [r.left - sr.left - 4, r.top - sr.top - 4, r.right - sr.left + 4, r.bottom - sr.top + 4]; });
+  let keep = 0;
+  for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+    const X = (rx + (x + 0.5) / sw * rw) * W, Y = (ry + (y + 0.5) / sh * rh) * H, i = (y * sw + x) * 4;
+    const ok = (X - kx) * nx + (Y - ky) * ny >= 8 && !avoid.some(r => X >= r[0] && X <= r[2] && Y >= r[1] && Y <= r[3]);
+    if (ok) keep++; else d[i + 3] = 0;
+  }
+  return keep / (sw * sh);
+}
 function drawScope() {
   if (!capVideo || capVideo.readyState < 2 || document.hidden) return;
+  if (rawView) return; // 一時停止の読み取りの間 (フィルタを外した画面) は測らない
+  // 測るもの: 'local' = ローカルの動画を直接、'elem' = Element Capture (動画の部分だけ)、'screen' = 画面を写したもの (退避の経路・参照画像を固定中)
+  const kind = PIN.it ? 'screen' : isLocal() ? (LP.ok && lv.readyState >= 2 && lv.videoWidth ? 'local' : '') : CAP.mode === 'elem' ? 'elem' : 'screen';
+  if (!kind) return;
+  if (kind !== 'local' && !(CAP.frameAt > CAP.at)) return; // 切り出しを替えた直後: まだ前の切り出しのコマ (次のコマを待つ)
   const sw = smp.width, sh = smp.height, W = scopeCv.width, H = scopeCv.height, mode = $('#scopeMode').value;
+  let rx, ry, rw, rh;
   { // 測る範囲: その動画のサンプル領域 (De-grade の解析と同じ SAMP)。参照画像を固定中・動画なしは全体
-    const vw = capVideo.videoWidth, vh = capVideo.videoHeight, sr = stage.getBoundingClientRect();
-    let fx = 0, fy = 0, fw = vw, fh = vh; // 動画の枠 (プレイヤーの領域) がキャプチャのどこか
-    if (!capCropped) { const kx = vw / innerWidth, ky = vh / innerHeight; fx = sr.left * kx; fy = sr.top * ky; fw = sr.width * kx; fh = sr.height * ky; }
+    const sr = stage.getBoundingClientRect(), S = kind === 'local' ? scopeLocal() : capVideo, vw = S.videoWidth || S.width, vh = S.videoHeight || S.height;
+    let fx = 0, fy = 0, fw = vw, fh = vh; // 動画の枠 (プレイヤーの領域) が元の絵のどこか
+    if (kind === 'screen' && !capCropped) { const kx = vw / innerWidth, ky = vh / innerHeight; fx = sr.left * kx; fy = sr.top * ky; fw = sr.width * kx; fh = sr.height * ky; }
     const R = video && !PIN.it ? sampGet() : [0, 0, 1, 1], full = sampFull(R);
     const ix = full ? 0 : 2 / Math.max(1, sr.width), iy = full ? 0 : 2 / Math.max(1, sr.height); // 枠の線 (2px) を写さない
-    const rx = R[0] + ix, ry = R[1] + iy, rw = Math.max(0.01, R[2] - 2 * ix), rh = Math.max(0.01, R[3] - 2 * iy);
-    sctx.drawImage(capVideo, fx + rx * fw, fy + ry * fh, rw * fw, rh * fh, 0, 0, sw, sh);
+    rx = R[0] + ix; ry = R[1] + iy; rw = Math.max(0.01, R[2] - 2 * ix); rh = Math.max(0.01, R[3] - 2 * iy);
+    sctx.clearRect(0, 0, sw, sh); sctx.drawImage(S, fx + rx * fw, fy + ry * fh, rw * fw, rh * fh, 0, 0, sw, sh);
     const t = PIN.it ? 'Measured area: the pinned image' : full ? 'Measured area: whole frame' : `Measured area: sample area (${Math.round(R[2] * 100)}% × ${Math.round(R[3] * 100)}% of the frame)`;
     const a = $('#scopeArea'); if (a.textContent !== t) a.textContent = t;
   }
-  const src = sctx.getImageData(0, 0, sw, sh).data;
+  const img = sctx.getImageData(0, 0, sw, sh), src = img.data;
+  let hint;
+  if (kind !== 'screen') { scopeGrade(src); hint = `Measuring the processed picture: the ${kind === 'local' ? 'video file' : 'video'} is read without the overlay and the same processing is applied, so the whole area is measured wherever the split line is.`; }
+  else {
+    const f = scopeMaskSplit(src, sw, sh, rx, ry, rw, rh);
+    hint = (PIN.it ? 'Measuring the pinned image as shown: only the processed side of the split.' : capCropped ? 'Measuring the screen: only the processed side of the split (this browser cannot read the video without the overlay; Chrome 132 or later can measure the whole picture).' : 'Measuring the whole shared surface: only the processed side of the split (region cropping is unavailable; choose "This tab" for best results).')
+      + (f < 0.1 ? ' The processed side is too narrow to measure: move the split line.' : '');
+  }
+  { const h = $('#scopeHint'); if (h.textContent !== hint) h.textContent = hint; }
   if (mode === 'hist') {
     const bins = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]; let mx = 1;
-    for (let i = 0; i < src.length; i += 4) for (let k = 0; k < 3; k++) bins[k][src[i + k]]++;
+    for (let i = 0; i < src.length; i += 4) if (src[i + 3]) for (let k = 0; k < 3; k++) bins[k][src[i + k]]++;
     for (let k = 0; k < 3; k++) for (let i = 2; i < 254; i++) mx = Math.max(mx, bins[k][i]);
     sg.globalCompositeOperation = 'source-over'; sg.fillStyle = '#000'; sg.fillRect(0, 0, W, H);
     sg.globalCompositeOperation = 'lighter';
@@ -1517,6 +1597,7 @@ function drawScope() {
   if (mode === 'vector') {
     const cx = W / 2, cy = H / 2, sc = H * 0.95;
     for (let i = 0; i < src.length; i += 4) {
+      if (!src[i + 3]) continue; // Split の元の側・線の近く (測らない)
       const r = src[i] / 255, g = src[i + 1] / 255, b = src[i + 2] / 255;
       const cb = -0.1146 * r - 0.3854 * g + 0.5 * b, cr = 0.5 * r - 0.4542 * g - 0.0458 * b;
       const x = Math.round(cx + cb * sc), y = Math.round(cy - cr * sc);
@@ -1531,6 +1612,7 @@ function drawScope() {
   const parade = mode === 'parade', colW = parade ? W / 3 : W;
   for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
     const i = (y * sw + x) * 4, ox = Math.floor(x / sw * colW);
+    if (!src[i + 3]) continue;
     if (parade) {
       for (let k = 0; k < 3; k++) {
         const j = ((top + Math.round((1 - src[i + k] / 255) * span)) * W + Math.floor(k * colW) + ox) * 4;
@@ -1568,13 +1650,15 @@ async function makeThumb() {
   if (PIN.it && pin.complete && pin.naturalWidth) im = fit(pin, pin.naturalWidth, pin.naturalHeight); // 固定した参照画像 (逆グレードは掛けない: fullColorFn も固定中は掛けない)
   else if (isLocal() && lv.readyState >= 2) { x.drawImage(lv, 0, 0, W, H); im = x.getImageData(0, 0, W, H); } // ローカルの動画: 今のコマ (グレードは下で掛ける)
   else if (video && !video.local && capVideo && capVideo.readyState >= 2 && !capLock()) { // タブ共有中: フィルタと重ね描きを外した素の画面を読む
+    CAP.hold++; try { await capSetMode('crop'); // Element Capture にしていても、今の切り出しで読む
     rawView = true; render();
     try {
-      await sleep(400); // フィルタなしの画面がキャプチャに届くまで待つ
+      await sleep(400); await capFresh(); // フィルタなしの画面がキャプチャに届くまで待つ
       const vw = capVideo.videoWidth, vh = capVideo.videoHeight, r = stage.getBoundingClientRect();
       if (vw && vh) im = capCropped ? fit(capVideo, r.width, r.height, 0, 0, vw, vh)
         : fit(capVideo, r.width, r.height, r.left * vw / innerWidth, r.top * vh / innerHeight, r.width * vw / innerWidth, r.height * vh / innerHeight);
     } finally { rawView = false; render(); }
+    } finally { CAP.hold--; }
   }
   if (!im && video && !video.local) {
     try { x.drawImage(await loadImg(`https://i.ytimg.com/vi/${video.id}/mqdefault.jpg`), 0, 0, W, H); im = x.getImageData(0, 0, W, H); } catch (e) { im = null; }
@@ -1823,7 +1907,7 @@ async function importKeepsFile(f) {
     if (o.version > KF.version) return bad('That Keeps file was made by a newer version of YT Grade Studio: reload this page to update, then import it again');
     if (!Array.isArray(o.keeps)) return bad('That Keeps file has no list of Keeps');
     if (o.keeps.length > KEEP_MAX) return bad(`That file has too many Keeps (${o.keeps.length}; the limit is ${KEEP_MAX})`);
-    items = o.keeps.filter(q => q && typeof q === 'object' && !Array.isArray(q) && q.grade && typeof q.grade === 'object' && !oldWheels(q.grade))
+    items = o.keeps.filter(q => q && typeof q === 'object' && !Array.isArray(q) && q.grade && typeof q.grade === 'object')
       .map((q, i) => ({ name: cleanName(q.name) || `Imported ${i + 1}`, created: Number.isFinite(Date.parse(q.created)) ? Date.parse(q.created) : Number.isFinite(q.created) ? q.created : Date.now(), grade: gradeClean(q.grade), thumb: okThumb(q.thumb) }));
   } else if (typeof o.format === 'string') return bad(`That JSON is from another tool (format "${String(o.format).slice(0, 40)}")`);
   else return bad('That JSON is not a Keeps file'); // 以前の Save の JSON も受けない (開発中は古い形式との互換を持たない)
@@ -1874,34 +1958,49 @@ async function dgSession() { // 推論は ONNX Runtime Web (WASM)。初回だけ
   ort.env.wasm.wasmPaths = ORT_URL; ort.env.wasm.numThreads = 1;
   return DG.sess = await ort.InferenceSession.create('models/degrade.onnx' + VER, { executionProviders: ['wasm'] });
 }
-// フィルタを外した元の映像を 1 枚取り込む (タブ共有を使う。スコープと同じストリーム)
+// ローカルの動画の今のコマを、動画の枠と同じ形の canvas に置く (黒帯も枠と同じに)。読めなければ null
+function localFrame() {
+  if (!LP.ok || lv.readyState < 2 || !lv.videoWidth) return null;
+  const vw = lv.videoWidth, vh = lv.videoHeight, sr0 = stage.getBoundingClientRect(), A0 = sr0.width / Math.max(1, sr0.height);
+  const W0 = Math.round(Math.max(vw, vh * A0)), H0 = Math.round(W0 / A0), k = Math.min(W0 / vw, H0 / vh);
+  const src = document.createElement('canvas'); src.width = W0; src.height = H0;
+  const g = src.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W0, H0); g.drawImage(lv, (W0 - vw * k) / 2, (H0 - vh * k) / 2, vw * k, vh * k);
+  return src;
+}
+// src の中の動画の枠 (sx, sy, sw, sh) から、サンプル領域だけを切り出す (画素数は枠いっぱいのときと同じくらい)。
+// 枠と暗い覆いは読み取りの間 (rawView) は隠れているが、念のため線の太さ (2px) ぶん内側に寄せる
+function cropSample(src, sx, sy, sw, sh) {
+  const R = sampGet(), full = sampFull(R), sr = stage.getBoundingClientRect(), ix = full ? 0 : 2 / Math.max(1, sr.width), iy = full ? 0 : 2 / Math.max(1, sr.height);
+  const rx = R[0] + ix, ry = R[1] + iy, rw = Math.max(0.01, R[2] - 2 * ix), rh = Math.max(0.01, R[3] - 2 * iy), A = (rw * sr.width) / Math.max(1, rh * sr.height);
+  const c = document.createElement('canvas'); c.width = Math.max(16, Math.round(Math.sqrt(448 * 252 * A))); c.height = Math.max(16, Math.round(448 * 252 / c.width));
+  c.getContext('2d', { willReadFrequently: true }).drawImage(src, sx + rx * sw, sy + ry * sh, rw * sw, rh * sh, 0, 0, c.width, c.height);
+  c._full = full; // 領域を決めたときは黒帯の自動除去をしない (指定した領域をそのまま使う)
+  return c;
+}
+// 一時停止したコマを、フィルタを外した元の映像として 1 枚取り込む (確定の解析の読み取り。再生中の追従は live.js)
 async function grabRawFrame() {
-  let src, sx = 0, sy = 0, sw, sh, raw = false;
-  if (isLocal()) { // ローカルの動画: タブ共有を使わず、<video> の今のコマを直接読む (動画の枠と同じ形に置いて、黒帯も同じに)
-    if (!LP.ok || lv.readyState < 2 || !lv.videoWidth) return null;
-    const vw = lv.videoWidth, vh = lv.videoHeight, sr0 = stage.getBoundingClientRect(), A0 = sr0.width / Math.max(1, sr0.height);
-    const W0 = Math.round(Math.max(vw, vh * A0)), H0 = Math.round(W0 / A0), k = Math.min(W0 / vw, H0 / vh);
-    src = document.createElement('canvas'); src.width = W0; src.height = H0;
-    const g = src.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W0, H0); g.drawImage(lv, (W0 - vw * k) / 2, (H0 - vh * k) / 2, vw * k, vh * k);
-    sw = W0; sh = H0;
+  let src, sx = 0, sy = 0, sw, sh;
+  if (isLocal()) { // ローカルの動画: タブ共有を使わず、<video> の今のコマを直接読む
+    src = localFrame(); if (!src) return null; sw = src.width; sh = src.height;
   } else {
   if (!capStream) await startScopes();
   if (!capVideo) return null;
-  rawView = true; raw = true; render();
+  CAP.hold++; try {
+  await capSetMode('crop'); // Element Capture にしていたら、今の切り出しに戻す
+  rawView = true; render();
   await sleep(400); // フィルタなしの画面がキャプチャに届くまで待つ
+  await capFresh(); // 切り出しを戻した直後なら、戻した後のコマが届くまで待つ (戻していなければ待たない)
   const vw = capVideo.videoWidth, vh = capVideo.videoHeight; src = capVideo; sw = vw; sh = vh;
   if (!capCropped) { // 領域の切り出しが使えないブラウザ: タブ全体からプレイヤーの位置を切り出す
     const r = stage.getBoundingClientRect(), kx = vw / innerWidth, ky = vh / innerHeight;
     sx = r.left * kx; sy = r.top * ky; sw = r.width * kx; sh = r.height * ky;
   }
+  const c = cropSample(src, sx, sy, sw, sh);
+  rawView = false; render();
+  return c;
+  } finally { CAP.hold--; }
   }
-  // サンプル領域だけを切り出す。枠と暗い覆いは rawView の間は隠れているが、念のため線の太さ (2px) ぶん内側に寄せる
-  const R = sampGet(), full = sampFull(R), sr = stage.getBoundingClientRect(), ix = full ? 0 : 2 / Math.max(1, sr.width), iy = full ? 0 : 2 / Math.max(1, sr.height);
-  const rx = R[0] + ix, ry = R[1] + iy, rw = Math.max(0.01, R[2] - 2 * ix), rh = Math.max(0.01, R[3] - 2 * iy), A = (rw * sr.width) / Math.max(1, rh * sr.height);
-  const c = document.createElement('canvas'); c.width = Math.max(16, Math.round(Math.sqrt(448 * 252 * A))); c.height = Math.max(16, Math.round(448 * 252 / c.width)); // 画素数は枠いっぱいのときと同じくらい
-  c.getContext('2d', { willReadFrequently: true }).drawImage(src, sx + rx * sw, sy + ry * sh, rw * sw, rh * sh, 0, 0, c.width, c.height);
-  c._full = full; // 領域を決めたときは黒帯の自動除去をしない (指定した領域をそのまま使う)
-  if (raw) { rawView = false; render(); }
+  const c = cropSample(src, sx, sy, sw, sh);
   return c;
 }
 function trimBars(c) { // 上下左右の黒帯 (レターボックス) を外す。各辺 25% まで
@@ -1914,25 +2013,28 @@ function trimBars(c) { // 上下左右の黒帯 (レターボックス) を外�
   while (r > W * 0.75 && dark(r - 1, t, r, b)) r--;
   return [l + (l ? 2 : 0), t + (t ? 2 : 0), r - (r < W ? 2 : 0), b - (b < H ? 2 : 0)];
 }
-function dgMakeFrame(c) {
+function dgMakeFrame(c, noThumb) { // noThumb: 再生中の追従 (サムネイルは作らない)
   const [l, t, r, b] = c._full === false ? [0, 0, c.width, c.height] : trimBars(c), S = 224;
   const m = document.createElement('canvas'); m.width = m.height = S; // モデルの入力 (224x224 に縮める)
   const mx = m.getContext('2d', { willReadFrequently: true }); mx.drawImage(c, l, t, r - l, b - t, 0, 0, S, S);
   const d = mx.getImageData(0, 0, S, S).data, px = new Float32Array(S * S * 3), chw = new Float32Array(S * S * 3);
   let lum = 0;
   for (let i = 0; i < S * S; i++) for (let k = 0; k < 3; k++) { const v = d[i * 4 + k] / 255; px[i * 3 + k] = v; chw[k * S * S + i] = v; lum += v; }
+  if (noThumb) return { px, chw, thumb: null, mean: lum / (S * S * 3), part: c._full === false };
   const thumb = document.createElement('canvas'), k = Math.min(352 / (r - l), 198 / (b - t)); // 左のプレビュー: 解析に使った絵 (領域) を縦横比のまま
   thumb.width = Math.max(1, Math.min(352, Math.round((r - l) * k))); thumb.height = Math.max(1, Math.min(198, Math.round((b - t) * k)));
   thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, thumb.width, thumb.height);
   return { px, chw, thumb, mean: lum / (S * S * 3), part: c._full === false };
 }
-// フレームから逆グレードを推定する。推定器と強さは ① De-grade のパネルの設定を使う (Grade タブの推定も同じ)
-async function estimateNeutral(frames, prev) {
-  const method = $('#dgMethod').value; let p;
+// モデルを 1 回通す。一時停止の解析と再生中の追従が重ならないよう、順番に通す
+function dgInfer(sess, chw) { const run = () => sess.run({ image: new ort.Tensor('float32', chw, [1, 3, 224, 224]) }); return DG.q = (DG.q || Promise.resolve()).then(run, run); }
+// フレームから逆グレードの変換 p を推定する (一時停止の解析と再生中の追従で共通)
+async function framesP(frames, method) {
+  let p;
   if (method === 'none') p = CL.cmcIdentity();
   else if (method === 'ml') {
     const sess = await dgSession();
-    for (const f of frames) if (!f.ml) f.ml = CL.cmcFromParams((await sess.run({ image: new ort.Tensor('float32', f.chw, [1, 3, 224, 224]) })).params.data);
+    for (const f of frames) if (!f.ml) f.ml = CL.cmcFromParams((await dgInfer(sess, f.chw)).params.data);
     p = CL.cmcMean(frames.map(f => f.ml));
   } else {
     const n = frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0; // 1 画素おきに全フレームを集める
@@ -1940,7 +2042,13 @@ async function estimateNeutral(frames, prev) {
     p = CL.estimateStat(all);
   }
   p = CL.cmcValidate(p); if (!p) throw new Error('estimate produced invalid parameters');
-  const nt = { on: true, method, p, tone: +$('#dgTone').value, color: +$('#dgColor').value, wb: $('#dgWb').value, wbS: +$('#dgWbS').value, wbGain: prev ? prev.wbGain : null };
+  return p;
+}
+// 推定した p と ① のパネルのつまみ (Tone / Color / WB) から逆グレードの値を作る
+const ntUI = (method, p, wbGain) => ({ on: true, method, p, tone: +$('#dgTone').value, color: +$('#dgColor').value, wb: $('#dgWb').value, wbS: +$('#dgWbS').value, wbGain });
+// フレームから逆グレードを推定する。推定器と強さは ① De-grade のパネルの設定を使う (Grade タブの推定も同じ)
+async function estimateNeutral(frames, prev) {
+  const method = $('#dgMethod').value, nt = ntUI(method, await framesP(frames, method), prev ? prev.wbGain : null);
   ntWb(nt, frames); return nt;
 }
 async function dgEstimate() { state.neutral = await estimateNeutral(DG.frames, state.neutral); dgSync(); update(); }
@@ -1970,7 +2078,7 @@ async function grRun() {
     if (!video || video.id !== vid) return; // 推定の間に動画が替わった
     state.gnt = { ...nt, vid }; GRS.frame = f; GRS.vid = vid; update(); saveHash();
   } catch (e) { console.error(e); GRS.err = 'De-grade estimate failed: ' + (e && e.message || e); }
-  finally { DG.busy = false; GRS.msg = ''; rawView = false; tabUI(); }
+  finally { DG.busy = false; GRS.msg = ''; rawView = false; tabUI(); if (typeof liveDrop === 'function') liveDrop(); } // 確定した: 再生中の仮の値をやめる
 }
 async function dgRun(add) {
   if (DG.busy) return;
@@ -1987,7 +2095,7 @@ async function dgRun(add) {
     $('#dgStatus').textContent = 'Estimating…';
     await dgEstimate();
   } catch (e) { console.error(e); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); toast('De-grade failed'); }
-  finally { DG.busy = false; rawView = false; }
+  finally { DG.busy = false; rawView = false; if (typeof liveDrop === 'function') liveDrop(); } // 確定した: 再生中の仮の値をやめる
 }
 // LUT の中身を小さく描く: 16 枚のスライス (青) を 8x2 に並べ、各スライス内は横が赤・縦が緑。fn が無ければ恒等
 // LUT の中身を読める形で描く。左: グレーを入れたときの R / G / B の出力 (トーンカーブ。3 本が離れている所が色かぶり)。
@@ -2140,7 +2248,6 @@ for (const id of ['dgTone', 'dgColor', 'dgWbS']) for (const e of [$('#' + id), $
 // 自動解析: 動画を一時停止するたびに、その場面で Analyze frame を実行する (De-grade タブを開いている間だけ)
 // 停止中の再生位置を見張る: 一時停止・コマ送り・タイムスライダーの移動のどれでも、位置が変わって 0.5 秒落ち着いたら解析する
 const DGA = { seen: -1, stable: 0, done: { dg: '', grade: '' } }; // done: タブごとに、最後に自動解析した「動画@位置」
-function dgAutoOnState() {}
 // 自動解析の帯: 今の状態 (ON / OFF / タブ共有待ち) と、次に何をすればよいかを 1 か所に出す
 // De-grade タブで共有がまだ無いときは、動画の上に開始ボタン (#capGate) を出す: 1 回のクリックで共有の許可を求め、許可されたら再生する
 function dgAutoUI() {
@@ -2189,6 +2296,7 @@ setInterval(() => {
  * De-grade タブ: AUTO ANALYZE がオンのとき。Grade タブ: DE-GRADE FIRST がオンのとき (グレードだけなら再生中も正しいので出さない) */
 function playHintText() {
   if (!video || !pOK() || P().getPlayerState() !== 1 || PIN.it || bypass || capLock()) return '';
+  if (liveNp()) return 'Live preview: the de-grade follows the video while it plays — pause to analyze and fix it for that frame'; // 再生中の追従 (live.js)
   if (curTab() === 'dg') return $('#dgAuto').checked ? 'Playing: the de-grade fits the last paused frame — pause to analyze this one' : '';
   if (!state.dgFirst) return '';
   return grSource() === 'dg' ? 'Playing: the de-grade fits the frame analyzed in ① De-grade — re-analyze there for this scene'
@@ -2562,6 +2670,7 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
     if (typeof s.autoAn === 'boolean') $('#dgAuto').checked = s.autoAn;
+    if (typeof s.live === 'boolean') $('#dgLive').checked = $('#grLive').checked = s.live;
     dgAutoUI();
   }
   if (s && s.samp && typeof s.samp === 'object') for (const [k, r] of Object.entries(s.samp)) { // サンプル領域 (動画ごと)

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612130123">
+<link rel="stylesheet" href="style.css?v=202612130140">
 </head>
 <body class="tab-dg">
 <header>
@@ -44,6 +44,7 @@
         <p id="grSrc"></p>
         <p id="grNone" hidden></p>
       </div>
+      <label class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often."><input type="checkbox" id="grLive" checked> Follow while playing <span class="liveSt"></span></label>
       <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
     </div>
     <div id="amtRow" class="sliders amtRow" title="How much of the grade is applied: moving it moves the wheels, sliders and curves themselves toward default (0 = all default, 1 = as set). The settings at 1.00 are kept behind the scenes; a value that hits a slider limit stops there (orange). Editing a wheel or curve below 1.00 works back from what you set, so returning to that amount gives the same value. Below 0.10 an edit keeps what you see and sets this back to 1.00. Double-click: back to 1.00. Hover: enlarge"></div>
@@ -76,6 +77,7 @@
       <div id="dgAutoBar" title="Auto analyze: whenever the paused video shows a new frame (pause, frame step, or moving the time slider while paused), that frame is analyzed and the look LUT is updated. It reads the frame through tab capture, which the browser asks you to allow once.">
         <div class="autohead"><b>AUTO ANALYZE</b><span id="dgAutoState">ON</span><button id="dgAutoBtn">Turn off</button></div>
         <p id="dgAutoMsg"></p>
+        <label class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often."><input type="checkbox" id="dgLive" checked> Follow while playing <span class="liveSt"></span></label>
         <button id="dgCapBtn" class="primary" hidden>Allow tab capture</button>
         <input type="checkbox" id="dgAuto" checked hidden>
       </div>
@@ -132,10 +134,12 @@
     <div class="pinHint" hidden>Click to show the video</div><div class="pinHint" hidden>Click to show the video</div><div id="playHint" hidden></div>
     <div id="stage">
       <div id="keepPv" hidden></div>
+      <div id="vidWrap"><!-- 動画だけ (YouTube のプレイヤー 2 枚とローカルの動画)。再生中の追従はここだけを読む (Element Capture)。重ねるものは外 (兄弟) に置く -->
       <iframe id="yt" title="YouTube player"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <video id="lv" hidden playsinline preload="auto"></video>
+      </div>
       <img id="pinRef" alt="" hidden>
       <canvas id="pinCv" hidden></canvas>
       <div id="gradeOvA" class="ov"></div><div id="gradeOv" class="ov"></div>
@@ -240,8 +244,9 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612130123"></script>
-<script src="uegrade.js?v=202612130123"></script>
-<script src="app.js?v=202612130123"></script>
+<script src="colorlab.js?v=202612130140"></script>
+<script src="uegrade.js?v=202612130140"></script>
+<script src="app.js?v=202612130140"></script>
+<script src="live.js?v=202612130140"></script>
 </body>
 </html>

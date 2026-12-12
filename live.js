@@ -1,0 +1,121 @@
+'use strict';
+/* 再生中の追従 (Live): 再生中のコマから逆グレードを推定し続け、画面のフィルタにだけ掛ける「仮の値」。app.js の後に読む。
+ *
+ * - 一時停止したときの処理と結果は今までと同じ: 止めたコマは app.js の grabRawFrame → dgRun / grRun (今の読み取り経路) で確定する。
+ *   仮の値は state に入れない。保存・URL・Send・Keep・UE values・Undo の履歴・既定から動いた印・「効いていない」の知らせは確定の値だけを見る。
+ * - 読み取り: ローカルの動画は <video> を直接読む。YouTube はタブ共有の切り出しを Element Capture (#vidWrap だけ。上に重ねた
+ *   フィルタは写らない) に切り替えて読む (app.js の capSetMode)。止めたら今の切り出し (cropTo(#stage)) に戻す。
+ *   Element Capture が無いブラウザ・タブ共有が無いときは追従しない (今のまま)。
+ * - 推定: 一時停止と同じ前処理 (サンプル領域 → 黒帯の除去 → 224) と同じ推定器・つまみ。値は移動平均でならし、
+ *   場面の切り替わり (カット) では前の値を捨てる。ホワイトバランスのゲインも同じようにならす。
+ * - 負荷: 1 回にかかる時間がメインスレッドの 15% を超えないように間隔を広げる (250ms → 最大 1000ms)。 */
+const LIVE = {
+  nt: null, vid: '', tab: '', // 仮の逆グレード (estimateNeutral と同じ形) と、どの動画・タブの分か
+  hold: 0, // 一時停止のあと、自動解析が確定するまで仮の値を出しておく期限 (performance.now)。確定したら liveDrop で 0
+  p: null, g: null, sig: null, // ならした推定・WB のゲイン・前のコマの特徴 (カットの検出)
+  busy: false, period: 250, next: 0, cost: [], playing: false, shown: false, err: '',
+  stats: { steps: 0, cuts: 0, ms: [] }, // 試験・調べもの用
+};
+const LIVE_EMA = 0.25, LIVE_CUT = 0.06, LIVE_MIN = 250, LIVE_MAX = 1000, LIVE_LOAD = 0.15, LIVE_HOLD = 2500, LIVE_STALE = 3000;
+
+const liveChecks = () => [$('#dgLive'), $('#grLive')];
+const liveOn = () => $('#dgLive').checked;
+// 今のタブで追従してよいか (再生中かどうかは別): 逆グレードを動画に掛ける設定のときだけ
+function liveTab() {
+  if (!liveOn() || !video || PIN.it || bypass || $('#dgMethod').value === 'none') return false;
+  if (curTab() === 'dg') return $('#dgAuto').checked; // Apply to the video は常にオン (2026-12-13 の決定)
+  return state.dgFirst;
+}
+const livePlaying = () => pOK() && P().getPlayerState() === 1 && !SEEK.drag && !document.hidden;
+// コマを読めるか: ローカルの動画は直接、YouTube はタブ共有 (このタブ) + Element Capture
+const liveReadable = () => isLocal() ? LP.ok : !!capStream && CAP.elemOK;
+
+// 画面に掛ける仮の逆グレード (app.js の liveNp から呼ぶ)。読み取りの間 (rawView) と、動画・タブが替わった後は出さない
+function liveShown() {
+  const L = LIVE;
+  if (!L.nt || rawView || !video || L.vid !== video.id || L.tab !== curTab() || !liveTab()) return null;
+  if (!L.playing && performance.now() > L.hold) return null;
+  if (!isLocal() && L.playing && performance.now() - CAP.frameAt > LIVE_STALE) return null; // Element Capture のコマが来ない (動かない場面、または枠が条件を外れた): 古い推定を出し続けない
+  return neutralEff(L.nt);
+}
+// 自動解析が確定した (または読めなかった): 仮の値をやめて確定の値に戻す
+function liveDrop() { LIVE.hold = 0; liveSync(); }
+function liveReset() { const L = LIVE; L.nt = L.p = L.g = L.sig = null; L.hold = 0; liveSync(); }
+
+// 16x9 の平均色 (0..1)。前のコマとの差が LIVE_CUT を超えたら場面の切り替わり
+function liveSig(px) {
+  const S = 224, o = new Float32Array(16 * 9 * 3), n = (S / 16) * (S / 9);
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 3, c = (Math.floor(y * 9 / S) * 16 + Math.floor(x * 16 / S)) * 3; o[c] += px[i]; o[c + 1] += px[i + 1]; o[c + 2] += px[i + 2]; }
+  for (let i = 0; i < o.length; i++) o[i] /= n; return o;
+}
+const liveSigDiff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; };
+// 推定のならし: パラメータごとに a + (b - a) * k (cmcMean と同じく、パラメータの空間で混ぜる)
+const lerpA = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+const lerpP = (a, b, k) => ({ c1: a.c1.map((c, i) => lerpA(c, b.c1[i], k)), m: lerpA(a.m, b.m, k), b: lerpA(a.b, b.b, k), c2: a.c2.map((c, i) => lerpA(c, b.c2[i], k)) });
+
+// 今のコマを読む (サンプル領域を切り出したもの)。読めなければ null
+function liveRead() {
+  if (isLocal()) { const s = localFrame(); return s && cropSample(s, 0, 0, s.width, s.height); }
+  const v = capVideo; if (CAP.mode !== 'elem' || !v || v.readyState < 2 || !v.videoWidth) return null;
+  if (CAP.frameAt <= CAP.at + 50) return null; // 切り替えの後のコマがまだ来ていない (古いコマには重ねたフィルタが写っている)
+  return cropSample(v, 0, 0, v.videoWidth, v.videoHeight); // Element Capture の絵は #vidWrap = 動画の枠そのもの
+}
+
+async function liveStep() {
+  const L = LIVE, vid = video.id, tab = curTab(), t0 = performance.now();
+  L.busy = true; let done = false;
+  try {
+    const c = liveRead(); if (!c) return;
+    const f = dgMakeFrame(c, true); if (f.mean < 0.02) return; // 真っ黒なコマ (読み込み中など) は使わない
+    const sig = liveSig(f.px), cut = !L.sig || liveSigDiff(sig, L.sig) > LIVE_CUT; L.sig = sig;
+    const method = $('#dgMethod').value, p = await framesP([f], method);
+    if (!video || video.id !== vid || curTab() !== tab || !L.playing) return; // 推定の間に動画・タブが替わった・止めた
+    const fresh = cut || !L.p || L.vid !== vid || L.tab !== tab;
+    if (fresh && L.p) L.stats.cuts++;
+    L.p = fresh ? p : lerpP(L.p, p, LIVE_EMA);
+    const nt = ntUI(method, L.p, null);
+    if (nt.wb !== 'off') { ntWb(nt, [f]); L.g = fresh || !L.g ? nt.wbGain : lerpA(L.g, nt.wbGain, LIVE_EMA); nt.wbGain = L.g; }
+    L.nt = nt; L.vid = vid; L.tab = tab; L.err = '';
+    L.stats.steps++; done = true;
+    applyFilter();
+  } catch (e) { L.err = String(e && e.message || e); console.warn('live step failed', e); }
+  finally {
+    const ms = performance.now() - t0; L.busy = false;
+    if (done) { L.cost.push(ms); if (L.cost.length > 8) L.cost.shift(); L.stats.ms.push(+ms.toFixed(1)); if (L.stats.ms.length > 400) L.stats.ms.shift(); } // 読めなかった回は数えない
+    if (L.cost.length) { // 負荷の守り: 重い PC では間隔を広げる。中央値で見る (最初のモデルの読み込みのような 1 回だけの重さには引きずられない)
+      const med = [...L.cost].sort((a, b) => a - b)[L.cost.length >> 1];
+      L.period = clamp(Math.round(med / LIVE_LOAD), LIVE_MIN, LIVE_MAX);
+    }
+    L.next = t0 + L.period;
+  }
+}
+
+// 100ms ごと: 再生しているかを見て、キャプチャの切り出しを合わせ、間隔が来たら推定する
+function liveTick() {
+  const L = LIVE, tab = liveTab(), playing = tab && livePlaying() && !DG.busy, now = performance.now();
+  if (L.vid && video && (L.vid !== video.id || L.tab !== curTab()) && !L.busy) liveReset(); // 動画・タブが替わった
+  // 再生が止まった: 自動解析が確定するまで (最長 LIVE_HOLD) 仮の値を出しておく。確定しないなら (オフ・読めない) すぐ戻す
+  if (L.playing && !playing) {
+    const auto = canRead() && (curTab() === 'dg' ? $('#dgAuto').checked : grAuto());
+    L.hold = auto && pOK() && P().getPlayerState() === 2 ? now + LIVE_HOLD : 0;
+  }
+  L.playing = playing;
+  // YouTube: 共有中は Element Capture (動画の部分だけ) で読む。再生中の追従と、スコープ (止めている間も、処理を計算で掛けて全面を測る) のため。
+  // 一時停止の解析・Keep のサムネイルは自分で今の切り出し (crop) に戻して読む。その間 (DG.busy・rawView) は切り替えない。参照画像を固定中は画面を測るので crop
+  if (!isLocal() && capStream && !DG.busy && !rawView && !CAP.hold) capSetMode(CAP.elemOK && !PIN.it ? 'elem' : 'crop');
+  if (playing && liveReadable() && !L.busy && now >= L.next) liveStep();
+  liveSync();
+}
+setInterval(liveTick, 100);
+
+// 表示: 仮の値の出し入れでフィルタを掛け直す。帯の一言 (追従中か) を合わせる
+function liveSync() {
+  const L = LIVE, shown = !!liveShown();
+  if (shown !== L.shown) { L.shown = shown; applyFilter(); }
+  const st = !liveOn() ? '' : !liveTab() ? '' : !liveReadable() ? (isLocal() || capStream ? 'not available in this browser' : 'needs tab capture')
+    : L.playing ? (L.nt && shown ? 'following' : 'starting…') : '';
+  for (const e of document.querySelectorAll('.liveSt')) if (e.textContent !== st) e.textContent = st;
+  for (const e of document.querySelectorAll('.liveRow')) e.classList.toggle('act', shown && L.playing);
+}
+// 帯の切り替え (① と ② の 2 か所。同じ設定)
+for (const c of liveChecks()) c.addEventListener('change', () => { for (const d of liveChecks()) d.checked = c.checked; if (!c.checked) liveReset(); liveSync(); saveSession(); });
