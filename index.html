@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121841">
+<link rel="stylesheet" href="style.css?v=202612121843">
 </head>
 <body class="tab-dg">
 <header>
@@ -98,6 +98,19 @@
         <figure><canvas id="dgBefore" width="352" height="198"></canvas><figcaption>Original</figcaption></figure>
         <figure><canvas id="dgAfter" width="352" height="198"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
       </div>
+      <div class="phead sec"><b>LUT</b><small>left: gray curves · right: color shift · hover: the LUT</small></div>
+      <div class="lutrow">
+        <canvas id="lutLook" width="448" height="200" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
+        <div class="lutinfo"><b>Look</b><small>neutral → this look</small>
+          <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
+          <span><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></span></div>
+      </div>
+      <div class="lutrow">
+        <canvas id="lutInv" width="448" height="200" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
+        <div class="lutinfo"><b>De-grade</b><small>original → neutral</small>
+          <span><button id="dgInvUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="33-point .cube">.cube</button></span></div>
+      </div>
+      <p class="hint">The look LUT is the exact inverse of the de-grade.</p>
       <div class="sliders dgs">
         <label for="dgMethod" title="What estimates the base transform. ML: a small network trained on real footage references and synthetic grades. Statistical: per-luma tint removal, black/white point, saturation. None: use only the white balance below.">Estimator</label>
         <select id="dgMethod"><option value="ml">ML model</option><option value="stat">Statistical</option><option value="none">None (white balance only)</option></select>
@@ -113,21 +126,8 @@
       <div class="dgrow">
         <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the lens, wheels and curves are applied in the Grade tab on top of it (when “De-grade the video first” is on there)."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
-      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b></button></div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
-      <div class="phead sec"><b>LUT</b><small>left: tone curves of gray (R G B) on the color each gray turns into (cast ×2.5; bottom strips: output over input) · right: color shift · hover: the LUT itself</small></div>
-      <div class="lutrow">
-        <canvas id="lutLook" width="448" height="200" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-        <div class="lutinfo"><b>Look</b><small>neutral → this look</small>
-          <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
-          <span><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></span></div>
-      </div>
-      <div class="lutrow">
-        <canvas id="lutInv" width="448" height="200" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
-        <div class="lutinfo"><b>De-grade</b><small>original → neutral</small>
-          <span><button id="dgInvUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="33-point .cube">.cube</button></span></div>
-      </div>
-      <p class="hint">The look LUT is the exact inverse of what is undone here. Tone 0 + Color 1 gives a LUT with the color of the look only; White balance moves the remaining cast into the LUT as well.</p>
+      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b></button></div>
     </div>
   </aside>
 
@@ -233,8 +233,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121841"></script>
-<script src="uegrade.js?v=202612121841"></script>
-<script src="app.js?v=202612121841"></script>
+<script src="colorlab.js?v=202612121843"></script>
+<script src="uegrade.js?v=202612121843"></script>
+<script src="app.js?v=202612121843"></script>
 </body>
 </html>
