@@ -777,7 +777,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? vref(video, t ?? video.start ?? 0) : tabVid[curTab()] },
-      state, split, splitPos, splitY, splitAng, splitA, splitTabs: { dg: SPL.dg, grade: SPL.grade, [curTab()]: splGet() }, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
+      state: realState(), split, splitPos, splitY, splitAng, splitA, splitTabs: { dg: SPL.dg, grade: SPL.grade, [curTab()]: splGet() }, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
@@ -790,7 +790,7 @@ function saveHash() {
     const p = new URLSearchParams();
     if (video && !video.local) { p.set('v', video.id); if (video.start >= 1) p.set('t', Math.floor(video.start)); } // ローカルの動画は URL に入れられない (グレードの値だけ)
     { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (o && !o.local && video && o.id !== video.id) p.set('vo', o.id); } // もう一方のタブの動画 (違うときだけ)
-    if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
+    { const st = realState(); if (JSON.stringify(st) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(st))); }
     if (document.body.classList.contains('big')) p.set('big', '1');
     p.set('tab', document.body.classList.contains('tab-dg') ? 'dg' : 'grade');
     history.replaceState(null, '', p.toString() ? '#' + p : location.pathname + location.search);
@@ -1573,7 +1573,7 @@ function renderKeeps() {
   keepURLs.forEach(u => URL.revokeObjectURL(u)); keepURLs = [];
   keepBar.replaceChildren(...keeps.map(k => {
     const d = document.createElement('div'); d.className = 'keep' + (k.id === activeKeep ? ' on' : ''); d.dataset.id = k.id;
-    d.title = `${k.name}\nClick: apply this grade`;
+    d.title = `${k.name}\nHover: preview this grade (moving away puts yours back)\nClick: apply it`;
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
@@ -1583,6 +1583,7 @@ function renderKeeps() {
     d.append(acts); return d;
   }));
   $('#keepAdd').title = `Keep the current grade with a thumbnail (${keeps.length}/${KEEP_MAX}, stored in this browser)`;
+  pvMark();
 }
 async function addKeep() {
   if (keeps.length >= KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some to add more`);
@@ -1611,6 +1612,7 @@ keepBar.addEventListener('click', async e => {
       k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
     } else {
       // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
+      pvEnd(); // 試し見中なら、まず元の設定に戻してから当てる (見た目は同じ。Undo・保存は確定の値で)
       const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)); // Undo は付けない (本人の指示。タイルが選択状態になるので、文だけで知らせる)
       setGrade(keepGrade(k)); $('#look').selectedIndex = lookIdx = 0; activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
       // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
@@ -1618,6 +1620,37 @@ keepBar.addEventListener('click', async e => {
     }
   } catch (err) { console.error(err); toast('Keep operation failed'); }
 });
+/* Keep の試し見: マウスを乗せている間だけ、そのグレードを画面に出す (見るだけ)。クリックせずに一覧の外へ出ると、乗せる前の設定に戻す。
+ * 乗せる前の state を文字列で預け (PV.saved)、保存・共有 URL には預けた方を書く (realState)。Undo の履歴・Keep・ルックの選択は触らない。
+ * 乗せてから PV_WAIT ms 待って出す (通り過ぎただけでちらつかないように)。試し見の途中で隣の Keep へ移ると、戻さずにすぐ切り替える。
+ * キー操作・一覧の外での押し下げ・ウィンドウを離れる、では先に元へ戻す。タッチ (ホバーが無い) ではしない */
+const PV = { on: false, id: null, saved: null, tim: 0, watch: 0 }, PV_WAIT = 120;
+function realState() { return PV.on ? JSON.parse(PV.saved) : state; } // 確定している設定 (試し見中は預けた方)
+function pvMark() {
+  for (const c of keepBar.children) c.classList.toggle('pv', PV.on && +c.dataset.id === PV.id);
+  const n = $('#keepPv'), k = PV.on && keeps.find(q => q.id === PV.id); n.hidden = !k; if (k) n.textContent = `Previewing "${k.name}" — click to apply`;
+}
+function pvShow(k) {
+  if (!PV.on) { PV.saved = JSON.stringify(state); PV.on = true; PV.watch = setInterval(() => { if (!keepBar.matches(':hover')) pvEnd(); }, 250); } // 見張り: マウスが一気に YouTube の枠 (iframe) へ移ると、一覧を離れた知らせが来ないことがある
+  PV.id = k.id; applyState({ ...JSON.parse(PV.saved), ...keepGrade(k) }); pvMark(); // クリックで当てたとき (setGrade) と同じ作り方
+}
+function pvEnd() { // 試し見をやめて元の設定に戻す (試し見していなければ何もしない)
+  clearTimeout(PV.tim); if (!PV.on) return;
+  clearInterval(PV.watch); const s = PV.saved; PV.on = false; PV.id = null; PV.saved = null; applyState(JSON.parse(s)); pvMark();
+}
+keepBar.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse' || e.buttons) return;
+  const el = e.target.closest('.keep');
+  if (!el) return; // タイルの間のすき間: 今の試し見のまま
+  if (e.target.closest('.acts')) { pvEnd(); return; } // 名前の変更・削除のボタンの上では試し見しない
+  const k = keeps.find(q => q.id === +el.dataset.id); if (!k || (PV.on && PV.id === k.id)) return;
+  clearTimeout(PV.tim);
+  if (PV.on) pvShow(k); else PV.tim = setTimeout(() => { if (el.matches(':hover') && !el.querySelector('.acts:hover')) pvShow(k); }, PV_WAIT);
+});
+keepBar.addEventListener('pointerleave', () => pvEnd());
+addEventListener('keydown', () => pvEnd(), true);
+addEventListener('pointerdown', e => { if (!e.target.closest || !e.target.closest('#keeps')) pvEnd(); }, true);
+addEventListener('blur', () => pvEnd());
 idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => console.warn('IndexedDB keeps read failed', e));
 
 /* ---------- de-grade: 元の映像から素の状態を推定し、素 → 元のルックの LUT を作る ---------- */

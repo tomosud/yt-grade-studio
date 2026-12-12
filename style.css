@@ -64,6 +64,9 @@ h1 span { color: var(--tx); font-weight: 400; }
 .keep { position: relative; flex: 0 0 auto; width: 96px; height: 54px; background: #111214; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; cursor: pointer; }
 .keep:hover { border-color: #888; }
 .keep.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
+.keep.pv { border: 1px dashed var(--acc); }
+#keepPv { position: absolute; z-index: 6; left: 50%; bottom: 10px; transform: translateX(-50%); pointer-events: none;
+  background: #000b; color: var(--tx); border: 1px solid var(--acc); border-radius: 4px; padding: 3px 10px; font-size: 12px; white-space: nowrap; }
 .keep img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .keep span { position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 4px; font-size: 10px; color: #fff; background: #000a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .keep .acts { position: absolute; top: 2px; right: 2px; display: none; gap: 2px; }
