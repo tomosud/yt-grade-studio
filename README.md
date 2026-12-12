@@ -9,8 +9,9 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 
 | 分類 | 内容 |
 | --- | --- |
-| カラーホイール | リフト / ガンマ / ゲイン / オフセット (色 + マスター)。Global / Shadows / Midtones / Highlights の輝度レンジ別に設定可能 (レンジ別の彩度・コントラスト、しきい値つき) |
-| プライマリー | 露出、コントラスト + ピボット、彩度、色相、色温度、ティント、シャドウ、ハイライト、フィルミック (ACES) トーンマップ |
+| カラーホイール | Unreal Engine の Post Process Color Grading と同じ値・同じ式。Global / Shadows / Midtones / Highlights × Saturation / Contrast / Gamma / Gain / Offset (各 R G B W)、Shadows max / Highlights min / max |
+| ホワイトバランス | UE の Temp / Tint (色温度からの色順応) |
+| UE へのコピー | ホイールの値を UE に貼れるテキストで取り出す (**UE values**: Post Process Volume ごと / Settings 構造体 / プロパティの一覧) |
 | カーブ | Y / R / G / B のスプライン カーブ |
 | ポストプロセス | ブルーム、シャープ / ソフト、フィルムグレイン、色収差、ビネット、レターボックス |
 | ルック | ティール & オレンジ、シネマティック、ブリーチバイパス、ノワール ほか |
@@ -29,8 +30,8 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 
 埋め込みプレイヤーは別オリジンの iframe なので、ページ側からピクセルを読むことはできません。そこで全処理を SVG フィルタで表現しています。
 
-- 1 次元で表せる処理 (WB・露出・リフト/ガンマ/ゲイン・コントラスト・トーンマップ・カーブ) は、チャンネル別の 256 点 LUT に焼き込み `feComponentTransfer` 1 段で適用
-- 彩度 / 色相は `feColorMatrix`、ブルーム / シャープは `feGaussianBlur` + `feComposite`、グレインは `feTurbulence`
+- ホイールは UE と同じ計算 (`uegrade.js`: 表示色 → トーンマッパーの逆 → 線形 ACEScg でホイール → Filmic トーンマッパー) を CPU で行う。これは 3D の変換で SVG フィルタに載らないため、映像には「カーブ → 行列 → カーブ」(`feComponentTransfer` → `feColorMatrix` → `feComponentTransfer`) に最小二乗で近似して掛ける。近似の誤差は画面に出る。LUT の書き出し・UE に貼る値・参照写真は近似ではなく正確な計算を使う
+- カーブはチャンネル別の 256 点の表、ブルーム / シャープは `feGaussianBlur` + `feComposite`、グレインは `feTurbulence`
 - Chromium では、プレイヤーに重ねた透明レイヤーの `backdrop-filter: url(#…)` として適用 (iframe 自体への `filter` は動画がハードウェアオーバーレイに載ると無視されるため)。その他のブラウザでは iframe の `filter` にフォールバック
 
 ## 逆グレード (De-grade)
@@ -45,7 +46,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
    - **Color**: 色被せ・チャンネル別のカーブ・チャンネル混合・彩度の部分を打ち消す強さ
    - **White balance**: 推定器の後に重ねる追加のホワイトバランス (Gray world / Shades of gray / White patch)。補正後のフレームに残った色被せを、照明の色かグレードかを問わず取り切って LUT 側へ移す
 4. 右の **REFERENCES** に、中立なホワイトバランスの写真 52 枚 (暗い場面から明るい場面へ明るさの順。人物・カラーチャート・屋内外・やや暗い室内・コントラストのあるライティングなど) へルック LUT を掛けた結果が並ぶ。元の映像と見比べて、ルックが取り出せているかを確かめる。**Hold: no look** を押している間は LUT なしの写真に戻る。写真にマウスを載せると大きく表示され、マウスのボタンを押している間だけ、その写真の無加工 (LUT なし) の表示になる。**+ Image** で自分の画像を足せる (このブラウザの IndexedDB に保存。写真の右上の × で消せる)
-5. パネル下の **LUT** に、書き出される LUT の中身が 2 つ並ぶ (Look = 素 → 元のルック、De-grade = 元 → 素)。それぞれ **UE .png** (256x16、16bit) / **.cube** (33 点) で保存する。UE の素の場面に当てれば、その映像のルックを再現する LUT になる
+5. パネル下の **LUT** に、書き出される LUT の特性が 2 つ並ぶ。左はグレーを入れたときの R / G / B の出力 (トーンカーブ。3 本が離れている所が色かぶり)、右は 12 色相がどこへ動くか (中央の点列はグレーの色かぶりを 2.5 倍に拡大したもの)。マウスを載せると LUT そのもの (16 枚の青スライス) が出る (Look = 素 → 元のルック、De-grade = 元 → 素)。それぞれ **UE .png** (256x16、16bit) / **.cube** (33 点) で保存する。UE の素の場面に当てれば、その映像のルックを再現する LUT になる
 
 ### 仕組み
 
@@ -114,6 +115,18 @@ python tools/train_degrade.py --images <素の画像のフォルダ> --cache <�
 ```
 
 実映像の参照を使うときは `--real <フォルダ>` を足す (`in/<名前>.png` = 元フレーム、`fit/<名前>.png` = 中立版、`fit/<名前>.npy` = 元 → 中立の変換 114 個、`fit/fit.json` = 当てはめの残差)。`--init <.pt>` で既存の重みから続けられる。
+
+## De-grade → Grade → UE の流れ
+
+1. **De-grade** タブ (既定) で映像のルックを取り出す
+2. **Send the look to Grade (UE wheels) →** を押すと、ルックを UE のホイールの値に当てはめて **Grade** タブへ移る。逆グレードは映像に掛けたままなので、Grade タブの絵は「素の映像 + ホイール」= ほぼ元の見た目から始まる
+3. ホイールで加工し、**UE values** で UE に貼るテキストを取り出す (または **Export LUT**。UE では値か LUT のどちらか一方を使う)
+
+当てはめ (Levenberg–Marquardt、数値微分) は、まず Global の RGB 別 15 値、次に Shadows / Midtones / Highlights の 45 値を足す。既定値からの離れに小さな罰を付け、スライダーの範囲に収める。ホイールで表せるのは全体の色調とトーンで、「緑だけ青緑に寄せる」ような色相をずらすルックは表せない (実映像のルック 40 件での誤差の中央値は 1.6〜1.7 / 255。Python での実測)。
+
+UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。**UE の実機に貼って見た目が合うかは未確認**。
+
+以前の版 (独自のリフト / ガンマ / ゲインのホイール) で作ったグレードは値の意味が違うため引き継がれない (カーブ・エフェクト・逆グレードは残る)。
 
 ## Unreal Engine での LUT の扱い (UE 5.8 で検証)
 

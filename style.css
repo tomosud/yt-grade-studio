@@ -95,7 +95,7 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .gcol { display: flex; flex-direction: column; gap: 4px; }
 .dgs { grid-template-columns: auto 1fr 34px; }
 .lutrow { display: flex; gap: 8px; align-items: center; }
-.lutrow canvas { width: 224px; height: 56px; flex: 0 0 auto; image-rendering: pixelated; border: 1px solid var(--line); background: #000; }
+.lutrow canvas { width: 224px; height: 100px; flex: 0 0 auto; border: 1px solid var(--line); background: #000; }
 .lutinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lutinfo b { color: #fff; font-size: 11px; } .lutinfo small { color: var(--dim); }
 .lutinfo span { display: flex; gap: 4px; margin-top: 2px; } .lutinfo button { padding: 3px 8px; }
@@ -131,8 +131,8 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .reghead output { width: 26px; text-align: right; font-variant-numeric: tabular-nums; }
 .reghead input { width: 64px; min-width: 0; }
 .reggrid { display: flex; justify-content: space-between; gap: 6px; }
-.wheel { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 82px; }
-.wheel canvas { width: 76px; height: 76px; cursor: crosshair; touch-action: none; border-radius: 50%; }
+.wheel { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 66px; }
+.wheel canvas { width: 62px; height: 62px; cursor: crosshair; touch-action: none; border-radius: 50%; }
 .wheel span { color: var(--dim); font-size: 10px; white-space: nowrap; }
 .wheel input { width: 100%; min-width: 0; }
 
@@ -185,3 +185,8 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #dgAutoBtn { margin-left: auto; padding: 2px 8px; }
 #dgAutoMsg { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
 #dgCapBtn { margin-top: 6px; }
+
+#ueDlg { width: min(720px, 92vw); }
+#ueDlg textarea { width: 100%; box-sizing: border-box; font: 11px/1.4 ui-monospace, Consolas, monospace; background: #0b0c0e; color: var(--tx); border: 1px solid var(--line); border-radius: 4px; padding: 6px; resize: vertical; white-space: pre; }
+#ueDlg select { flex: 1; }
+#grApprox:empty { display: none; }

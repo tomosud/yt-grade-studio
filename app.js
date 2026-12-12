@@ -9,31 +9,20 @@ const clamp01 = v => clamp(v, 0, 1);
 const TAU = Math.PI * 2;
 const CL = window.ColorLab;
 
-const REG0 = () => ({ lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0], offset: [0, 0, 0], sat: 1, contrast: 1 });
+const UEG = window.UEG;
+// グレードは UE (Unreal Engine) の Post Process Color Grading と同じ値で持つ (uegrade.js)。カーブとポストプロセスはこのツールだけのもの
 const DEF = () => ({
-  exposure: 0, contrast: 1, pivot: 0.435, sat: 1, hue: 0, temp: 0, tint: 0,
-  shadows: 0, highlights: 0, filmic: 0,
-  wheels: { lift: [0, 0, 0], gamma: [0, 0, 0], gain: [0, 0, 0], offset: [0, 0, 0] }, // [x, y, master]
-  // 輝度レンジ別 (UE の Shadows / Midtones / Highlights 相当)
-  regions: { s: REG0(), m: REG0(), h: REG0() }, shMax: 0.35, hiMin: 0.65,
+  ue: UEG.DEF(),
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
   bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, grain: 0, ca: 0,
   vig: 0, vigSize: 0.5, bars: 0,
-  // 逆グレード (元の映像 → 素の状態)。{ on, s (強さ), method, p: カーブ → 行列 → カーブ } / なければ null
+  // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
   neutral: null,
 });
 
-const PRIM = [
-  ['exposure', 'Exposure (EV)', -2, 2, 0.01],
-  ['contrast', 'Contrast', 0, 2, 0.01],
-  ['pivot', 'Pivot', 0.1, 0.9, 0.005],
-  ['sat', 'Saturation', 0, 2, 0.01],
-  ['hue', 'Hue', -180, 180, 1],
-  ['temp', 'Temperature', -1, 1, 0.01],
+const PRIM = [ // state.ue の値 (UE の White Balance)
+  ['temp', 'Temp (K)', 1500, 15000, 10],
   ['tint', 'Tint', -1, 1, 0.01],
-  ['shadows', 'Shadows', -1, 1, 0.01],
-  ['highlights', 'Highlights', -1, 1, 0.01],
-  ['filmic', 'Filmic (ACES)', 0, 1, 0.01],
 ];
 const FX = [
   ['bloom', 'Bloom intensity', 0, 1, 0.01],
@@ -45,29 +34,26 @@ const FX = [
   ['vig', 'Vignette intensity', 0, 1, 0.01],
   ['vigSize', 'Vignette size', 0, 1, 0.01],
 ];
-const REG = [
-  ['shMax', 'Shadows max', 0.05, 0.6, 0.005],
-  ['hiMin', 'Highlights min', 0.4, 0.95, 0.005],
+const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線形光の輝度)
+  ['shMax', 'Shadows max', 0.01, 1, 0.005],
+  ['hiMin', 'Highlights min', 0, 1, 0.005],
+  ['hiMax', 'Highlights max', 1, 10, 0.05],
 ];
-const WKEYS = ['lift', 'gamma', 'gain', 'offset'];
 // 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)
 const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1 }) : null;
 const neutralParams = () => (state.neutral && state.neutral.on) ? neutralEff(state.neutral) : null;
-const regNeutral = r => WKEYS.every(k => r[k].every(v => v === 0)) && r.sat === 1 && r.contrast === 1;
 const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
-const WHEELS = [['lift', 'Lift'], ['gamma', 'Gamma'], ['gain', 'Gain'], ['offset', 'Offset']];
-
-const pol = (deg, m) => [Math.cos(deg * Math.PI / 180) * m, Math.sin(deg * Math.PI / 180) * m]; // 0°=赤, 30°=橙, 210°=ティール
-const LOOKS = {
+const u4 = (r, g, b, w = 1) => [r, g, b, w];
+const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げると青く、上げると暖かくなる)
   'Select a look…': null,
-  'Teal & Orange': { contrast: 1.15, sat: 1.15, wheels: { lift: [...pol(210, 0.3), 0], gamma: [0, 0, 0], gain: [...pol(30, 0.22), 0], offset: [0, 0, 0] } },
-  'Cinematic (UE-style)': { filmic: 0.8, exposure: 0.1, bloom: 0.3, bloomTh: 0.65, vig: 0.4, ca: 1.2, grain: 0.06, bars: 2.39 },
-  'Bleach Bypass': { sat: 0.5, contrast: 1.35, filmic: 0.3, grain: 0.05 },
-  'Vintage': { sat: 0.8, temp: 0.3, grain: 0.12, vig: 0.4, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
-  'Noir (B&W)': { sat: 0, contrast: 1.4, grain: 0.1, vig: 0.5, filmic: 0.3 },
-  'Day for Night': { exposure: -0.9, temp: -0.6, sat: 0.6, contrast: 1.2, vig: 0.4 },
-  'Cyberpunk': { tint: 0.35, temp: -0.3, sat: 1.4, contrast: 1.1, bloom: 0.45, bloomTh: 0.55, ca: 2, wheels: { lift: [...pol(240, 0.25), 0], gamma: [0, 0, 0], gain: [...pol(330, 0.15), 0], offset: [0, 0, 0] } },
-  'Warm Sunset': { temp: 0.45, tint: 0.1, sat: 1.15, highlights: -0.3, bloom: 0.2, wheels: { lift: [0, 0, 0], gamma: [...pol(25, 0.12), 0], gain: [0, 0, 0], offset: [0, 0, 0] } },
+  'Teal & Orange': { ue: { g: { con: u4(1, 1, 1, 1.1), sat: u4(1, 1, 1, 1.1) }, s: { gain: u4(0.8, 1, 1.15) }, h: { gain: u4(1, 0.93, 0.8) } } },
+  'Cinematic': { ue: { g: { con: u4(1, 1, 1, 1.12), sat: u4(1, 1, 1, 0.95) } }, bloom: 0.3, bloomTh: 0.65, vig: 0.4, ca: 1.2, grain: 0.06, bars: 2.39 },
+  'Bleach Bypass': { ue: { g: { sat: u4(1, 1, 1, 0.5), con: u4(1, 1, 1, 1.3) } }, grain: 0.05 },
+  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8) } }, grain: 0.12, vig: 0.4, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
+  'Noir (B&W)': { ue: { g: { sat: u4(1, 1, 1, 0), con: u4(1, 1, 1, 1.35) } }, grain: 0.1, vig: 0.5 },
+  'Day for Night': { ue: { temp: 4800, g: { gain: u4(1, 1, 1, 0.5), sat: u4(1, 1, 1, 0.6), con: u4(1, 1, 1, 1.15) } }, vig: 0.4 },
+  'Cyberpunk': { ue: { tint: 0.3, g: { sat: u4(1, 1, 1, 1.3), con: u4(1, 1, 1, 1.08) }, s: { gain: u4(0.85, 0.9, 1.2) }, h: { gain: u4(1.1, 0.9, 1.05) } }, bloom: 0.45, bloomTh: 0.55, ca: 2 },
+  'Warm Sunset': { ue: { temp: 8200, g: { sat: u4(1, 1, 1, 1.1) }, h: { gain: u4(1.05, 1, 0.88) } }, bloom: 0.2 },
 };
 
 let state = DEF();
@@ -81,10 +67,6 @@ const gradeOv = $('#gradeOv');
 const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
 
 /* ---------- math ---------- */
-function wheelRGB(w) {
-  const m = Math.hypot(w[0], w[1]), a = Math.atan2(w[1], w[0]);
-  return [0, 1, 2].map(i => m * Math.cos(a - i * TAU / 3));
-}
 function spline(pts) { // 単調 3 次補間 (Fritsch–Carlson)
   const n = pts.length, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), d = [], m = new Array(n);
   for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / Math.max(xs[i + 1] - xs[i], 1e-6);
@@ -103,70 +85,38 @@ function spline(pts) { // 単調 3 次補間 (Fritsch–Carlson)
     return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
   };
 }
-const aces = x => (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-const ACES1 = aces(1);
-
-/* 1D で表現できる処理 (WB/露出/リフト・ガンマ・ゲイン/コントラスト/トーンマップ/カーブ) を
- * チャンネル別の 256 点 LUT に焼き込む */
-function buildLUTs() {
-  const S = state, W = S.wheels, N = 256;
-  const wl = wheelRGB(W.lift), wg = wheelRGB(W.gamma), wn = wheelRGB(W.gain), wo = wheelRGB(W.offset);
-  const wb = [1 + 0.2 * S.temp, 1 - 0.2 * S.tint, 1 - 0.2 * S.temp];
-  const ex = 2 ** S.exposure, cm = spline(S.curves.m);
-  return ['r', 'g', 'b'].map((ch, c) => {
-    const lift = (W.lift[2] + wl[c]) * 0.25, gam = 2 ** (W.gamma[2] + wg[c]);
-    const gain = 2 ** (W.gain[2] + wn[c]) * wb[c] * ex, off = (W.offset[2] + wo[c]) * 0.2;
-    const cc = spline(S.curves[ch]), out = new Array(N);
-    for (let i = 0; i < N; i++) {
-      let v = i / (N - 1);
-      v = v * gain + off;
-      v = v + lift * (1 - v);
-      v = Math.max(v, 0) ** (1 / gam);
-      v = (v - S.pivot) * S.contrast + S.pivot;
-      v = clamp01(v);
-      v += S.shadows * 2 * v * (1 - v) ** 3;
-      v += S.highlights * 2 * v ** 3 * (1 - v);
-      v = clamp01(v);
-      if (S.filmic > 0) {
-        const f = (aces(v ** 2.2) / ACES1) ** (1 / 2.2);
-        v += (f - v) * S.filmic;
-      }
-      v = clamp01(cc(clamp01(cm(v))));
-      out[i] = +v.toFixed(4);
-    }
-    return out.join(' ');
-  });
+const lin2 = p => p.length === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1;
+const curvesId = () => ['m', 'r', 'g', 'b'].every(c => lin2(state.curves[c]));
+function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 点の表にする
+  const cm = spline(state.curves.m), N = 256;
+  return ['r', 'g', 'b'].map(ch => { const cc = spline(state.curves[ch]); return Array.from({ length: N }, (_, i) => +clamp01(cc(clamp01(cm(i / (N - 1))))).toFixed(4)).join(' '); });
 }
-function regionLUT(r) { // 領域別: オフセット/リフト/ガンマ/ゲイン/コントラストのみ
-  const w = WKEYS.map(k => wheelRGB(r[k])), N = 64;
-  return [0, 1, 2].map(c => {
-    const lift = (r.lift[2] + w[0][c]) * 0.25, gam = 2 ** (r.gamma[2] + w[1][c]), gain = 2 ** (r.gain[2] + w[2][c]), off = (r.offset[2] + w[3][c]) * 0.2;
-    const out = new Array(N);
-    for (let i = 0; i < N; i++) {
-      let v = i / (N - 1) * gain + off;
-      v = v + lift * (1 - v);
-      v = Math.max(v, 0) ** (1 / gam);
-      out[i] = +clamp01((v - state.pivot) * r.contrast + state.pivot).toFixed(4);
-    }
-    return out.join(' ');
-  });
+/* UE のホイールは 3D の変換 (トーンマッパーの逆 → 線形 AP1 → トーンマッパー) で、SVG フィルタには載らない。
+ * そこで正確な計算 (UEG.compile) を「カーブ → 行列 → カーブ」に最小二乗で近似して映像に掛ける。LUT の書き出しや参照写真は正確な計算を使う。
+ * 値が変わるたびに前回の近似から少しだけ進め、手が止まっている間に追い込む。GA.err = 近似の平均誤差 (0-255) */
+let ueReady = false;
+const GA = { key: '', ch: null, X: null, Y: null, err: 0, left: 0, timer: 0 };
+function gradeApprox() {
+  if (!ueReady || UEG.isIdentity(state.ue)) { GA.key = ''; clearTimeout(GA.timer); gaShow(); return null; }
+  if (!GA.X) { // 近似に使う色: グレーの周りに散らした 700 点 (決め打ちの乱数) とグレーの階段
+    const a = []; let s = 7; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+    for (let i = 0; i < 700; i++) { const g = rnd() ** 1.2, k = 0.4 * rnd(); for (let c = 0; c < 3; c++) a.push(clamp01(g + (rnd() - 0.5) * k)); }
+    for (let i = 0; i <= 32; i++) a.push(i / 32, i / 32, i / 32);
+    GA.X = Float64Array.from(a); GA.Y = new Float64Array(a.length);
+  }
+  const key = JSON.stringify(state.ue);
+  if (key !== GA.key) {
+    GA.key = key; const f = UEG.compile(state.ue), x = [0, 0, 0], o = [0, 0, 0];
+    for (let i = 0; i < GA.X.length; i += 3) { x[0] = GA.X[i]; x[1] = GA.X[i + 1]; x[2] = GA.X[i + 2]; f(x, o); GA.Y[i] = o[0]; GA.Y[i + 1] = o[1]; GA.Y[i + 2] = o[2]; }
+    if (!GA.ch) { GA.ch = UEG.chainNew(3); const K = UEG.K; for (let c = 0; c < 3; c++) for (let i = 0; i < K; i++) { GA.ch.L[0].v[c * K + i] = (i / (K - 1)) ** 1.5; GA.ch.L[2].v[c * K + i] = (i / (K - 1)) ** (1 / 1.5); } GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.01); }
+    GA.ch.adam = null; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 100, 0.01); GA.left = 5;
+    clearTimeout(GA.timer); GA.timer = setTimeout(gaRefine, 120);
+  }
+  gaShow(); return GA.ch;
 }
-function satMat(s) {
-  const l = [0.2126, 0.7152, 0.0722];
-  return [0, 1, 2].map(i => [0, 1, 2].map(j => ((1 - s) * l[j] + (i === j ? s : 0)).toFixed(4)).join(' ') + ' 0 0').join(' ') + ' 0 0 0 1 0';
-}
-function colorMatrix() { // 彩度 → 色相回転
-  const s = state.sat, a = state.hue * Math.PI / 180, c = Math.cos(a), n = Math.sin(a);
-  const l = [0.2126, 0.7152, 0.0722];
-  const Sm = [0, 1, 2].map(i => [0, 1, 2].map(j => (1 - s) * l[j] + (i === j ? s : 0)));
-  const H = [
-    [.213 + c * .787 - n * .213, .715 - c * .715 - n * .715, .072 - c * .072 + n * .928],
-    [.213 - c * .213 + n * .143, .715 + c * .285 + n * .140, .072 - c * .072 - n * .283],
-    [.213 - c * .213 - n * .787, .715 - c * .715 + n * .715, .072 + c * .928 + n * .072],
-  ];
-  const M = H.map(r => [0, 1, 2].map(j => r[0] * Sm[0][j] + r[1] * Sm[1][j] + r[2] * Sm[2][j]));
-  return M.map(r => r.map(v => v.toFixed(4)).join(' ') + ' 0 0').join(' ') + ' 0 0 0 1 0';
-}
+function gaRefine() { if (!GA.key || GA.left <= 0) return; GA.left--; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.004); update(); GA.timer = setTimeout(gaRefine, 150); }
+function gaShow() { const e = $('#grApprox'); if (e) e.textContent = GA.key ? `Video preview is an approximation of the UE math (avg error ${GA.err.toFixed(1)} / 255). LUT export and UE values are exact.` : ''; }
+UEG.ready.then(() => { ueReady = true; update(); }, e => { console.error(e); toast('Could not load the UE tone map table: the grade is not applied'); });
 
 /* ---------- filter graph ---------- */
 function buildFilter(splitInFilter) {
@@ -188,29 +138,12 @@ function buildFilter(splitInFilter) {
     const r = add('feOffset', `in="${ch(0)}" dx="${S.ca}" dy="0"`), g = ch(1), b = add('feOffset', `in="${ch(2)}" dx="${-S.ca}" dy="0"`);
     cur = arith(arith(r, g, 1, 1), b, 1, 1);
   }
-  const L = buildLUTs();
-  cur = add('feComponentTransfer', `in="${cur}"`,
-    `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`);
-  if (S.sat !== 1 || S.hue !== 0) cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${colorMatrix()}"`);
-  if (!['s', 'm', 'h'].every(k => regNeutral(S.regions[k]))) {
-    // 輝度からシャドウ/ミッド/ハイライトの重みマスクを作り、領域別にグレーディングした映像を重み付き合成する
-    const funcs = t => ['R', 'G', 'B'].map(c => `<feFunc${c} type="table" tableValues="${t}"/>`).join('');
-    const lum = add('feColorMatrix', `in="${cur}" type="matrix" values="${'0.2126 0.7152 0.0722 0 0 '.repeat(3)}0 0 0 0 1"`);
-    const ss = (a, b, x) => { const t = clamp01((x - a) / Math.max(b - a, 1e-4)); return t * t * (3 - 2 * t); };
-    const hiMin = Math.max(S.hiMin, S.shMax), ws = x => 1 - ss(0, S.shMax, x), wh = x => ss(hiMin, 1, x);
-    const mask = f => add('feComponentTransfer', `in="${lum}"`, funcs(Array.from({ length: 65 }, (_, i) => clamp01(f(i / 64)).toFixed(4)).join(' ')));
-    const base = cur;
-    const term = (key, f) => {
-      const r = S.regions[key]; let g = base;
-      if (!regNeutral(r)) {
-        const L = regionLUT(r);
-        g = add('feComponentTransfer', `in="${base}"`, `<feFuncR type="table" tableValues="${L[0]}"/><feFuncG type="table" tableValues="${L[1]}"/><feFuncB type="table" tableValues="${L[2]}"/>`);
-        if (r.sat !== 1) g = add('feColorMatrix', `in="${g}" type="matrix" values="${satMat(r.sat)}"`);
-      }
-      return add('feComposite', `in="${g}" in2="${mask(f)}" operator="arithmetic" k1="1" k2="0" k3="0" k4="0"`);
-    };
-    cur = arith(arith(term('s', ws), term('m', x => 1 - ws(x) - wh(x)), 1, 1), term('h', wh), 1, 1);
+  const ch = gradeApprox();
+  if (ch) for (const l of ch.L) { // UE のホイール (近似): カーブ → 行列 → カーブ
+    if (l.t === 'c') { const K = UEG.K; cur = add('feComponentTransfer', `in="${cur}"`, ['R', 'G', 'B'].map((n, c) => `<feFunc${n} type="table" tableValues="${Array.from(l.v.subarray(c * K, c * K + K), v => Math.min(1, v + HALF).toFixed(4)).join(' ')}"/>`).join('')); }
+    else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
   }
+  if (!curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
   if (S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
     const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
     cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
@@ -267,94 +200,98 @@ setInterval(() => { // グレインを動かす
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
 
 /* ---------- sliders ---------- */
-function mkSliders(root, defs) {
+function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
   for (const [k, label, min, max, step] of defs) {
     const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
     l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
     const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
     const show = () => { o.textContent = (+i.value).toFixed(dec); };
-    i.addEventListener('input', () => { state[k] = +i.value; show(); update(); });
-    const reset = () => { state[k] = DEF()[k]; i.value = state[k]; show(); update(); };
+    i.addEventListener('input', () => { tgt()[k] = +i.value; show(); update(); });
+    const reset = () => { tgt()[k] = def()[k]; i.value = tgt()[k]; show(); update(); };
     i.addEventListener('dblclick', reset); l.addEventListener('dblclick', reset);
     l.title = 'Double-click to reset';
     root.append(l, i, o);
-    ctrls[k] = { set: v => { i.value = v; show(); } };
+    ctrls[k] = { set: v => { i.value = v; show(); }, get: () => tgt()[k] };
   }
 }
-mkSliders($('#prim'), PRIM);
+mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
 mkSliders($('#fx'), FX);
-mkSliders($('#regRange'), REG);
+mkSliders($('#regRange'), REG, () => state.ue, () => UEG.DEF());
 {
   const l = document.createElement('label'), s = document.createElement('select');
   l.textContent = 'Letterbox';
   for (const [v, t] of BARS) s.add(new Option(t, v));
   s.addEventListener('change', () => { state.bars = +s.value; update(); });
   $('#fx').append(l, s);
-  ctrls.bars = { set: v => { s.value = String(v); if (s.selectedIndex < 0) s.selectedIndex = 0; } };
+  ctrls.bars = { get: () => state.bars, set: v => { s.value = String(v); if (s.selectedIndex < 0) s.selectedIndex = 0; } };
 }
 
-/* ---------- color wheels ---------- */
-// Global + 輝度レンジ別 (Shadows / Midtones / Highlights) の 4 領域を同時に並べる
+/* ---------- color wheels (UE と同じ値) ---------- */
+// 4 つの範囲 × Saturation / Contrast / Gamma / Gain / Offset。値は UE と同じ [R, G, B, W] で、効く値は RGB × W (Offset は RGB + W)。
+// 円盤: 掛け算の値は RGB の色相と彩度 (最大の成分 = 1。中心が無色)、Offset は RGB の差 (中心が 0)。スライダー: W
 const REGIONS = [['g', 'Global'], ['s', 'Shadows'], ['m', 'Midtones'], ['h', 'Highlights']];
-const regSrc = r => r === 'g' ? state.wheels : state.regions[r];
-const regSync = [];
-const WR = 60; // 論理半径 (px)
-const wheelBg = (() => {
+const WHEELS = [['sat', 'Sat'], ['con', 'Contrast'], ['gam', 'Gamma'], ['gain', 'Gain'], ['off', 'Offset']];
+const WR = 60, OFFK = 0.2; // 論理半径 (px)、Offset の円盤の端の大きさ
+const hsv1 = (h, s) => [0, 1, 2].map(i => { const k = ((i === 0 ? 5 : i === 1 ? 3 : 1) + h * 6) % 6; return 1 - s * Math.max(0, Math.min(k, 4 - k, 1)); }); // V = 1 の HSV → RGB
+const vecRGB = (x, y) => { const m = Math.hypot(x, y), a = Math.atan2(y, x); return [0, 1, 2].map(i => m * Math.cos(a - i * TAU / 3)); }; // 平面の位置 → 和が 0 の RGB
+function wheelPos(k, a) { // [R,G,B,W] → 円盤の位置 (-1..1)
+  if (k === 'off') { const mean = (a[0] + a[1] + a[2]) / 3, r = a[0] - mean, g = a[1] - mean, b = a[2] - mean; return [r / OFFK, (g - b) / Math.sqrt(3) / OFFK]; }
+  const mx = Math.max(a[0], a[1], a[2]), mn = Math.min(a[0], a[1], a[2]); if (mx <= 1e-9 || mx - mn < 1e-9) return [0, 0];
+  const s = (mx - mn) / mx, d = mx - mn; let h = mx === a[0] ? ((a[1] - a[2]) / d + 6) % 6 : mx === a[1] ? (a[2] - a[0]) / d + 2 : (a[0] - a[1]) / d + 4;
+  const ang = h / 6 * TAU, r = Math.sqrt(s); return [Math.cos(ang) * r, Math.sin(ang) * r];
+}
+function wheelSet(k, a, x, y) { // 円盤の位置 → RGB (W はそのまま)
+  if (k === 'off') { const v = vecRGB(x, y); for (let i = 0; i < 3; i++) a[i] = +(v[i] * OFFK).toFixed(4); return; }
+  const r = Math.min(1, Math.hypot(x, y)), h = ((Math.atan2(y, x) / TAU) % 1 + 1) % 1, v = hsv1(h, r * r); for (let i = 0; i < 3; i++) a[i] = +v[i].toFixed(4);
+}
+const wheelBg = off => {
   const c = document.createElement('canvas'); c.width = c.height = WR * 4;
   const x = c.getContext('2d'), im = x.createImageData(c.width, c.height), R = WR * 2;
   for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
     const dx = (px - R) / R, dy = (py - R) / R, r = Math.hypot(dx, dy), i = (py * c.width + px) * 4;
     if (r > 1) continue;
-    const rgb = wheelRGB([dx, dy]), ring = r > 0.88 ? 1 : 0.38, base = r > 0.88 ? 0.5 : 0.17;
+    const rgb = vecRGB(dx, dy), ring = r > 0.88 ? 1 : 0.38, base = r > 0.88 ? 0.5 : 0.17;
     for (let k = 0; k < 3; k++) im.data[i + k] = 255 * clamp01(base + rgb[k] * 0.5 * ring);
     im.data[i + 3] = 255 * clamp01((1 - r) * R);
   }
   x.putImageData(im, 0, 0); return c;
-})();
+};
+const wheelBgImg = wheelBg();
 const wheelDraw = {};
 for (const [rk, rname] of REGIONS) {
  const sec = document.createElement('div'), head = document.createElement('div'), grid = document.createElement('div');
  sec.className = 'reg'; head.className = 'reghead'; grid.className = 'reggrid';
  const nm = document.createElement('b'); nm.textContent = rname; head.append(nm);
- if (rk !== 'g') for (const [q, ql] of [['sat', 'Sat'], ['contrast', 'Con']]) { // 領域別の彩度 / コントラスト
-   const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
-   l.textContent = ql; i.type = 'range'; i.min = 0; i.max = 2; i.step = 0.01;
-   l.title = i.title = `${rname} ${q === 'sat' ? 'saturation' : 'contrast'} (double-click to reset)`;
-   const set = v => { i.value = v; o.textContent = (+v).toFixed(2); };
-   i.addEventListener('input', () => { state.regions[rk][q] = +i.value; set(i.value); update(); });
-   i.addEventListener('dblclick', () => { state.regions[rk][q] = 1; set(1); update(); });
-   head.append(l, i, o); regSync.push(() => set(state.regions[rk][q]));
- }
  sec.append(head, grid); $('#wheels').append(sec);
  for (const [k, label] of WHEELS) {
-  const box = document.createElement('div'); box.className = 'wheel';
+  const off = k === 'off', box = document.createElement('div'); box.className = 'wheel';
   const cv = document.createElement('canvas'); cv.width = cv.height = WR * 4;
-  const m = document.createElement('input'); m.type = 'range'; m.min = -1; m.max = 1; m.step = 0.005;
+  const m = document.createElement('input'); m.type = 'range'; m.min = off ? -1 : 0; m.max = off ? 1 : 2; m.step = 0.005;
   const cap = document.createElement('span');
   box.append(cv, m, cap); grid.append(box);
-  const g = cv.getContext('2d');
+  const g = cv.getContext('2d'), val = () => state.ue[rk][k], uname = 'Color' + UEG.UNAME[k] + UEG.RNAME[rk];
   const draw = () => {
-    const w = regSrc(rk)[k], R = WR * 2;
-    g.clearRect(0, 0, cv.width, cv.height); g.drawImage(wheelBg, 0, 0);
+    const a = val(), R = WR * 2, p = wheelPos(k, a), d = Math.hypot(p[0], p[1]), q = d > 1 ? [p[0] / d, p[1] / d] : p;
+    g.clearRect(0, 0, cv.width, cv.height); g.drawImage(wheelBgImg, 0, 0);
     g.strokeStyle = '#fff3'; g.lineWidth = 1; g.beginPath(); g.moveTo(R, 14); g.lineTo(R, cv.height - 14); g.moveTo(14, R); g.lineTo(cv.width - 14, R); g.stroke();
-    const px = R + w[0] * R * 0.86, py = R + w[1] * R * 0.86;
-    g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(px, py, 9, 0, TAU); g.stroke();
+    g.strokeStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.arc(R + q[0] * R * 0.86, R + q[1] * R * 0.86, 9, 0, TAU); g.stroke();
     g.fillStyle = '#000a'; g.fill();
-    m.value = w[2]; cap.textContent = `${label}  ${w[2] >= 0 ? '+' : ''}${w[2].toFixed(2)}`;
+    m.value = a[3]; cap.textContent = `${label} ${a[3].toFixed(2)}`;
+    box.title = `${uname}  R ${a[0].toFixed(3)}  G ${a[1].toFixed(3)}  B ${a[2].toFixed(3)}  W ${a[3].toFixed(3)}\nDisc: color (double-click to reset). Slider: W (double-click to reset).`;
   };
   wheelDraw[rk + k] = draw;
   const setXY = e => {
     const r = cv.getBoundingClientRect();
     let x = ((e.clientX - r.left) / r.width * 2 - 1) / 0.86, y = ((e.clientY - r.top) / r.height * 2 - 1) / 0.86;
     const d = Math.hypot(x, y); if (d > 1) { x /= d; y /= d; }
-    regSrc(rk)[k][0] = x; regSrc(rk)[k][1] = y; draw(); update();
+    wheelSet(k, val(), x, y); draw(); update();
   };
   cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); setXY(e); });
   cv.addEventListener('pointermove', e => { if (cv.hasPointerCapture(e.pointerId)) setXY(e); });
-  cv.addEventListener('dblclick', () => { regSrc(rk)[k][0] = regSrc(rk)[k][1] = 0; draw(); update(); });
-  m.addEventListener('input', () => { regSrc(rk)[k][2] = +m.value; draw(); update(); });
-  m.addEventListener('dblclick', () => { regSrc(rk)[k][2] = 0; draw(); update(); });
-}
+  cv.addEventListener('dblclick', () => { const a = val(); a[0] = a[1] = a[2] = off ? 0 : 1; draw(); update(); });
+  m.addEventListener('input', () => { val()[3] = +m.value; draw(); update(); });
+  m.addEventListener('dblclick', () => { val()[3] = off ? 0 : 1; draw(); update(); });
+ }
 }
 
 /* ---------- curves ---------- */
@@ -409,9 +346,8 @@ $('#curveReset').addEventListener('click', () => { state.curves[curveCh] = [[0, 
 
 /* ---------- state I/O ---------- */
 function syncUI() {
-  for (const k in ctrls) ctrls[k].set(state[k]);
+  for (const k in ctrls) ctrls[k].set(ctrls[k].get());
   for (const k in wheelDraw) wheelDraw[k]();
-  regSync.forEach(f => f());
   drawCurve();
   if (typeof dgSync === 'function') dgSync();
 }
@@ -419,15 +355,8 @@ function applyState(o) {
   const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
   if (o && typeof o === 'object') for (const k in d) {
     if (!(k in o)) continue;
-    if (k === 'wheels') { for (const w in d.wheels) { const a = o.wheels && o.wheels[w]; if (Array.isArray(a) && a.length === 3 && a.every(num)) d.wheels[w] = a.map(v => clamp(v, -1, 1)); } }
+    if (k === 'ue') d.ue = UEG.validate(o.ue);
     else if (k === 'curves') { for (const c in d.curves) { const a = o.curves && o.curves[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) d.curves[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } }
-    else if (k === 'regions') {
-      for (const r in d.regions) {
-        const a = o.regions && o.regions[r]; if (!a || typeof a !== 'object') continue;
-        for (const w of WKEYS) if (Array.isArray(a[w]) && a[w].length === 3 && a[w].every(num)) d.regions[r][w] = a[w].map(v => clamp(v, -1, 1));
-        for (const q of ['sat', 'contrast']) if (num(a[q])) d.regions[r][q] = clamp(a[q], 0, 2);
-      }
-    }
     else if (k === 'neutral') {
       const q = o.neutral, pp = q && CL.cmcValidate(q.p);
       if (!pp) continue;
@@ -437,7 +366,9 @@ function applyState(o) {
     }
     else if (num(o[k])) d[k] = o[k];
   }
-  for (const [k, , min, max] of [...PRIM, ...FX, ...REG]) d[k] = clamp(d[k], min, max);
+  for (const [k, , min, max] of FX) d[k] = clamp(d[k], min, max);
+  // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
+  if (o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
 }
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -645,30 +576,11 @@ $('#import').addEventListener('click', () => $('#file').click());
 
 /* ---------- LUT export (Unreal Engine: 256x16, 16-bit PNG) ---------- */
 // SVG フィルタと同じ色処理を CPU で評価する。空間系 (ブルーム/シャープ/グレイン/色収差/ビネット) は LUT では表現できないので含めない
-function gradeColorFn() {
-  const S = state, nums = t => t.split(' ').map(Number);
-  const tbl = a => x => { const f = clamp01(x) * (a.length - 1), i = Math.min(Math.floor(f), a.length - 2); return a[i] + (a[i + 1] - a[i]) * (f - i); };
-  const mat = m => c => [0, 1, 2].map(i => clamp01(m[i * 5] * c[0] + m[i * 5 + 1] * c[1] + m[i * 5 + 2] * c[2] + m[i * 5 + 4]));
-  const lut = buildLUTs().map(t => tbl(nums(t)));
-  const cm = (S.sat !== 1 || S.hue !== 0) ? mat(nums(colorMatrix())) : null;
-  const ss = (a, b, x) => { const t = clamp01((x - a) / Math.max(b - a, 1e-4)); return t * t * (3 - 2 * t); };
-  const hiMin = Math.max(S.hiMin, S.shMax), ws = x => 1 - ss(0, S.shMax, x), wh = x => ss(hiMin, 1, x);
-  const regs = ['s', 'm', 'h'].every(k => regNeutral(S.regions[k])) ? null : ['s', 'm', 'h'].map(k => {
-    const r = S.regions[k]; if (regNeutral(r)) return c => c;
-    const l = regionLUT(r).map(t => tbl(nums(t))), sm = r.sat !== 1 ? mat(nums(satMat(r.sat))) : null;
-    return c => { const g = [l[0](c[0]), l[1](c[1]), l[2](c[2])]; return sm ? sm(g) : g; };
-  });
-  return c => {
-    c = [lut[0](c[0]), lut[1](c[1]), lut[2](c[2])];
-    if (cm) c = cm(c);
-    if (regs) {
-      const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2], w = [clamp01(ws(y)), 0, clamp01(wh(y))];
-      w[1] = clamp01(1 - w[0] - w[2]);
-      const g = regs.map(f => f(c));
-      c = [0, 1, 2].map(i => clamp01(w[0] * g[0][i] + w[1] * g[1][i] + w[2] * g[2][i]));
-    }
-    return c;
-  };
+function gradeColorFn() { // UE のホイール (正確な計算) → カーブ
+  const g = ueReady ? UEG.compile(state.ue) : (x, o) => { o[0] = x[0]; o[1] = x[1]; o[2] = x[2]; return o; };
+  if (curvesId()) return c => g(c, [0, 0, 0]);
+  const t = curveLUTs().map(s => s.split(' ').map(Number)), lk = (a, x) => { const f = clamp01(x) * (a.length - 1), i = Math.min(Math.floor(f), a.length - 2); return a[i] + (a[i + 1] - a[i]) * (f - i); };
+  return c => { const o = g(c, [0, 0, 0]); return [lk(t[0], o[0]), lk(t[1], o[1]), lk(t[2], o[2])]; };
 }
 // 画面に出ている色 = 逆グレード → グレード (サムネイル用)
 function fullColorFn() {
@@ -688,11 +600,22 @@ async function exportLUT(fn, base, fmt) {
 }
 $('#lut').addEventListener('click', async () => {
   try {
-    await exportLUT(gradeColorFn(), 'grade', 'ue');
+    await UEG.ready; await exportLUT(gradeColorFn(), 'grade', 'ue');
     const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || S.grain > 0 || S.ca > 0 || S.vig > 0;
     toast(skipped ? 'LUT exported (bloom / sharpen / grain / CA / vignette are not part of a LUT)' : 'LUT exported: 256x16, 16-bit PNG');
   } catch (e) { console.error(e); toast('LUT export failed'); }
 });
+/* ---------- UE に貼る値 ---------- */
+function ueFill() {
+  const f = $('#ueFmt').value, P = state.ue;
+  $('#ueText').value = f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
+  $('#ueNote').textContent = (f === 't3d' ? 'Copy, click the level viewport in UE and press Ctrl+V: a new unbound Post Process Volume is created.' : f === 'settings' ? 'The Settings value of a Post Process Volume (T3D / Python import_text).' : 'One property per line. In the Details panel, right-click a row → Paste, and tick its checkbox.')
+    + (curvesId() ? '' : ' Curves are not part of these values: export the LUT instead if you use them.');
+}
+$('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
+$('#ueFmt').addEventListener('change', ueFill);
+$('#ueClose').addEventListener('click', () => $('#ueDlg').close());
+$('#ueDo').addEventListener('click', () => navigator.clipboard.writeText($('#ueText').value).then(() => toast('UE values copied'), () => { $('#ueText').select(); toast('Copy failed. Please copy the selected text manually'); }));
 $('#file').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   try { applyState(JSON.parse(await f.text())); toast('Grade loaded'); } catch (err) { toast('Could not read that JSON file'); }
@@ -969,14 +892,38 @@ async function dgRun(add) {
   finally { DG.busy = false; rawView = false; }
 }
 // LUT の中身を小さく描く: 16 枚のスライス (青) を 8x2 に並べ、各スライス内は横が赤・縦が緑。fn が無ければ恒等
-function lutDraw(cv, fn) {
-  const x = cv.getContext('2d'), im = x.createImageData(128, 32), d = im.data;
+// LUT の中身を読める形で描く。左: グレーを入れたときの R / G / B の出力 (トーンカーブ。3 本が離れている所が色かぶり)。
+// 右: 色のずれ (円の外周 = 12 色相の入力、線の先 = 出力。中央の点列 = 暗い→明るいグレーの色かぶり)。マウスを載せると LUT そのもの (16 枚の青スライス) を出す
+function lutViz(cv, fn) {
+  const x = cv.getContext('2d'), W = cv.width, H = cv.height, P = H, pad = 10, col = ['#ff5a5a', '#5ad36a', '#5a9bff'];
+  x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingEnabled = true; x.clearRect(0, 0, W, H); x.fillStyle = '#0b0c0e'; x.fillRect(0, 0, W, H);
+  const f = fn || (c => c), X = v => pad + v * (P - 2 * pad), Y = v => H - pad - v * (H - 2 * pad);
+  x.strokeStyle = '#2c2f35'; x.lineWidth = 1; x.beginPath(); for (let i = 0; i <= 4; i++) { x.moveTo(X(i / 4), Y(0)); x.lineTo(X(i / 4), Y(1)); x.moveTo(X(0), Y(i / 4)); x.lineTo(X(1), Y(i / 4)); } x.stroke();
+  x.strokeStyle = '#555'; x.beginPath(); x.moveTo(X(0), Y(0)); x.lineTo(X(1), Y(1)); x.stroke();
+  x.globalCompositeOperation = 'lighter'; x.lineWidth = 2.2;
+  for (let c = 0; c < 3; c++) { x.strokeStyle = col[c]; x.globalAlpha = fn ? 0.95 : 0.3; x.beginPath(); for (let i = 0; i <= 64; i++) { const v = i / 64, o = f([v, v, v])[c]; i ? x.lineTo(X(v), Y(clamp01(o))) : x.moveTo(X(v), Y(clamp01(o))); } x.stroke(); }
+  x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+  // 色のずれ: R-(G+B)/2 を横、(G-B)*√3/2 を縦に取った平面 (赤が右、緑が左下、青が左上 = ホイールと同じ向き)
+  const cx = P + (W - P) / 2, cy = H / 2, R = Math.min(W - P, H) / 2 - pad, S = R / 0.62, uv = c => [(c[0] - (c[1] + c[2]) / 2) * S, (c[1] - c[2]) * 0.866 * S];
+  x.strokeStyle = '#2c2f35'; x.lineWidth = 1; x.beginPath(); x.arc(cx, cy, R, 0, TAU); x.moveTo(cx - R, cy); x.lineTo(cx + R, cy); x.moveTo(cx, cy - R); x.lineTo(cx, cy + R); x.stroke();
+  for (let i = 0; i < 12; i++) {
+    const h = i / 12, c = hsv1(h, 0.5).map(v => v * 0.75), o = f(c), a = uv(c), b = uv(o), css = `rgb(${c.map(v => Math.round(v * 255)).join(',')})`;
+    x.strokeStyle = css; x.fillStyle = css; x.globalAlpha = fn ? 1 : 0.35; x.lineWidth = 2; x.beginPath(); x.moveTo(cx + a[0], cy + a[1]); x.lineTo(cx + b[0], cy + b[1]); x.stroke();
+    x.beginPath(); x.arc(cx + a[0], cy + a[1], 2.5, 0, TAU); x.stroke(); x.beginPath(); x.arc(cx + b[0], cy + b[1], 5, 0, TAU); x.fill();
+  }
+  x.globalAlpha = 1;
+  if (fn) for (let i = 1; i <= 7; i++) { const v = i / 8, b = uv(f([v, v, v])); x.fillStyle = `rgb(${Math.round(60 + v * 195)},${Math.round(60 + v * 195)},${Math.round(60 + v * 195)})`; x.beginPath(); x.arc(cx + b[0] * 2.5, cy + b[1] * 2.5, 3.2, 0, TAU); x.fill(); } // グレーの色かぶりは 2.5 倍に拡大
+}
+function lutSlices(cv, fn) { // LUT そのもの: 16 枚の青スライス (赤 →、緑 ↓)
+  const t = document.createElement('canvas'); t.width = 128; t.height = 32; const tx = t.getContext('2d'), im = tx.createImageData(128, 32), d = im.data;
   for (let b = 0; b < 16; b++) for (let g = 0; g < 16; g++) for (let r = 0; r < 16; r++) {
     const c = [r / 15, g / 15, b / 15], o = fn ? fn(c) : c, i = (((b >> 3) * 16 + g) * 128 + (b & 7) * 16 + r) * 4;
     d[i] = o[0] * 255 + 0.5; d[i + 1] = o[1] * 255 + 0.5; d[i + 2] = o[2] * 255 + 0.5; d[i + 3] = fn ? 255 : 90;
   }
-  x.putImageData(im, 0, 0);
+  tx.putImageData(im, 0, 0); const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height); x.imageSmoothingEnabled = false; x.drawImage(t, 0, (cv.height - cv.width / 4) / 2, cv.width, cv.width / 4);
 }
+function lutDraw(cv, fn) { cv._fn = fn; (cv._hover ? lutSlices : lutViz)(cv, fn); }
+for (const id of ['#lutLook', '#lutInv']) { const cv = $(id); cv.addEventListener('pointerenter', () => { cv._hover = true; lutDraw(cv, cv._fn); }); cv.addEventListener('pointerleave', () => { cv._hover = false; lutDraw(cv, cv._fn); }); }
 function dgSync() { // パネルを state.neutral に合わせる
   const nt = state.neutral, has = !!(nt && nt.p), np = has ? neutralEff(nt) : null;
   $('#dgOn').checked = has && nt.on; $('#dgOn').disabled = !has;
@@ -1028,6 +975,23 @@ setInterval(() => {
 }, 250);
 $('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
 $('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
+/* ルック (素 → この映像の見た目) を UE のホイールの値に当てはめて Grade タブへ渡す。
+ * 逆グレードは映像に掛けたままにするので、Grade タブの絵は「素の映像 + ホイール」= ほぼ元の見た目から始まる */
+async function dgToGrade() {
+  const nt = state.neutral, np = neutralEff(nt); if (!np) return toast('Analyze a frame first');
+  if (DG.busy) return; DG.busy = true; const st = $('#dgStatus');
+  try {
+    await UEG.ready;
+    const look = CL.cmcInverseFn(np), xs = [], ys = [], add = c => { const x = CL.cmcApply(np, c); xs.push(x); ys.push(look(x).slice ? look(x).slice() : [...look(x)]); };
+    for (const f of DG.frames) { const n = f.px.length / 3, step = Math.max(1, Math.floor(n / Math.ceil(900 / DG.frames.length))); for (let i = (step >> 1); i < n; i += step) add([f.px[i * 3], f.px[i * 3 + 1], f.px[i * 3 + 2]]); }
+    if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
+    for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
+    const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
+    state.ue = r.P; nt.on = true; syncUI(); setTab('grade'); saveHash();
+    toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
+  } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
+}
+$('#dgToGrade').addEventListener('click', dgToGrade);
 $('#dgAnalyze').addEventListener('click', () => dgRun(false));
 $('#dgAdd').addEventListener('click', () => dgRun(true));
 $('#dgImg').addEventListener('click', () => $('#dgFile').click());

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120904">
+<link rel="stylesheet" href="style.css?v=202612120927">
 </head>
 <body>
 <header>
@@ -27,14 +27,16 @@
   <button id="share">Share</button>
   <button id="export">Save</button>
   <button id="import">Open</button>
-  <button id="lut" class="gonly" title="Export the grade as an Unreal Engine color LUT (256x16, 16-bit PNG). Bloom, sharpen, grain, chromatic aberration and vignette are not included.">Export LUT</button>
+  <button id="ueCopy" class="gonly primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button>
+  <button id="lut" class="gonly" title="Export the grade (wheels + curves) as an Unreal Engine color LUT (256x16, 16-bit PNG). Use either the UE values or this LUT in UE, not both. Bloom, sharpen, grain, chromatic aberration and vignette are not included.">Export LUT</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
 
 <div id="work">
   <aside id="wheelsCol" class="side gonly">
-    <div class="phead"><b>COLOR WHEELS</b><small>Double-click to reset</small></div>
+    <div class="phead"><b>COLOR WHEELS</b><small>same values as Unreal Engine · double-click to reset</small></div>
     <div id="wheels"></div>
+    <p class="hint" id="grApprox"></p>
     <div id="regRange" class="sliders"></div>
     <div class="phead sec"><b>POST PROCESS</b></div>
     <div id="fx" class="sliders"></div>
@@ -74,15 +76,16 @@
       <div class="dgrow">
         <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
+      <div class="dgrow"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels.">Send the look to Grade (UE wheels) →</button></div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
-      <div class="phead sec"><b>LUT</b><small>what is exported (16 blue slices; red →, green ↓)</small></div>
+      <div class="phead sec"><b>LUT</b><small>left: tone curves of gray (R G B) · right: color shift · hover: the LUT itself</small></div>
       <div class="lutrow">
-        <canvas id="lutLook" width="128" height="32" title="Look LUT: neutral → the look of this video"></canvas>
+        <canvas id="lutLook" width="448" height="200" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays (magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
         <div class="lutinfo"><b>Look</b><small>neutral → this look</small>
           <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span></div>
       </div>
       <div class="lutrow">
-        <canvas id="lutInv" width="128" height="32" title="De-grade LUT: original video → neutral"></canvas>
+        <canvas id="lutInv" width="448" height="200" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
         <div class="lutinfo"><b>De-grade</b><small>original → neutral</small>
           <span><button id="dgInvUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="33-point .cube">.cube</button></span></div>
       </div>
@@ -142,7 +145,7 @@
     <canvas id="scope" width="384" height="256"></canvas>
     <p class="hint" id="scopeHint">Press Start and allow sharing of <b>this tab</b> to analyze the graded picture (Chrome / Edge). Frames are processed only inside your browser.</p>
     <div class="gonly gcol">
-    <div class="phead sec"><b>PRIMARIES</b></div>
+    <div class="phead sec"><b>WHITE BALANCE</b><small>UE Temp / Tint</small></div>
     <div id="prim" class="sliders"></div>
     <div class="phead sec"><b>CURVES</b>
       <span id="curveTabs">
@@ -175,9 +178,18 @@
   <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
 </dialog>
+<dialog id="ueDlg">
+  <h3>Unreal Engine values</h3>
+  <p class="hint">These are the color wheel values of the Grade tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
+  <div class="row"><select id="ueFmt"><option value="t3d">Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
+  <textarea id="ueText" readonly rows="12" spellcheck="false"></textarea>
+  <p class="hint" id="ueNote"></p>
+  <div class="row"><button id="ueDo" class="primary">Copy</button><button id="ueClose">Close</button></div>
+</dialog>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120904"></script>
-<script src="app.js?v=202612120904"></script>
+<script src="colorlab.js?v=202612120927"></script>
+<script src="uegrade.js?v=202612120927"></script>
+<script src="app.js?v=202612120927"></script>
 </body>
 </html>
