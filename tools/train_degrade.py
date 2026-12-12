@@ -25,6 +25,7 @@ p.add_argument('--log', default=None)
 p.add_argument('--real', default=None, help='実フレームの正解フォルダー (in/<name>.png = 元, fit/<name>.png = 中立, fit/<name>.npy = 元→中立の変換)')
 p.add_argument('--init', default=None, help='続きから学習する重み (.pt)')
 p.add_argument('--save', default=None, help='重み (.pt) の保存先')
+p.add_argument('--real_eval', default=None, help='必ず評価に回す名前の一覧 (1 行 1 名)'); p.add_argument('--real_new', default=None, help='今回足した名前の一覧 (前回の分け方から外す)')
 a = p.parse_args()
 dev = 'cuda'
 K = 16  # カーブの区間数
@@ -138,11 +139,16 @@ if a.real:
     names = sorted(os.path.basename(f)[:-4] for f in glob.glob(os.path.join(a.real, 'fit', '*.npy')))
     info = json.load(open(os.path.join(a.real, 'fit', 'fit.json')))
     names = [n for n in names if info[n]['residual'] < 14]
-    vids = sorted({n[:11] for n in names}); ev_v = set(vids[::5])                    # 動画単位で 2 割を評価用に分ける
+    # gt2 版: 前回の gt の名前は 4 代目と同じ分け方 (前回の gt だけの動画を並べて 5 本に 1 本) を保ち、
+    # --real_eval に書いた名前 (gt2 の評価用の作品) は必ず評価へ。gt2 の学習用はすべて学習へ
+    forced = set(open(a.real_eval, encoding='utf-8').read().split()) if a.real_eval else set()
+    gt2 = set(open(a.real_new, encoding='utf-8').read().split()) if a.real_new else set()
+    vids = sorted({n[:11] for n in names if n not in gt2 and n not in forced}); ev_v = set(vids[::5])
+    _ev = lambda n: n in forced or (n not in gt2 and n[:11] in ev_v)
     ld = lambda d, n: np.asarray(Image.open(os.path.join(a.real, d, n + '.png')).convert('RGB').resize((256, 256), Image.BICUBIC), np.uint8)
     pack = lambda ns: (torch.from_numpy(np.stack([ld('in', n) for n in ns])).to(dev).permute(0, 3, 1, 2).float() / 255,
                        torch.from_numpy(np.stack([ld('fit', n) for n in ns])).to(dev).permute(0, 3, 1, 2).float() / 255)
-    tr_n = [n for n in names if n[:11] not in ev_v]; ev_n_ = [n for n in names if n[:11] in ev_v]
+    tr_n = [n for n in names if not _ev(n)]; ev_n_ = [n for n in names if _ev(n)]
     real_tr = pack(tr_n); real_ev = pack(ev_n_)
     looks = torch.from_numpy(np.stack([np.load(os.path.join(a.real, 'fit', n + '.npy')) for n in tr_n])).float().to(dev)
     IDP = torch.cat([torch.linspace(0, 1, 17).repeat(3), torch.eye(3).flatten(), torch.zeros(3), torch.linspace(0, 1, 17).repeat(3)]).to(dev)
