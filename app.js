@@ -882,7 +882,7 @@ idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps()
 // キャッシュバスター: index.html が app.js に付けた ?v= (tools/bump_version.py が更新) を、モデルと参照写真の URL にも付ける
 const VER = (() => { try { return new URL(document.currentScript.src).search; } catch (e) { return ''; } })();
 const DG = { frames: [], busy: false, sess: null };
-const REF_FILES = ['portrait_a', 'portrait_b', 'portrait_c', 'group', 'kitchen', 'chart', 'street_day', 'street_night', 'living', 'forest', 'beach', 'car_interior', 'dark_room', 'dark_portrait', 'dark_alley', 'dark_bar', 'dark_forest', 'dark_car', 'dark_theater', 'dim_office', 'dim_kitchen', 'dim_stairs', 'dusk_street', 'overcast_market', 'backlit_window', 'night_restaurant', 'bright_snow', 'bright_studio', 'bright_desert', 'mid_classroom', 'mid_workshop', 'mid_rain', 'mixed_contrast'].map(n => 'refs/' + n + '.jpg' + VER); // 中立な参照写真 (画像生成 AI で作成。明るい場面から暗い場面まで)
+const REF_FILES = ['dark_portrait', 'stage_spot', 'dark_bar', 'campfire', 'dim_office', 'dark_room', 'dim_cafe', 'dim_museum', 'dim_stairs', 'dim_kitchen', 'underpass', 'dim_library', 'dim_corridor', 'dim_family', 'dim_garage', 'blue_hour', 'dim_church', 'night_restaurant', 'side_portrait_m', 'dim_bedroom', 'mixed_contrast', 'gray_still', 'neon_street', 'street_night', 'side_portrait', 'dusk_street', 'street_day', 'overcast_market', 'forest', 'car_interior', 'hard_sun_alley', 'mid_rain', 'mid_classroom', 'group', 'overcast_city', 'fog_forest', 'portrait_a', 'mountain_lake', 'mid_workshop', 'portrait_c', 'meadow_sky', 'living', 'overcast_coast', 'golden_hour', 'chart', 'kitchen', 'portrait_b', 'desert_dunes', 'beach', 'bright_snow', 'backlit_window', 'bright_studio'].map(n => 'refs/' + n + '.jpg' + VER); // 中立な参照写真 (画像生成 AI で作成)。暗い場面から明るい場面へ、輝度の中央値の順
 const ORT_URL = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('failed to load ' + src)); document.head.append(s); });
@@ -1068,11 +1068,13 @@ for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCu
 const REFS = { items: null, raw: false, timer: 0, hover: null };
 // 1 枚ぶんのタイルを作る。id があれば自分で足した画像 (IndexedDB に保存、× で消せる)
 function refsAdd(src, name, id, first) {
-  const im = new Image();
+  const im = new Image(), el = document.createElement('div'); el.className = 'ref'; el.title = name;
+  if (first) $('#refs').prepend(el); else $('#refs').append(el); // 読み込みの完了順ではなく、呼んだ順に並べる
+  im.onerror = () => el.remove();
   im.onload = () => {
     const w = Math.min(im.naturalWidth, 320), c = document.createElement('canvas'); // 一覧は軽い縮小版で描き、拡大表示のときだけ元の解像度で計算する c.width = w; c.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
-    const el = document.createElement('div'); el.className = 'ref'; el.title = name; el.append(c);
+    el.append(c);
     const it = { c, x, el, id, im, src: x.getImageData(0, 0, c.width, c.height) };
     if (id != null) {
       const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove this image';
@@ -1083,7 +1085,7 @@ function refsAdd(src, name, id, first) {
     el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; if (REFS.hover !== it) refsZoom(it); REFS.hoverRaw = true; refsZoomPaint(); });
     for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { if (REFS.hoverRaw) { REFS.hoverRaw = false; refsZoomPaint(); } });
     el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => refsZoom(null));
-    REFS.items.push(it); if (first) $('#refs').prepend(el); else $('#refs').append(el);
+    REFS.items.push(it);
     refsPaint(it);
   };
   im.src = src;
