@@ -1360,6 +1360,7 @@ function lockUI() {
 }
 const CAPG = { err: '', closed: false, ui: '' }; // De-grade の開始ボタン: err = 断られた理由、closed = 閉じた (帯の Allow tab capture で許可する)
 function drawScopeIdle() {
+  $('#scopeArea').textContent = '';
   sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
   sg.fillStyle = '#555'; sg.font = '12px sans-serif'; sg.textAlign = 'center';
   sg.fillText('Scopes stopped', scopeCv.width / 2, scopeCv.height / 2);
@@ -1405,7 +1406,17 @@ $('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startS
 function drawScope() {
   if (!capVideo || capVideo.readyState < 2 || document.hidden) return;
   const sw = smp.width, sh = smp.height, W = scopeCv.width, H = scopeCv.height, mode = $('#scopeMode').value;
-  sctx.drawImage(capVideo, 0, 0, sw, sh);
+  { // 測る範囲: その動画のサンプル領域 (De-grade の解析と同じ SAMP)。参照画像を固定中・動画なしは全体
+    const vw = capVideo.videoWidth, vh = capVideo.videoHeight, sr = stage.getBoundingClientRect();
+    let fx = 0, fy = 0, fw = vw, fh = vh; // 動画の枠 (プレイヤーの領域) がキャプチャのどこか
+    if (!capCropped) { const kx = vw / innerWidth, ky = vh / innerHeight; fx = sr.left * kx; fy = sr.top * ky; fw = sr.width * kx; fh = sr.height * ky; }
+    const R = video && !PIN.it ? sampGet() : [0, 0, 1, 1], full = sampFull(R);
+    const ix = full ? 0 : 2 / Math.max(1, sr.width), iy = full ? 0 : 2 / Math.max(1, sr.height); // 枠の線 (2px) を写さない
+    const rx = R[0] + ix, ry = R[1] + iy, rw = Math.max(0.01, R[2] - 2 * ix), rh = Math.max(0.01, R[3] - 2 * iy);
+    sctx.drawImage(capVideo, fx + rx * fw, fy + ry * fh, rw * fw, rh * fh, 0, 0, sw, sh);
+    const t = PIN.it ? 'Measured area: the pinned image' : full ? 'Measured area: whole frame' : `Measured area: sample area (${Math.round(R[2] * 100)}% × ${Math.round(R[3] * 100)}% of the frame)`;
+    const a = $('#scopeArea'); if (a.textContent !== t) a.textContent = t;
+  }
   const src = sctx.getImageData(0, 0, sw, sh).data;
   if (mode === 'hist') {
     const bins = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)]; let mx = 1;
