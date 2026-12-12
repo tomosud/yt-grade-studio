@@ -482,7 +482,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
       state, split, splitPos, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
-      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, dgAuto: $('#dgAuto').checked,
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
   if (now === true) write(); else sessTimer = setTimeout(write, 400);
@@ -1006,20 +1006,28 @@ function dgSync() { // パネルを state.neutral に合わせる
 // 自動解析: 動画を一時停止するたびに、その場面で Analyze frame を実行する (De-grade タブを開いている間だけ)
 // 停止中の再生位置を見張る: 一時停止・コマ送り・タイムスライダーの移動のどれでも、位置が変わって 0.5 秒落ち着いたら解析する
 const DGA = { seen: -1, stable: 0, done: -1 };
-function dgAutoOnState(st) { // 一時停止したのにタブ共有が無いときだけ案内を出す
-  if (st === 2 && $('#dgAuto').checked && document.body.classList.contains('tab-dg') && !capStream) $('#dgStatus').textContent = 'Auto analyze needs tab capture: press Analyze frame once and allow sharing this tab.';
+function dgAutoOnState() {}
+// 自動解析の帯: 今の状態 (ON / OFF / タブ共有待ち) と、次に何をすればよいかを 1 か所に出す
+function dgAutoUI() {
+  const on = $('#dgAuto').checked, cap = !!capStream, key = on + '|' + cap; if (DGA.ui === key) return; DGA.ui = key;
+  $('#dgAutoBar').className = on ? (cap ? 'on' : 'wait') : 'off';
+  $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
+  $('#dgAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
+  $('#dgCapBtn').hidden = !on || cap;
+  $('#dgAutoMsg').textContent = !on ? 'Nothing is analyzed automatically. Press “Analyze frame” to analyze the current frame yourself.'
+    : cap ? 'Pause the video: the paused frame is analyzed automatically. Frame step and the time slider also re-analyze.'
+    : 'To read the video frame, the browser needs your permission to capture this tab (once per visit). Choose “This tab” in the dialog.';
 }
 setInterval(() => {
+  dgAutoUI();
   if (!$('#dgAuto').checked || !document.body.classList.contains('tab-dg') || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
   const t = player.getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   if (t === DGA.done || DG.busy || ++DGA.stable < 2) return;
   DGA.done = t; dgRun(false);
 }, 250);
-$('#dgAuto').addEventListener('change', e => { // オンにした操作 (ユーザーの操作) の中でタブ共有を始めておく。停止のたびには許可を求められないため
-  if (e.target.checked && !capStream) startScopes();
-  saveSession();
-});
+$('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
+$('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 $('#dgAnalyze').addEventListener('click', () => dgRun(false));
 $('#dgAdd').addEventListener('click', () => dgRun(true));
 $('#dgImg').addEventListener('click', () => $('#dgFile').click());
@@ -1155,7 +1163,8 @@ syncUI(); drawScopeIdle(); render();
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
     if (typeof s.keepVideo === 'boolean') $('#keepVideo').checked = s.keepVideo;
-    if (typeof s.dgAuto === 'boolean') $('#dgAuto').checked = s.dgAuto;
+    if (typeof s.autoAn === 'boolean') $('#dgAuto').checked = s.autoAn;
+    dgAutoUI();
   }
   const p = new URLSearchParams(location.hash.slice(1));
   // URL に動画/グレードがあり、それが前回自分で書いたものと違えば共有リンクとして優先。それ以外は IndexedDB から復元

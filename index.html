@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120848">
+<link rel="stylesheet" href="style.css?v=202612120902">
 </head>
 <body>
 <header>
@@ -43,8 +43,14 @@
   <aside id="dgCol" class="side donly">
     <div class="phead"><b>DE-GRADE</b><small>estimate the ungraded picture and extract the look</small></div>
     <div id="dg">
+      <div id="dgAutoBar" title="Auto analyze: whenever the paused video shows a new frame (pause, frame step, or moving the time slider while paused), that frame is analyzed and the look LUT is updated. It reads the frame through tab capture, which the browser asks you to allow once.">
+        <div class="autohead"><b>AUTO ANALYZE</b><span id="dgAutoState">ON</span><button id="dgAutoBtn">Turn off</button></div>
+        <p id="dgAutoMsg"></p>
+        <button id="dgCapBtn" class="primary" hidden>Allow tab capture</button>
+        <input type="checkbox" id="dgAuto" checked hidden>
+      </div>
       <div class="dgrow">
-        <button id="dgAnalyze" class="primary" title="Grab the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
+        <button id="dgAnalyze" title="Analyze the current frame now (manual). Grabs the current video frame (without any filter) and estimate the transform that brings it back to a neutral, ungraded state. Asks to share this tab the first time.">Analyze frame</button>
         <button id="dgAdd" title="Add another frame of the same video to make the estimate more stable">+ Frame</button>
         <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
         <button id="dgClear" title="Remove the de-grade">Clear</button>
@@ -67,9 +73,8 @@
       </div>
       <div class="dgrow">
         <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
-        <label class="chk" title="Analyze the frame automatically whenever the paused video shows a new frame: on pause, frame step, or after moving the time slider (while this tab is open). Needs tab capture: it is requested when you turn this on."><input type="checkbox" id="dgAuto">Auto analyze when paused</label>
       </div>
-      <p class="hint" id="dgStatus">Load a video, pause on a representative frame and press Analyze frame.</p>
+      <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
       <div class="phead sec"><b>LUT</b><small>what is exported (16 blue slices; red →, green ↓)</small></div>
       <div class="lutrow">
         <canvas id="lutLook" width="128" height="32" title="Look LUT: neutral → the look of this video"></canvas>
@@ -172,7 +177,7 @@
 </dialog>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120848"></script>
-<script src="app.js?v=202612120848"></script>
+<script src="colorlab.js?v=202612120902"></script>
+<script src="app.js?v=202612120902"></script>
 </body>
 </html>

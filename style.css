@@ -173,3 +173,15 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
   #viewer { height: 56vw; flex: 0 0 auto; }
   .side { width: 100% !important; overflow: visible; }
 }
+
+#dgAutoBar { border: 1px solid var(--line); border-left: 3px solid var(--dim); border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; background: #0003; }
+#dgAutoBar.on { border-left-color: #4caf72; }
+#dgAutoBar.wait { border-left-color: var(--acc); }
+#dgAutoBar .autohead { display: flex; align-items: center; gap: 8px; }
+#dgAutoBar .autohead b { font-size: 11px; letter-spacing: .06em; }
+#dgAutoState { font-size: 11px; font-weight: 600; color: var(--dim); }
+#dgAutoBar.on #dgAutoState { color: #4caf72; }
+#dgAutoBar.wait #dgAutoState { color: var(--acc); }
+#dgAutoBtn { margin-left: auto; padding: 2px 8px; }
+#dgAutoMsg { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
+#dgCapBtn { margin-top: 6px; }
