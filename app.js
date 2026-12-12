@@ -1909,6 +1909,7 @@ function dgSync() { // パネルを state.neutral に合わせる
   if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
   for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
   $('#dgWbS').disabled = $('#dgWb').value === 'off';
+  dgNoneUI();
   tabUI();
   refsDraw();
   for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear', 'dgToGrade', 'dgUE']) $('#' + id).disabled = !has;
@@ -1930,6 +1931,21 @@ function dgSync() { // パネルを state.neutral に合わせる
   const wbTxt = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
   $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
+/* 逆グレードが実質何もしていないとき (Tone 0 かつ Color 0 かつ WB なし、または DE-GRADE AMOUNT 0) は、原因が何であれ状態の文の下に一言出す。
+ * Tone / Color は解析のたびにつまみの値から読むので、一度 0 になると解析し直しても Clear しても再読み込みしても残る (気付けないと困る) */
+function dgNoneUI() {
+  const nt = state.neutral, el = $('#dgNone'); if (!el) return;
+  const tc = +$('#dgTone').value === 0 && +$('#dgColor').value === 0 && $('#dgWb').value === 'off', amt0 = dgAmtK() === 0;
+  const msg = amt0 ? 'De-grade is doing nothing: DE-GRADE AMOUNT is 0.' : tc ? 'De-grade is doing nothing: Tone and Color are 0 and white balance is Off.' : '';
+  el.hidden = !msg || !(nt && nt.p || tc); if (el.hidden) return;
+  el.className = 'dgNone'; el.textContent = msg + ' '; const b = document.createElement('button'); b.textContent = amt0 ? 'Set it to 1.00' : 'Set Tone and Color to 1.00'; el.append(b);
+  b.onclick = () => { if (amt0) { state.dgAmt = 1; syncUI(); update(); saveHash(); saveSession(); return; } dgSetDef(['dgTone', 'dgColor']); };
+}
+function dgSetDef(ids) { // つまみを既定 (1.00) に戻す: 入力と同じ道を通す (逆グレードがあれば値を書き、WB を測り直し、保存する)
+  for (const id of ids) { $('#' + id).value = 1; $('#' + id).dispatchEvent(new Event('input', { bubbles: true })); }
+  if (!state.neutral) dgSync(); saveHash(); saveSession();
+}
+for (const id of ['dgTone', 'dgColor', 'dgWbS']) for (const e of [$('#' + id), $(`label[for="${id}"]`)]) if (e) e.addEventListener('dblclick', () => dgSetDef([id])); // ダブルクリック = 既定 1.00
 // 自動解析: 動画を一時停止するたびに、その場面で Analyze frame を実行する (De-grade タブを開いている間だけ)
 // 停止中の再生位置を見張る: 一時停止・コマ送り・タイムスライダーの移動のどれでも、位置が変わって 0.5 秒落ち着いたら解析する
 const DGA = { seen: -1, stable: 0, done: { dg: '', grade: '' } }; // done: タブごとに、最後に自動解析した「動画@位置」

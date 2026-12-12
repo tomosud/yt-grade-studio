@@ -158,6 +158,8 @@ dialog .chk { margin: 4px 0; }
 body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .gcol { display: flex; flex-direction: column; gap: 4px; }
 .dgs { grid-template-columns: auto 1fr 34px; }
+.dgNone { margin: 4px 0 0; padding: 5px 8px; border-left: 3px solid var(--acc); background: #ff8a3c1f; color: var(--tx); font-size: 12px; }
+.dgNone button { margin-left: 4px; padding: 1px 8px; font-size: 11px; }
 .lutrow { display: flex; gap: 8px; align-items: center; }
 .lutrow canvas { width: 224px; height: 100px; flex: 0 0 auto; border: 1px solid var(--line); background: #000; }
 .lutinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
