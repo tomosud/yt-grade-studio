@@ -764,8 +764,17 @@ const fmtNewer = v => Number.isFinite(+v) && +v > FMT;
 const b64e = s => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/-/g, '+').replace(/_/g, '/'))));
 /* リロードしても動画・再生位置・グレード・表示状態が残るよう IndexedDB に保存する */
-// IndexedDB が使えない・止まっているときに画面の下に出す一言 (kind: slow / error / newer / ready)
+// IndexedDB が使えない・止まっているときに画面の下に出す一言 (kind: slow / error / newer / ready)。
+// Keep の欄にも短く出す (+ Keep が黙って失敗しないように)。開けたら (ready) Keep の欄の文は消え、+ Keep をそのまま押し直せる
+let IDBK = '';
+const KEEP_DB = {
+  slow: "Can't save Keeps: another tab of this site is open with an older version. Close the other tabs, then reload.",
+  error: "Can't save Keeps: this browser does not allow saved data here.",
+  newer: "Can't save Keeps here: a newer version is open in another tab. Reload this tab.",
+};
 function idbWarn(kind, e) {
+  IDBK = kind === 'ready' ? '' : kind;
+  const k = $('#keepDb'); if (k) { k.hidden = !KEEP_DB[kind]; if (KEEP_DB[kind]) { k.querySelector('span').textContent = KEEP_DB[kind]; k.querySelector('.reload').hidden = kind === 'error'; } }
   const n = $('#idbNote'); if (!n) return;
   const msg = {
     slow: 'Saved data is not available: another tab of YT Grade Studio with an older version is still open and blocks the update. Close the other tabs of this site, then reload. Nothing is lost.',
@@ -787,7 +796,7 @@ const idb = (() => {
       if (!d.objectStoreNames.contains('keeps')) d.createObjectStore('keeps', { keyPath: 'id', autoIncrement: true });
       if (!d.objectStoreNames.contains('refs')) d.createObjectStore('refs', { keyPath: 'id', autoIncrement: true }); // 自分で足した参照写真
     };
-    r.onblocked = () => console.warn('IndexedDB upgrade is blocked by another open tab of this site');
+    r.onblocked = () => { console.warn('IndexedDB upgrade is blocked by another open tab of this site'); if (!db && !slow) { slow = true; idbWarn('slow'); } }; // すぐ知らせる (3 秒待たない)。ほかのタブが閉じれば onsuccess が来て直る
     r.onsuccess = () => {
       db = r.result;
       db.onversionchange = () => { db.close(); db = null; req = null; idbWarn('newer'); }; // 新しい版のタブの邪魔をしない
@@ -1738,7 +1747,7 @@ async function addKeep() {
     };
     rec.id = await idb.keeps.put(rec); rec.name = 'Keep ' + rec.id; await idb.keeps.put(rec);
     keeps.unshift(rec); activeKeep = rec.id; renderKeeps(); keepBar.scrollLeft = 0; toast(`Saved "${rec.name}"`);
-  } catch (e) { console.error(e); toast('Could not save the keep'); }
+  } catch (e) { console.error(e); toast(KEEP_DB[IDBK] || 'Could not save the keep'); }
 }
 $('#keepAdd').addEventListener('click', addKeep);
 // Keep のグレード。古い Keep (state を丸ごと保存していた) は、グレードの部分だけを取り出す (無い項目は既定)
@@ -2655,7 +2664,7 @@ $('#tabs').addEventListener('click', e => { const b = e.target.closest('button')
 
 /* ---------- init ---------- */
 syncUI(); drawScopeIdle(); render(); refsLoad();
-$('#idbNote .reload').addEventListener('click', () => location.reload());
+$('#idbNote .reload').addEventListener('click', () => location.reload()); $('#keepDb .reload').addEventListener('click', () => location.reload());
 $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; });
 (async () => {
   let s = null;

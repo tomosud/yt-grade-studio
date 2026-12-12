@@ -77,6 +77,8 @@ h1 span { color: var(--tx); font-weight: 400; }
 .keep .acts { position: absolute; top: 2px; right: 2px; display: none; gap: 2px; }
 .keep:hover .acts { display: flex; }
 .keep .acts button { padding: 0 4px; font-size: 11px; line-height: 15px; background: #000c; border-color: #555; }
+#keepDb { flex: 0 0 260px; align-self: center; margin: 0; padding: 5px 8px; border-left: 3px solid var(--acc); background: #ff8a3c2a; font-size: 12px; line-height: 1.35; }
+#keepDb[hidden] { display: none; } #keepDb span { display: block; font-weight: 600; } #keepDb button { margin-top: 4px; padding: 1px 8px; font-size: 11px; }
 #keepCtl .kio { display: flex; gap: 3px; } #keepCtl .kio button { padding: 1px 6px; font-size: 11px; }
 #keepWrap.drop { outline: 2px dashed var(--acc); outline-offset: -3px; }
 .keepSep { flex: 0 0 auto; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 9px; letter-spacing: 1px; color: var(--dim); padding: 0 2px; border-left: 1px solid var(--line); }
@@ -359,7 +361,7 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #dgAutoBar.flash, #grAutoBar.flash { animation: dgFlash 1.2s ease-out 2; }
 @keyframes dgFlash { 0% { box-shadow: 0 0 0 3px #4caf72; } 100% { box-shadow: 0 0 0 3px #4caf7200; } }
 /* IndexedDB が使えない・止まっているときの一言 */
-#idbNote { position: fixed; left: 12px; bottom: 12px; z-index: 10; max-width: 560px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; background: #2a1d0e; border: 1px solid var(--acc); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
+#idbNote { position: fixed; left: 50%; top: 52px; transform: translateX(-50%); z-index: 10; max-width: 560px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; background: #2a1d0e; border: 1px solid var(--acc); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
 #idbNote[hidden] { display: none; }
 #idbNote span { flex: 1; }
 /* Grade: 動画の場所に固定した参照写真 (動画と同じフィルタが上の #gradeOv で掛かる) */
