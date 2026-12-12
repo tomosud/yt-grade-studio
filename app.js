@@ -238,6 +238,7 @@ let raf = 0;
 function update() { if (!raf) raf = requestAnimationFrame(render); }
 function render() {
   raf = 0; if (typeof gradeSide === 'function') gradeSide();
+  if (typeof chgMarks === 'function') { chgMarks(); dgEffUI(); } // 既定から動いたつまみの印と、逆グレードが効いていないときの知らせ
   if (amtSync()) { for (const k in ctrls) ctrls[k].set(ctrls[k].get()); for (const k in wheelDraw) wheelDraw[k](); drawCurve(); } // 強さで値が動いたら、ホイール・スライダー・カーブを合わせる
   const S = state;
   // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
@@ -507,7 +508,7 @@ function wbOpen(rec) {
   const el = WB.el, m = el.querySelector('input');
   WB.rec = rec; m.min = rec.off ? -1 : 0; m.max = rec.off ? 1 : 2; m.step = 0.005;
   el.querySelector('.wbhead b').textContent = `${rec.rname} · ${rec.label}`; el.title = rec.uname;
-  wbDraw(); el.hidden = false;
+  wbDraw(); el.hidden = false; chgMarks();
   const s = rec.cv.getBoundingClientRect(), p = el.getBoundingClientRect(), c = WB.cv.getBoundingClientRect();
   const at = typeof ptrIn === 'function' && ptrIn(s), fx = at ? (PTR.x - s.left) / s.width : 0.5, fy = at ? (PTR.y - s.top) / s.height : 0.5; // 小さい円の上のカーソルの点 = 大きい円の同じ点
   const ax = at ? PTR.x : s.left + s.width / 2, ay = at ? PTR.y : s.top + s.height / 2;
@@ -521,6 +522,7 @@ addEventListener('keydown', e => { if (e.key === 'Escape') { WB.drag = false; wb
 addEventListener('blur', () => { WB.drag = false; wbClose(); });
 addEventListener('pointerdown', e => { if (WB.el && !WB.el.hidden && !WB.el.contains(e.target)) { WB.drag = false; wbClose(); } }, true);
 $('#wheelsCol').addEventListener('scroll', () => wbClose());
+const WRECS = []; // 小さいホイール (既定から動いた印を付ける)
 for (const [rk, rname] of REGIONS) {
  const sec = document.createElement('div'), head = document.createElement('div'), grid = document.createElement('div');
  sec.className = 'reg'; head.className = 'reghead'; grid.className = 'reggrid';
@@ -533,7 +535,7 @@ for (const [rk, rname] of REGIONS) {
   const cap = document.createElement('span');
   box.append(cv, m, cap); grid.append(box);
   const g = cv.getContext('2d'), val = () => state.ue[rk][k], uname = 'Color' + UEG.UNAME[k] + UEG.RNAME[rk];
-  const rec = { rk, k, off, label, rname, uname, cv, val };
+  const rec = { rk, k, off, label, rname, uname, cv, val, cap }; WRECS.push(rec);
   const draw = rec.draw = () => {
     const a = val();
     wheelPaint(g, cv, wheelBgImg, k, a);
@@ -671,10 +673,10 @@ function bigSliders(key, title, groups, anchor, roots = [anchor]) { // groups: [
     i.value = tgt()[k]; show(); box.append(l, i, o); BIG.sl[k] = () => { i.value = tgt()[k]; show(); };
   }
   const bi = hit && box.querySelector(`input[data-k="${hit.k}"]`);
-  if (!bi) return bigPlace(anchor);
+  if (!bi) { bigPlace(anchor); return chgMarks(); }
   const w = bi.getBoundingClientRect().width || 1, v = (+bi.value - +bi.min) / ((+bi.max - +bi.min) || 1);
   bigPlaceAt(bi, hit.f ?? (7 + v * (w - 14)) / w, 0.5); // バーの外 (ラベル・値) なら、つまみ (今の値) をカーソルの下へ
-  bigFlash(box.querySelectorAll(`[data-k="${hit.k}"]`));
+  bigFlash(box.querySelectorAll(`[data-k="${hit.k}"]`)); chgMarks();
 }
 function bigCurve(anchor) {
   if (!BIG.el) bigBuild(); if (BIG.key === 'curve' && !BIG.el.hidden) return;
@@ -685,7 +687,7 @@ function bigCurve(anchor) {
   el.querySelector('.ctabs').addEventListener('click', e => { const c = e.target.dataset.c; if (c) curveSetCh(c); });
   el.querySelector('.creset').addEventListener('click', curveReset);
   { const a = anchor.getBoundingClientRect(); if (ptrIn(a)) bigPlaceAt(cv, (PTR.x - a.left) / a.width, (PTR.y - a.top) / a.height); else bigPlace(anchor); } // カーブの同じ点をカーソルの下へ
-  curveSetCh(curveCh);
+  curveSetCh(curveCh); chgMarks();
 }
 const bigHover = (trigger, open) => {
   const rows = !!trigger.querySelector('input[type=range][data-k]');
@@ -1909,7 +1911,7 @@ function dgSync() { // パネルを state.neutral に合わせる
   if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
   for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
   $('#dgWbS').disabled = $('#dgWb').value === 'off';
-  dgNoneUI();
+  dgEffUI(); chgMarks();
   tabUI();
   refsDraw();
   for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear', 'dgToGrade', 'dgUE']) $('#' + id).disabled = !has;
@@ -1931,16 +1933,72 @@ function dgSync() { // パネルを state.neutral に合わせる
   const wbTxt = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
   $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
-/* 逆グレードが実質何もしていないとき (Tone 0 かつ Color 0 かつ WB なし、または DE-GRADE AMOUNT 0) は、原因が何であれ状態の文の下に一言出す。
- * Tone / Color は解析のたびにつまみの値から読むので、一度 0 になると解析し直しても Clear しても再読み込みしても残る (気付けないと困る) */
-function dgNoneUI() {
-  const nt = state.neutral, el = $('#dgNone'); if (!el) return;
-  const tc = +$('#dgTone').value === 0 && +$('#dgColor').value === 0 && $('#dgWb').value === 'off', amt0 = dgAmtK() === 0;
-  const msg = amt0 ? 'De-grade is doing nothing: DE-GRADE AMOUNT is 0.' : tc ? 'De-grade is doing nothing: Tone and Color are 0 and white balance is Off.' : '';
-  el.hidden = !msg || !(nt && nt.p || tc); if (el.hidden) return;
-  el.className = 'dgNone'; el.textContent = msg + ' '; const b = document.createElement('button'); b.textContent = amt0 ? 'Set it to 1.00' : 'Set Tone and Color to 1.00'; el.append(b);
-  b.onclick = () => { if (amt0) { state.dgAmt = 1; syncUI(); update(); saveHash(); saveSession(); return; } dgSetDef(['dgTone', 'dgColor']); };
+/* 逆グレードが効いていない / 弱められているときの知らせ (原因が何であれ気付けるように、何が原因かを名指しする)。
+ * Tone / Color は解析のたびにつまみの値から読むので、一度 0 になると解析し直しても Clear しても再読み込みしても残る。
+ * off = 全く効いていない (目立つ色の箱とボタン、動画の下の一言)。weak = 弱めているだけ (控えめな一行。印の付いたつまみはダブルクリックで戻る) */
+function dgEffect(tab) {
+  let nt = null;
+  if (tab === 'dg') nt = state.neutral && state.neutral.p ? state.neutral : null;
+  else { if (!state.dgFirst || PIN.it) return null; const s = grSource(); nt = s === 'dg' ? state.neutral : s === 'gr' ? state.gnt : null; }
+  const domTC = +$('#dgTone').value === 0 && +$('#dgColor').value === 0 && $('#dgWb').value === 'off';
+  const fixTC = { fix: 'Set Tone and Color to 1.00', act: dgFixTC };
+  if (!nt) return tab === 'dg' && domTC ? { off: [{ why: 'Tone and Color are 0 (the next analysis will not de-grade)', ...fixTC }], weak: [] } : null;
+  const off = [], weak = [], f = v => v.toFixed(2), tone = nt.tone ?? 1, color = nt.color ?? 1, wb = !!(nt.wb && nt.wb !== 'off' && nt.wbGain), k = dgAmtK();
+  if (bypass) off.push({ why: 'Bypass is on (B)', fix: 'Turn Bypass off', act: () => setBypass(false) });
+  if (tab === 'dg' && !nt.on) off.push({ why: 'Apply to the video is off', fix: 'Turn it on', act: () => { nt.on = true; dgSync(); update(); saveHash(); saveSession(); } });
+  if (k === 0) off.push({ why: 'DE-GRADE AMOUNT is 0', fix: 'Set DE-GRADE AMOUNT to 1.00', act: () => { state.dgAmt = 1; syncUI(); update(); saveHash(); saveSession(); } });
+  if (tone === 0 && color === 0 && !wb) off.push({ why: 'Tone and Color are 0', ...fixTC });
+  if (!off.length) {
+    if (tone < 1) weak.push(`Tone ${f(tone)}`); if (color < 1) weak.push(`Color ${f(color)}`);
+    if (wb && (nt.wbS ?? 1) < 1) weak.push(`WB strength ${f(nt.wbS)}`); if (k < 1) weak.push(`DE-GRADE AMOUNT ${f(k)}`);
+  }
+  return off.length || weak.length ? { off, weak } : null;
 }
+function dgFixTC() { // Tone / Color を 1.00 に: ① のつまみ (と ① の逆グレード) と、Grade タブで推定した分 (同じつまみの値で作られている)
+  dgSetDef(['dgTone', 'dgColor']);
+  const g = state.gnt; if (g && (g.tone ?? 1) === 0 && (g.color ?? 1) === 0) { g.tone = g.color = 1; update(); saveHash(); saveSession(); }
+  tabUI();
+}
+const EFF = { key: '' };
+function dgEffUI() { // ① の状態の文の下 (#dgNone) と、② の SOURCE の文の下 (#grNone)
+  const e = { dg: dgEffect('dg'), grade: dgEffect('grade') }, key = JSON.stringify([e.dg, e.grade].map(x => x && [x.off.map(o => o.why), x.weak]));
+  if (key === EFF.key) return; EFF.key = key;
+  for (const [id, x] of [['#dgNone', e.dg], ['#grNone', e.grade]]) {
+    const el = $(id); if (!el) continue; el.hidden = !x; if (!x) continue; el.textContent = '';
+    if (x.off.length) {
+      el.className = 'dgNone'; const s = document.createElement('b'); s.textContent = `De-grade is not applied: ${x.off.map(o => o.why).join(' · ')}.`; el.append(s, ' ');
+      for (const o of x.off) { const b = document.createElement('button'); b.textContent = o.fix; b.onclick = o.act; el.append(b); }
+    } else { el.className = 'dgWeak'; el.textContent = `De-grade reduced: ${x.weak.join(' · ')} — marked controls reset on a double-click.`; }
+  }
+}
+/* 既定から動いているつまみの印 (点 + オレンジの値): 「前に動かしたのを忘れていた」に気付けるように。小さい列・拡大表示の両方。
+ * 印のあるつまみはダブルクリックで既定に戻る (title にも書く) */
+function chgMarks() {
+  const near = (a, b) => Math.abs(a - b) < 1e-6, D = DEF(), U = UEG.DEF();
+  const top = k => typeof D[k] === 'number', defOf = k => top(k) ? D[k] : typeof U[k] === 'number' ? U[k] : null;
+  for (const l of document.querySelectorAll('.sliders label[data-k]')) {
+    const k = l.dataset.k, d = defOf(k); if (d == null) continue;
+    const v = top(k) ? state[k] : state.ue[k], c = typeof v === 'number' && !near(v, d), o = l.parentNode.querySelector(`output[data-k="${k}"]`);
+    if (l.classList.contains('chg') === c) continue;
+    l.classList.toggle('chg', c); if (o) o.classList.toggle('chg', c);
+    l.title = c ? `Changed from the default (${+d.toFixed(3)}) — double-click to reset` : 'Double-click to reset';
+  }
+  const wchg = r => { const d = r.off ? 0 : 1; return r.val().some(v => !near(v, d)); };
+  for (const r of WRECS) { const c = wchg(r); if (r.cap.classList.contains('chg') !== c) { r.cap.classList.toggle('chg', c); r.cap.title = c ? 'Changed from the default — double-click the disc (color) or the slider (W) to reset' : ''; } }
+  if (WB.el && WB.rec) WB.el.querySelector('.wbhead b').classList.toggle('chg', wchg(WB.rec));
+  const ident = p => p.length === 2 && near(p[0][0], 0) && near(p[0][1], 0) && near(p[1][0], 1) && near(p[1][1], 1);
+  for (const b of document.querySelectorAll('#curveTabs button, .bigp .ctabs button')) {
+    const c = !ident(state.curves[b.dataset.c] || [[0, 0], [1, 1]]); b.classList.toggle('chg', c);
+    b.title = c ? 'This curve is changed — Reset (with it selected) sets it back to the diagonal' : '';
+  }
+  for (const [id, d] of DGS_DEF) {
+    const v = $('#' + id).value, c = typeof d === 'number' ? !near(+v, d) : v !== d;
+    const l = $(`label[for="${id}"]`); if (l) l.classList.toggle('chg', c); const o = $('#' + id + 'Out'); if (o) o.classList.toggle('chg', c);
+  }
+}
+const DGS_DEF = [['dgMethod', 'ml'], ['dgTone', 1], ['dgColor', 1], ['dgWb', 'gray'], ['dgWbS', 1]]; // ① の推定の設定の既定 (index.html の初期値)
+for (const [id, d] of DGS_DEF) { const l = $(`label[for="${id}"]`); if (l) l.title += ` Double-click to reset (default: ${typeof d === 'number' ? d.toFixed(2) : $('#' + id).querySelector(`option[value="${d}"]`).textContent}).`; }
+for (const id of ['dgMethod', 'dgWb']) $(`label[for="${id}"]`).addEventListener('dblclick', () => { const e = $('#' + id), d = DGS_DEF.find(q => q[0] === id)[1]; if (e.value === d) return; e.value = d; e.dispatchEvent(new Event('change', { bubbles: true })); chgMarks(); saveHash(); saveSession(); });
 function dgSetDef(ids) { // つまみを既定 (1.00) に戻す: 入力と同じ道を通す (逆グレードがあれば値を書き、WB を測り直し、保存する)
   for (const id of ids) { $('#' + id).value = 1; $('#' + id).dispatchEvent(new Event('input', { bubbles: true })); }
   if (!state.neutral) dgSync(); saveHash(); saveSession();
@@ -2004,13 +2062,15 @@ function playHintText() {
     : 'Playing: the de-grade fits the last paused frame — pause to de-grade and grade this one';
 }
 function playHint() {
-  const h = $('#playHint'), t = playHintText(); if (h.textContent !== t) h.textContent = t;
+  const h = $('#playHint'); let t = playHintText(), warn = false;
+  if (!t && video && !capLock()) { const e = dgEffect(curTab()); if (e && e.off.length) { t = `De-grade is not applied: ${e.off.map(o => o.why).join(' · ')}`; warn = true; } } // 全く効いていないとき (再生中の一言が優先)
+  if (h.textContent !== t) h.textContent = t; h.classList.toggle('warn', warn);
   h.hidden = !t; if (!t) return;
   const v = $('#viewer').getBoundingClientRect(), s = stage.getBoundingClientRect(), gap = v.bottom - s.bottom, over = gap < 16;
   h.classList.toggle('over', over);
   h.style.top = (over ? s.bottom - v.top - 18 : s.bottom - v.top) + 'px'; h.style.lineHeight = (over ? 16 : Math.min(gap, 40)) + 'px';
 }
-setInterval(playHint, 250);
+setInterval(() => { playHint(); dgEffUI(); }, 250); // 知らせは描き直しを待たずに合わせる (Bypass・Apply to the video など、絵を描き直さない切り替えもある)
 $('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
 $('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 /* ルック (素 → この映像の見た目) を UE のホイールの値に当てはめて Grade タブへ渡す。

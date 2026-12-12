@@ -159,7 +159,13 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .gcol { display: flex; flex-direction: column; gap: 4px; }
 .dgs { grid-template-columns: auto 1fr 34px; }
 .dgNone { margin: 4px 0 0; padding: 5px 8px; border-left: 3px solid var(--acc); background: #ff8a3c1f; color: var(--tx); font-size: 12px; }
-.dgNone button { margin-left: 4px; padding: 1px 8px; font-size: 11px; }
+.dgNone b { font-weight: 600; } .dgNone button { margin: 2px 4px 0 0; padding: 1px 8px; font-size: 11px; }
+.dgWeak { margin: 3px 0 0; color: var(--dim); font-size: 11px; } .dgWeak::before { content: '◐ '; color: var(--acc); }
+/* 既定から動いたつまみ: ラベルの前の点 (形) + オレンジの値 (色) */
+.sliders label.chg::before, .wheel span.chg::before, .wbhead b.chg::before { content: ''; display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--acc); margin-right: 4px; vertical-align: middle; }
+.sliders output.chg, .wheel span.chg { color: var(--acc); }
+#curveTabs button.chg, .bigp .ctabs button.chg { position: relative; }
+#curveTabs button.chg::after, .bigp .ctabs button.chg::after { content: ''; position: absolute; top: 1px; right: 1px; width: 5px; height: 5px; border-radius: 50%; background: var(--acc); box-shadow: 0 0 0 1px #111; }
 .lutrow { display: flex; gap: 8px; align-items: center; }
 .lutrow canvas { width: 224px; height: 100px; flex: 0 0 auto; border: 1px solid var(--line); background: #000; }
 .lutinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
@@ -372,6 +378,7 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 /* 再生中の一言: 逆グレードが今のコマのものではない (一時停止すると直る) ことを、動画の下の余白に薄く出す。重ねて出すので周りは動かない */
 #playHint { position: absolute; left: 0; right: 0; z-index: 3; text-align: center; font-size: 11px; color: #ffffff6a; pointer-events: none; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
 #playHint.over { color: #ffffffa0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+#playHint.warn { color: var(--acc); text-shadow: 0 0 3px #000; }
 #playHint[hidden] { display: none; }
 
 /* グレード全体の強さ: SOURCE と LUT の間の 1 行。目盛り (0 / 1 / 2) は datalist */
