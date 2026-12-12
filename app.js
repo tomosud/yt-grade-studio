@@ -809,13 +809,28 @@ function loadHash(known) {
 
 /* ---------- ローカルの動画ファイル ----------
  * YouTube の代わりに、この PC の動画ファイルを同じ枠で再生する。ファイルはブラウザの中だけで扱い、どこにも送らない。
- * 保持は RamPlayer_web と同じ仕様: 最後に開いた 1 本だけ、File System Access のハンドル (と名前・大きさ・更新日時) を IndexedDB に置く。
+ * タブごとに別のファイルを持てる (① と ② で 1 本ずつ。LFILES)。どのタブからも指されなくなったファイルは手放す。
+ * 保持は RamPlayer_web と同じ仕様 (タブごと): 開いたファイルのFile System Access のハンドル (と名前・大きさ・更新日時) を IndexedDB に置く。
  * ファイルそのものは複製しない。次に開いたとき、読む許可が残っていればそのまま開き、無ければ「Reopen …」のボタンを出す (押すと許可を求める)。
  * ハンドルが取れないブラウザでは名前だけを覚え、同じファイルをもう一度選んでもらう。履歴 (Recent) には入れない */
 const lv = $('#lv');
-const LOCAL = { url: '', name: '', size: 0, mod: 0, handle: null, rec: null };
+const LOCAL = { url: '', name: '', size: 0, mod: 0, handle: null, rec: null, recs: {} }; // url など: 今の <video> に出しているファイル。recs: 保存した記録 (id ごと)
+const LFILES = new Map(); // 開いているファイル: id → { url, name, size, mod, handle }
 const isLocal = () => !!(video && video.local);
-const localId = () => 'file:' + LOCAL.name + '|' + LOCAL.size + '|' + LOCAL.mod;
+const fileId = f => 'file:' + f.name + '|' + f.size + '|' + f.mod;
+const localId = () => fileId(LOCAL);
+const recId = r => r ? fileId(r) : '';
+function lfPrune() { // どのタブからも指されていないファイルを手放す
+  const used = new Set(['dg', 'grade'].map(k => tabVid[k] && tabVid[k].local ? tabVid[k].id : null));
+  for (const [id, f] of LFILES) if (!used.has(id)) { if (f.url !== LOCAL.url) URL.revokeObjectURL(f.url); LFILES.delete(id); }
+  for (const id in LOCAL.recs) if (!used.has(id) && id !== recId(LOCAL.rec)) delete LOCAL.recs[id];
+  if (idbReadOK) idb.set('localVideos', LOCAL.recs).catch(e => console.warn('IndexedDB write failed', e));
+}
+function lvWant() { // 今のタブが開きたいのに開いていないファイルの記録
+  const t = tabVid[curTab()];
+  if (t && t.local && !LFILES.has(t.id)) return LOCAL.recs[t.id] || (recId(LOCAL.rec) === t.id ? LOCAL.rec : null);
+  return !LFILES.size && !video ? LOCAL.rec : null; // 何も開いていない: 最後のファイルを開き直せるように
+}
 const vref = (v, t) => v.local ? { id: v.id, start: t, local: true, name: v.name } : { id: v.id, start: t };
 // YouTube の player と同じ呼び方 (状態: -1 準備中 / 0 終わり / 1 再生中 / 2 一時停止)
 const LP = {
@@ -831,7 +846,7 @@ lv.addEventListener('loadedmetadata', () => { LP.ok = true; if (isLocal() && vid
 lv.addEventListener('play', () => { stepT = null; });
 lv.addEventListener('error', () => { if (isLocal()) toast('This video file cannot be played in this browser (try mp4 / H.264 or webm)'); });
 function lvResumeUI(ask) {
-  const b = $('#lvResume'), r = LOCAL.rec, show = !!r && !LOCAL.url;
+  const b = $('#lvResume'), r = lvWant(), show = !!r;
   b.hidden = !show; if (!show) return;
   b.textContent = r.handle ? `Reopen ${r.name}` : `Open ${r.name} again`;
   b.title = r.handle ? 'Open the video file you used last time (the browser asks to allow reading it)' : 'This browser cannot keep access to the file: choose it again';
@@ -840,18 +855,15 @@ function lvResumeUI(ask) {
 // 開いたファイルを使えるようにする (play: 今のタブで再生する)。新しいファイルは前の保持を置き換える
 async function openLocal(file, handle, play = true) {
   if (!file || !/^video\/|\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.type || file.name)) return toast('That is not a video file');
-  const same = LOCAL.rec && LOCAL.rec.name === file.name && LOCAL.rec.size === file.size && LOCAL.rec.mod === file.lastModified;
-  if (LOCAL.url) URL.revokeObjectURL(LOCAL.url);
-  Object.assign(LOCAL, { url: URL.createObjectURL(file), name: file.name, size: file.size, mod: file.lastModified, handle });
-  LOCAL.rec = { handle: handle || null, name: file.name, size: file.size, mod: file.lastModified, savedAt: Date.now() };
-  if (idbReadOK) idb.set('localVideo', LOCAL.rec).catch(e => console.warn('IndexedDB write failed', e));
-  const id = localId();
-  for (const k of ['dg', 'grade']) if (tabVid[k] && tabVid[k].local && tabVid[k].id !== id) tabVid[k] = null; // 前のファイル (もう保持していない) を指すタブは外す
+  const meta = { name: file.name, size: file.size, mod: file.lastModified }, id = fileId(meta);
+  if (!LFILES.has(id)) LFILES.set(id, { ...meta, url: URL.createObjectURL(file), handle });
+  LOCAL.rec = { handle: handle || null, ...meta, savedAt: Date.now() }; LOCAL.recs[id] = LOCAL.rec;
+  if (idbReadOK) idb.set('localVideo', LOCAL.rec).catch(e => console.warn('IndexedDB write failed', e)); // 最後に開いたファイル (以前の形式)
   lvResumeUI();
-  if (!play) return;
-  const tv = [tabVid[curTab()], tabVid[curTab() === 'dg' ? 'grade' : 'dg']].find(q => q && q.local && q.id === id), start = same && tv ? tv.start || 0 : 0; // 同じファイルなら前回の位置から (このタブに無ければもう一方のタブ)
+  if (!play) { lfPrune(); return; }
+  const tv = [tabVid[curTab()], tabVid[curTab() === 'dg' ? 'grade' : 'dg']].find(q => q && q.local && q.id === id), start = tv ? tv.start || 0 : 0; // 同じファイルなら前回の位置から (このタブに無ければもう一方のタブ)
   if (isLocal() && video.id === id) { LP.seekTo(start); return; }
-  loadVideo({ id, start, local: true, name: file.name });
+  loadVideo({ id, start, local: true, name: file.name }); lfPrune();
   saveHash(); saveSession();
 }
 async function pickLocal() {
@@ -865,13 +877,13 @@ async function pickLocal() {
 $('#openFile').addEventListener('click', pickLocal);
 $('#vfile').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) openLocal(f, null); });
 $('#lvResume').addEventListener('click', async () => {
-  const r = LOCAL.rec; if (!r) return;
+  const r = lvWant(); if (!r) return;
   if (!r.handle) return pickLocal();
   try {
     const perm = r.handle.requestPermission ? await r.handle.requestPermission({ mode: 'read' }) : 'granted'; // クリックの中で許可を求める
     if (perm !== 'granted') return toast('Reading the file was not allowed');
     await openLocal(await r.handle.getFile(), r.handle);
-  } catch (e) { console.warn(e); toast('The file could not be found (moved or deleted?). Open it again'); LOCAL.rec = null; idb.set('localVideo', null).catch(() => {}); lvResumeUI(); }
+  } catch (e) { console.warn(e); toast('The file could not be found (moved or deleted?). Open it again'); delete LOCAL.recs[recId(r)]; if (LOCAL.rec === r) { LOCAL.rec = null; idb.set('localVideo', null).catch(() => {}); } lvResumeUI(); }
 });
 /* 動画の枠へのドラッグ & ドロップ。
  * 動画の絵の大半は YouTube の iframe (別オリジン) で、その上のドラッグのイベントはこのページに届かない。そこで、ファイルを持ってウィンドウに
@@ -900,15 +912,16 @@ DZ.el.addEventListener('drop', async e => {
 });
 // 起動時: 前回のファイルの記録があれば、許可が残っていれば黙って開き直す。無ければボタンを出す
 async function localBoot() {
-  let r = null; try { r = await idb.get('localVideo'); } catch (e) {}
-  if (!r || !r.name) return; LOCAL.rec = r;
-  const want = ['dg', 'grade'].some(k => tabVid[k] && tabVid[k].local);
-  if (r.handle && r.handle.queryPermission) {
-    try {
-      if (await r.handle.queryPermission({ mode: 'read' }) === 'granted') { const f = await r.handle.getFile(); return openLocal(f, r.handle, !video && want); }
-    } catch (e) { console.warn('previous file unavailable', e); }
+  let r = null, rs = null; try { r = await idb.get('localVideo'); rs = await idb.get('localVideos'); } catch (e) {}
+  if (r && r.name) LOCAL.rec = r;
+  if (rs && typeof rs === 'object') for (const id in rs) if (rs[id] && rs[id].name) LOCAL.recs[id] = rs[id];
+  if (LOCAL.rec && !LOCAL.recs[recId(LOCAL.rec)]) LOCAL.recs[recId(LOCAL.rec)] = LOCAL.rec;
+  for (const id in LOCAL.recs) { // タブが指しているファイルごとに: 許可が残っていれば黙って開き直す
+    const q = LOCAL.recs[id], cur = tabVid[curTab()];
+    if (!q.handle || !q.handle.queryPermission) continue;
+    try { if (await q.handle.queryPermission({ mode: 'read' }) === 'granted') { const f = await q.handle.getFile(); const rec = LOCAL.rec; await openLocal(f, q.handle, !video && !!cur && cur.local && cur.id === id); if (rec && recId(rec) !== id) LOCAL.rec = rec; } } catch (e) { console.warn('previous file unavailable', e); }
   }
-  lvResumeUI(want && !video);
+  const t = tabVid[curTab()]; lvResumeUI(!!(t && t.local && !LFILES.has(t.id) && !video));
 }
 
 /* ---------- YouTube ---------- */
@@ -978,14 +991,16 @@ function attachPlayer(i) {
   } catch (e) { console.warn('YT API attach failed', e); }
 }
 function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動画に戻すだけ
-  if (v.local && (!LOCAL.url || v.id !== localId())) { lvResumeUI(true); return; } // 前回のローカルの動画がまだ開き直されていない: 「開き直す」ボタンを出す
+  const lf = v.local ? LFILES.get(v.id) : null;
+  if (v.local && !lf) { tabVid[curTab()] = v; lvResumeUI(true); return; } // そのタブのローカルの動画がまだ開き直されていない: 「開き直す」ボタンを出す
+  if (lf) Object.assign(LOCAL, { url: lf.url, name: lf.name, size: lf.size, mod: lf.mod, handle: lf.handle }); // <video> に出すファイル
   if (!sw) { // Grade で別の動画を読むと De-grade は前の動画のまま残る。De-grade で読むと、同じ動画を見ていた Grade も一緒に変わる
     const prev = video ? vref(video, posNow()) : null;
     if (curTab() === 'grade' && !tabVid.dg && prev && prev.id !== v.id) tabVid.dg = prev;
     if (curTab() === 'dg' && tabVid.grade && prev && tabVid.grade.id === prev.id) tabVid.grade = null;
   }
   if (PIN.it) pinRef(null);
-  video = v; tabVid[curTab()] = v; stepT = null;
+  video = v; tabVid[curTab()] = v; stepT = null; if (!sw) lfPrune(); // 指されなくなったローカルのファイルを手放す
   if (v.local) { // ローカルの動画: <video> で再生 (YouTube のプレイヤーは止めて隠す)
     if (playerOK) try { player.pauseVideo(); } catch (e) {}
     for (const e of ytEls) e.style.visibility = 'hidden'; lv.hidden = false; $('#url').value = '';
@@ -2165,13 +2180,14 @@ function vidFits() {
 function setTab(t) {
   if (!$('#resetAsk').hidden) $('#resetNo').click(); // Reset の確認を出したままタブを替えたら閉じる
   const dg = t === 'dg', old = curTab();
-  if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = vref(video, at); } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
+  if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old] && tabVid[old].id === video.id) tabVid[old] = vref(video, at); } // 出ている動画がそのタブのものなら位置を覚える (開き直し待ちのタブに、もう一方の動画を書き込まない) // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
   if (old !== t) { SPL[old] = splGet(); splSet(SPL[t]); } // Split はタブごと
   document.body.classList.toggle('tab-dg', dg);
   if (old !== t) pinRef(null); if (dg) wbClose(); // 固定した参照画像はタブを替えると外す (両方のタブ)
   DGA.ui = ''; GRS.err = ''; DGA.hold = performance.now() + 1500; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
+  lvResumeUI(); // このタブのファイルが開いていなければ「Reopen …」
   refsLoad(); GS.key = ''; refsDraw(); tabUI();
   update(); saveSession();
 }

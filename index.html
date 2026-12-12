@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612122026">
+<link rel="stylesheet" href="style.css?v=202612122037">
 </head>
 <body class="tab-dg">
 <header>
@@ -47,7 +47,7 @@
       </div>
       <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
     </div>
-    <div id="amtRow" class="sliders amtRow" title="How much of the grade is applied: moving it moves the wheels, sliders and curves themselves toward default (0 = all default, 1 = as set). Back at 1.00 the exact settings return. Editing a wheel or curve below 1.00 keeps what you see and sets this back to 1.00. Double-click: back to 1.00. Hover: enlarge"></div>
+    <div id="amtRow" class="sliders amtRow" title="How much of the grade is applied: moving it moves the wheels, sliders and curves themselves toward default (0 = all default, 1 = as set). The settings at 1.00 are kept behind the scenes; a value that hits a slider limit stops there (orange). Editing a wheel or curve below 1.00 works back from what you set, so returning to that amount gives the same value. Below 0.10 an edit keeps what you see and sets this back to 1.00. Double-click: back to 1.00. Hover: enlarge"></div>
     <div class="phead sec"><b>LUT</b><small>wheels + curves · left: gray curves · right: color shift · hover: the LUT</small></div>
     <div class="lutrow">
       <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input, on the color each gray turns into (cast magnified 2.5x). Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
@@ -234,8 +234,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612122026"></script>
-<script src="uegrade.js?v=202612122026"></script>
-<script src="app.js?v=202612122026"></script>
+<script src="colorlab.js?v=202612122037"></script>
+<script src="uegrade.js?v=202612122037"></script>
+<script src="app.js?v=202612122037"></script>
 </body>
 </html>
