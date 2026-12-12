@@ -62,8 +62,11 @@ dialog .chk { margin: 4px 0; }
 #viewer {
   flex: 1; min-height: 0; min-width: 0; background: #0c0c0d;
   display: flex; align-items: center; justify-content: center; padding: 6px;
-  container-type: size;
+  container-type: size; position: relative;
 }
+/* 参照画像を固定している間、動画の枠の上下の余白 (クリックで動画に戻る所) に薄く出す案内。位置は render で決める */
+.pinHint { position: absolute; left: 0; right: 0; text-align: center; font-size: 11px; color: #ffffff38; pointer-events: none; user-select: none; }
+.pinHint[hidden] { display: none; }
 #stage {
   position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; overflow: clip; /* clip: 中の要素へのスクロール (フォーカス・scrollIntoView) で動画がずれないように */
   width: min(100cqw, 100cqh * 16 / 9);

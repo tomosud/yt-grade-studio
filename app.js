@@ -208,7 +208,7 @@ function render() {
   { const cv = $('#pinCv'); if (!cv.hidden) { // De-grade タブの固定した参照画像: 処理後 (ルックを掛けた絵) を、Split なら処理後の側だけ出す
     const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight);
     cv.style.visibility = off ? 'hidden' : ''; cv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H, 1).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : ''; } }
-  splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
+  pinHints(); splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -1598,10 +1598,17 @@ function pinRef(it) {
   } else { im.hidden = true; im.removeAttribute('src'); }
   pinPaint(); update();
 }
+// 固定中の案内 (動画の枠の上と下の余白に薄く 1 行)。余白が狭くて入らない側には出さない
+function pinHints() {
+  const hs = document.querySelectorAll('.pinHint'), v = $('#viewer').getBoundingClientRect(), s = stage.getBoundingClientRect();
+  const band = [[0, s.top - v.top], [s.bottom - v.top, v.bottom - s.bottom]];
+  hs.forEach((h, i) => { const [top, hgt] = band[i]; h.hidden = !PIN.it || hgt < 18; if (!h.hidden) { h.style.top = top + 'px'; h.style.lineHeight = hgt + 'px'; } });
+}
+new ResizeObserver(() => { if (PIN.it) pinHints(); }).observe($('#viewer'));
 function pinCapSet() {
   const it = PIN.it; if (!it) return;
   const nolook = curTab() === 'dg' && !neutralEff(state.neutral);
-  $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + (nolook ? ' — no look extracted yet: plain image' : '') + ' — click outside · its thumbnail · double-click · Esc: back to video';
+  $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + (nolook ? ' — no look extracted yet: plain image' : ''); // 画像の名前だけ (戻り方は余白の薄い案内だけで伝える)
 }
 /* De-grade タブ: 固定した参照画像に取り出したルックを掛けた絵 (一覧のサムネイルと同じ処理) を、元の解像度で #pinCv に描く。
  * Grade タブは SVG フィルタ (今のグレード) を #pinRef に掛けるので使わない。ルックが無ければ素の画像だけ */
@@ -1769,7 +1776,7 @@ function tabUI() {
   const t = curTab(), nt = state.neutral, has = !!(nt && nt.p);
   const ot = tabVid[t === 'dg' ? 'grade' : 'dg'], diff = !!(ot && video && ot.id !== video.id);
   $('#vidFor').textContent = (t === 'dg' ? 'Video for ① De-grade' : 'Video for ② Grade') + (diff ? ` (${t === 'dg' ? 'Grade' : 'De-grade'} has another)` : ' (same in both tabs)') + ':';
-  $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · click: pin on the video (again: back) · hover: enlarge · hold click: original';
+  $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · click: show on the video · hover: enlarge · hold click: original';
   if (t === 'grade') grUI();
   sampDraw();
 }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121834">
+<link rel="stylesheet" href="style.css?v=202612121836">
 </head>
 <body class="tab-dg">
 <header>
@@ -133,12 +133,13 @@
 
   <section id="viewCol">
   <div id="viewer">
+    <div class="pinHint" hidden>Click to show the video</div><div class="pinHint" hidden>Click to show the video</div>
     <div id="stage">
       <iframe id="yt" title="YouTube player"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <video id="lv" hidden playsinline preload="auto"></video>
-      <img id="pinRef" alt="" hidden title="Double-click (or Esc, or a click outside the image): back to the video">
+      <img id="pinRef" alt="" hidden>
       <canvas id="pinCv" hidden></canvas>
       <div id="gradeOvA" class="ov"></div><div id="gradeOv" class="ov"></div>
       <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA"></span><span id="swB"></span></div>
@@ -232,8 +233,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121834"></script>
-<script src="uegrade.js?v=202612121834"></script>
-<script src="app.js?v=202612121834"></script>
+<script src="colorlab.js?v=202612121836"></script>
+<script src="uegrade.js?v=202612121836"></script>
+<script src="app.js?v=202612121836"></script>
 </body>
 </html>
