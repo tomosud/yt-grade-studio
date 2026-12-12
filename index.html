@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121310">
+<link rel="stylesheet" href="style.css?v=202612121317">
 </head>
 <body class="tab-dg">
 <header>
@@ -34,8 +34,15 @@
 <div id="work">
   <aside id="wheelsCol" class="side gonly">
     <div class="phead"><b>SOURCE</b><small>what the grade starts from</small></div>
-    <div id="grDgRow"><label class="chk" title="Show the video de-graded (neutral) first, then the lens and the grade. Uses the look analyzed in ① De-grade when it is the same video; otherwise the de-grade of this video is estimated here from a paused frame. LUT export and UE values contain the grade only (wheels + curves), never the de-grade."><input type="checkbox" id="grDgFirst" checked>De-grade the video first</label><button id="grEst" hidden title="Estimate the de-grade of this video from the current frame (asks to share this tab the first time)">Estimate from this frame</button></div>
-    <p class="hint" id="grSrc"></p>
+    <div id="grAutoBar" class="on" title="De-grade the video first: show it neutral, then the lens and the grade. Uses the look analyzed in ① De-grade when it is the same video; otherwise each paused frame is analyzed here automatically. LUT export and UE values contain the grade only (wheels + curves), never the de-grade.">
+      <div class="autohead"><b>DE-GRADE FIRST</b><span id="grAutoState">ON</span><button id="grAutoBtn">Turn off</button></div>
+      <p id="grSrc"></p>
+      <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
+      <div id="grPrev" hidden>
+        <div class="pair"><figure><canvas id="grBefore" width="160" height="90"></canvas><figcaption>Original</figcaption></figure><figure><canvas id="grAfter" width="160" height="90"></canvas><figcaption>De-graded</figcaption></figure></div>
+        <small id="grPrevCap"></small>
+      </div>
+    </div>
     <div class="phead sec"><b>LENS</b><small>before the grade: applied to the picture before any color change</small></div>
     <div id="fx" class="sliders"></div>
     <div class="phead sec"><b>COLOR WHEELS</b><small>same values as Unreal Engine · double-click to reset</small></div>
@@ -211,8 +218,8 @@
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121310"></script>
-<script src="uegrade.js?v=202612121310"></script>
-<script src="app.js?v=202612121310"></script>
+<script src="colorlab.js?v=202612121317"></script>
+<script src="uegrade.js?v=202612121317"></script>
+<script src="app.js?v=202612121317"></script>
 </body>
 </html>

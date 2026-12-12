@@ -1055,7 +1055,7 @@ function dgMakeFrame(c) {
   const thumb = document.createElement('canvas'), k = Math.min(352 / (r - l), 198 / (b - t)); // 左のプレビュー: 解析に使った絵 (領域) を縦横比のまま
   thumb.width = Math.max(1, Math.min(352, Math.round((r - l) * k))); thumb.height = Math.max(1, Math.min(198, Math.round((b - t) * k)));
   thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, thumb.width, thumb.height);
-  return { px, chw, thumb, mean: lum / (S * S * 3) };
+  return { px, chw, thumb, mean: lum / (S * S * 3), part: c._full === false };
 }
 // フレームから逆グレードを推定する。推定器と強さは ① De-grade のパネルの設定を使う (Grade タブの推定も同じ)
 async function estimateNeutral(frames, prev) {
@@ -1085,8 +1085,10 @@ function ntWb(nt, frames) {
 function dgWb() { ntWb(state.neutral, DG.frames); }
 /* Grade タブ: ① と違う動画 (または ① でまだ解析していない動画) の逆グレードを、このタブで推定する。
  * 一時停止したフレーム 1 枚から、① と同じ推定器・設定で推定し、state.gnt にその動画の分として持つ (① のルックは書き換えない) */
-const GRS = { msg: '', err: '' };
-const grNeedsEst = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video && !grSource();
+const GRS = { msg: '', err: '', frame: null, vid: '', pv: '' }; // frame: 推定に使ったフレーム (SOURCE のサムネイル用。保存はしない)
+const grNeedsEst = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video && !grSource(); // まだ推定が無い (開始ボタンを出す)
+// 自動で推定し直す: オンで、動画 (固定した参照画像ではない) を見ていて、① の解析 (同じ動画) を使っていないとき。一時停止・コマ送り・シークのたび
+const grAuto = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video && grSource() !== 'dg';
 async function grRun() {
   if (DG.busy || !video) return; const vid = video.id;
   DG.busy = true; GRS.err = ''; GRS.msg = 'Reading the frame…'; tabUI();
@@ -1097,7 +1099,7 @@ async function grRun() {
     GRS.msg = 'Estimating the de-grade…'; tabUI();
     const nt = await estimateNeutral([f], null);
     if (!video || video.id !== vid) return; // 推定の間に動画が替わった
-    state.gnt = { ...nt, vid }; update(); saveHash();
+    state.gnt = { ...nt, vid }; GRS.frame = f; GRS.vid = vid; update(); saveHash();
   } catch (e) { console.error(e); GRS.err = 'De-grade estimate failed: ' + (e && e.message || e); }
   finally { DG.busy = false; GRS.msg = ''; rawView = false; tabUI(); }
 }
@@ -1218,14 +1220,14 @@ $('#capGo').addEventListener('click', async () => {
   const ok = await startScopes(); // getDisplayMedia はこのクリックの中で呼ばれる
   if (!ok) return;
   if (playerOK && player.getPlayerState() !== 1) player.playVideo();
-  const b = $('#dgAutoBar'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); // 次にすること (一時停止) を目立たせる
+  const b = $(curTab() === 'dg' ? '#dgAutoBar' : '#grAutoBar'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); // 次にすること (一時停止) を目立たせる
 });
 $('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとは帯の Allow tab capture で許可できる
 setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
-  // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: 逆グレードがまだ無い動画なら、一時停止したフレームで 1 回推定する
-  if (!(dg ? $('#dgAuto').checked : grNeedsEst()) || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
+  // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: De-grade first がオンなら、一時停止したフレームで推定し直す (同じきっかけ)
+  if (!(dg ? $('#dgAuto').checked : grAuto()) || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
   const t = player.getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   if (t === DGA.done || DG.busy || ++DGA.stable < 2) return;
@@ -1422,22 +1424,43 @@ function tabUI() {
 }
 // Grade タブの「逆グレードしてからグレード」の状態: 何が掛かっているか / 次に何をすればよいか
 function grUI() {
-  const src = grSource(), on = state.dgFirst, g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
-  $('#grDgFirst').checked = on;
-  const b = $('#grEst'); b.hidden = !on || !video || !!PIN.it || src === 'dg'; b.disabled = DG.busy; b.textContent = src === 'gr' ? 'Re-estimate from this frame' : 'Estimate from this frame';
+  const src = grSource(), on = state.dgFirst, cap = !!capStream, g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
+  const auto = on && !!video && !PIN.it && src !== 'dg'; // 一時停止のたびに推定し直す状態
+  $('#grAutoBar').className = !on ? 'off' : auto && !cap ? 'wait' : 'on';
+  $('#grAutoState').textContent = !on ? 'OFF' : PIN.it ? 'ON — pinned image is not de-graded' : src === 'dg' ? 'ON — uses ① De-grade' : !video ? 'ON' : cap ? 'ON' : 'ON — waiting for tab capture';
+  $('#grAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
+  $('#grCapBtn').hidden = !auto || cap || !$('#capGate').hidden;
   const M = { ml: 'ML model', stat: 'statistical', none: 'no estimator' };
-  const msg = !video ? '' : !on ? 'Off: the lens and the wheels act on the video as it is.'
+  const msg = !video ? 'Load a video. Its de-grade is estimated automatically, then the lens and the wheels act on the neutral picture.'
+    : !on ? 'Off: the lens and the wheels act on the video as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
     : PIN.it ? 'Pinned reference image: it is neutral material, so it is not de-graded (and the lens is not applied).'
     : GRS.msg ? GRS.msg
-    : src === 'dg' ? 'De-graded with the look analyzed in ① De-grade (same video), then the lens and the wheels are applied.'
-    : src === 'gr' ? `De-graded with an estimate made here for this video (${M[g.method] || g.method}, 1 frame), then the lens and the wheels are applied.`
-    : (GRS.err ? GRS.err + ' ' : '') + (capStream ? 'Not estimated yet: pause the video and that frame is analyzed. Until then the video is shown as it is.'
-      : CAPG.closed || GRS.err ? 'Not estimated yet: press “Estimate from this frame” (it asks to share this tab). Until then the video is shown as it is.'
-      : 'Not estimated yet: press Start on the video (it asks to share this tab), then pause. Until then the video is shown as it is.');
+    : src === 'dg' ? 'De-graded with the look analyzed in ① De-grade (same video: re-analyze it there), then the lens and the wheels are applied.'
+    : (GRS.err ? GRS.err + ' ' : '') + (src === 'gr'
+      ? `De-graded with an estimate made here for this video (${M[g.method] || g.method}), then the lens and the wheels are applied. ` + (cap ? 'Pausing on another frame (frame step and the time slider too) estimates it again.' : 'To estimate again when you pause, allow tab capture.')
+      : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
+      : 'Press Start on the video (it asks to share this tab), then pause: the paused frame is analyzed automatically. Until then the video is shown as it is.');
   const e = $('#grSrc'); e.textContent = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src);
+  grThumbs(on && !!video && !PIN.it, src);
 }
-$('#grDgFirst').addEventListener('change', e => { state.dgFirst = e.target.checked; GRS.err = ''; DGA.ui = ''; grUI(); update(); });
-$('#grEst').addEventListener('click', () => { DGA.done = -1; grRun(); }); // 共有がまだなら、この押した操作の中で許可を求める
+// SOURCE の小さいサムネイル: 推定に使ったフレーム (Original) と、それを逆グレードした絵 (De-graded)。推定が替わったときだけ描き直す
+function grThumbs(show, src) {
+  const box = $('#grPrev'); box.hidden = !show; if (!show) return;
+  const f = src === 'dg' ? DG.frames[DG.frames.length - 1] : src === 'gr' && GRS.vid === video.id ? GRS.frame : null;
+  const nt = src === 'dg' ? state.neutral : src === 'gr' ? state.gnt : null, np = f && nt ? neutralEff(nt) : null;
+  const key = f ? (f.uid || (f.uid = Math.random())) + JSON.stringify(np) : ''; if (key === GRS.pv) return; GRS.pv = key;
+  const bc = $('#grBefore'), ac = $('#grAfter'), bx = bc.getContext('2d'), ax = ac.getContext('2d'), W = bc.width, H = bc.height;
+  bx.clearRect(0, 0, W, H); ax.clearRect(0, 0, W, H);
+  $('#grPrevCap').textContent = !f ? (src === 'dg' ? 'The frame analyzed in ① De-grade is shown after it is analyzed again there.' : src ? 'Pause the video: the frame used for the estimate is shown here.' : 'No estimate yet.') : f.part ? 'Analyzed: the sample area set in ① De-grade.' : '';
+  if (!f || !np) return;
+  const k = Math.min(W / f.thumb.width, H / f.thumb.height), tw = Math.max(1, Math.round(f.thumb.width * k)), th = Math.max(1, Math.round(f.thumb.height * k)), ox = (W - tw) >> 1, oy = (H - th) >> 1; // 縦横比のまま中央に
+  bx.drawImage(f.thumb, ox, oy, tw, th);
+  const im = bx.getImageData(ox, oy, tw, th), d = im.data;
+  for (let i = 0; i < d.length; i += 4) { const c = CL.cmcApply(np, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]); d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; }
+  ax.putImageData(im, ox, oy);
+}
+$('#grAutoBtn').addEventListener('click', () => { state.dgFirst = !state.dgFirst; GRS.err = ''; DGA.ui = ''; DGA.done = -1; grUI(); update(); }); // オンに戻したら、止まっているフレームを推定し直す
+$('#grCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 function setTab(t) {
   const dg = t === 'dg', old = curTab();
   if (old !== t && video && tabVid[old]) tabVid[old] = { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) }; // 戻ったときに同じ位置から

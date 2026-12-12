@@ -121,7 +121,6 @@ dialog .chk { margin: 4px 0; }
 #dgToGrade:disabled { opacity: .45; box-shadow: none; cursor: default; }
 #grSrc:empty { display: none; }
 #grSrc.warn { color: var(--acc); }
-#grDgRow { display: flex; align-items: center; gap: 8px; } #grDgRow button { margin-left: auto; padding: 2px 8px; }
 body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .gcol { display: flex; flex-direction: column; gap: 4px; }
 .dgs { grid-template-columns: auto 1fr 34px; }
@@ -207,17 +206,27 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
   .side { width: 100% !important; overflow: visible; }
 }
 
-#dgAutoBar { border: 1px solid var(--line); border-left: 3px solid var(--dim); border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; background: #0003; }
-#dgAutoBar.on { border-left-color: #4caf72; }
-#dgAutoBar.wait { border-left-color: var(--acc); }
-#dgAutoBar .autohead { display: flex; align-items: center; gap: 8px; }
-#dgAutoBar .autohead b { font-size: 11px; letter-spacing: .06em; }
-#dgAutoState { font-size: 11px; font-weight: 600; color: var(--dim); }
-#dgAutoBar.on #dgAutoState { color: #4caf72; }
-#dgAutoBar.wait #dgAutoState { color: var(--acc); }
-#dgAutoBtn { margin-left: auto; padding: 2px 8px; }
-#dgAutoMsg { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
-#dgCapBtn { margin-top: 6px; }
+/* 自動の帯 (De-grade の AUTO ANALYZE と Grade の DE-GRADE FIRST で同じ形) */
+#dgAutoBar, #grAutoBar { border: 1px solid var(--line); border-left: 3px solid var(--dim); border-radius: 4px; padding: 6px 8px; margin-bottom: 8px; background: #0003; }
+#dgAutoBar.on, #grAutoBar.on { border-left-color: #4caf72; }
+#dgAutoBar.wait, #grAutoBar.wait { border-left-color: var(--acc); }
+#dgAutoBar .autohead, #grAutoBar .autohead { display: flex; align-items: center; gap: 8px; }
+#dgAutoBar .autohead b, #grAutoBar .autohead b { font-size: 11px; letter-spacing: .06em; }
+#dgAutoState, #grAutoState { font-size: 11px; font-weight: 600; color: var(--dim); }
+#dgAutoBar.on #dgAutoState, #grAutoBar.on #grAutoState { color: #4caf72; }
+#dgAutoBar.wait #dgAutoState, #grAutoBar.wait #grAutoState { color: var(--acc); }
+#dgAutoBtn, #grAutoBtn { margin-left: auto; padding: 2px 8px; }
+#dgAutoMsg, #grSrc { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
+#grAutoBar.wait #grSrc { color: var(--acc); }
+#dgCapBtn, #grCapBtn { margin-top: 6px; }
+#grPrev { margin-top: 6px; }
+#grPrev[hidden] { display: none; }
+#grPrev .pair { display: flex; gap: 4px; }
+#grPrev figure { margin: 0; flex: 1; min-width: 0; }
+#grPrev canvas { width: 100%; height: auto; aspect-ratio: 16 / 9; display: block; background: #000; border: 1px solid var(--line); }
+#grPrev figcaption { color: var(--dim); font-size: 10px; text-align: center; }
+#grPrevCap { display: block; color: var(--dim); font-size: 10px; }
+#grPrevCap:empty { display: none; }
 
 #ueDlg { width: min(720px, 92vw); }
 #ueDlg textarea { width: 100%; box-sizing: border-box; font: 11px/1.4 ui-monospace, Consolas, monospace; background: #0b0c0e; color: var(--tx); border: 1px solid var(--line); border-radius: 4px; padding: 6px; resize: vertical; white-space: pre; }
@@ -235,7 +244,7 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #capGate.err .how { display: none; }
 #capGate.err #capErr { flex-basis: 100%; }
 #capGate.err #capGo { font-size: 13px; padding: 6px 12px; }
-#dgAutoBar.flash { animation: dgFlash 1.2s ease-out 2; }
+#dgAutoBar.flash, #grAutoBar.flash { animation: dgFlash 1.2s ease-out 2; }
 @keyframes dgFlash { 0% { box-shadow: 0 0 0 3px #4caf72; } 100% { box-shadow: 0 0 0 3px #4caf7200; } }
 /* IndexedDB が使えない・止まっているときの一言 */
 #idbNote { position: fixed; left: 12px; bottom: 12px; z-index: 10; max-width: 560px; display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; background: #2a1d0e; border: 1px solid var(--acc); border-radius: 6px; box-shadow: 0 6px 24px #000a; }
