@@ -7,7 +7,7 @@
  * このツールが扱うのは表示用に仕上がった sRGB の映像なので、次のように当てはめる:
  *   表示色 x → (トーンマッパーの逆) → シーン線形 s → ホイール → トーンマッパー → 表示色
  * 「UE が既定の設定で描いた絵 = 素の映像」とみなし、その上にホイールの値を足したときの変化を映像に掛ける。
- * トーンマッパーの逆は 33^3 の表 (models/ue_tm_inv33.bin、log2) を補間して引く。補間の誤差を消すため、
+ * トーンマッパーの逆は 65^3 の表 (models/ue_tm_inv65.u16) を補間して引き、順計算とのずれを 1 回詰める。補間の誤差を消すため、
  *   出力 = x + pipeline(s, ホイール) - pipeline(s, 何もしない)
  * で計算する (ホイールが既定値なら厳密に x のまま)。 */
 (function () {
@@ -152,25 +152,44 @@
   function scene(lin, P, o) { pre(lin, P ? m3(sRGB_2_AP1, wbMatrix(P.temp, P.tint)) : sRGB_2_AP1, q0); if (P) { ccAll(q0, compileCC(P), q1); post(q1, o); } else post(q0, o); return o; }
 
   /* ---------- トーンマッパーの逆 (表) ---------- */
-  let INV = null; const NI = 33;
-  const ready = fetch('models/ue_tm_inv33.bin' + ((document.currentScript && new URL(document.currentScript.src).search) || '')).then(r => { if (!r.ok) throw new Error('ue_tm_inv33.bin ' + r.status); return r.arrayBuffer(); }).then(b => { INV = new Float32Array(b); });
-  function invTM(x, o) { // 表示 sRGB → シーン線形 (sRGB)。表は log2、添字 ((b*N+g)*N+r)
+  // 表は 65^3。各節点は、順計算 (pre → post) に対してレーベンバーグ・マーカート法で解いたシーン値 s の log2(s + INV_EPS)
+  // (+INV_EPS は 0 付近の補間をなめらかにするため)。Uint16 (リトルエンディアン) で INV_LO..INV_HI を 65535 等分して持つ
+  // (log2 の誤差 2e-4 以下)。添字 ((b*N+g)*N+r)*3。色域の外の表示色 (どのシーン値でも出ない色) の節点は、表示の差の二乗和が最小のシーン値。
+  // 作り方は README の「逆変換の表」
+  let INV = null; const NI = 65, INV_LO = -12, INV_HI = 4.66, INV_EPS = 2 ** -12;
+  const ready = fetch('models/ue_tm_inv65.u16' + ((document.currentScript && new URL(document.currentScript.src).search) || '')).then(r => { if (!r.ok) throw new Error('ue_tm_inv65.u16 ' + r.status); return r.arrayBuffer(); })
+    .then(b => { const q = new Uint16Array(b); if (q.length !== NI * NI * NI * 3) throw new Error('ue_tm_inv65.u16 size'); INV = new Float32Array(q.length); for (let i = 0; i < q.length; i++) INV[i] = INV_LO + q[i] * ((INV_HI - INV_LO) / 65535); });
+  function invTM(x, o) { // 表示 sRGB → シーン線形 (sRGB)。添字 ((b*N+g)*N+r)
     const n = NI - 1, fr = Math.min(Math.max(x[0], 0), 1) * n, fg = Math.min(Math.max(x[1], 0), 1) * n, fb = Math.min(Math.max(x[2], 0), 1) * n;
     const r0 = Math.min(fr | 0, n - 1), g0 = Math.min(fg | 0, n - 1), b0 = Math.min(fb | 0, n - 1), tr = fr - r0, tg = fg - g0, tb = fb - b0;
     for (let c = 0; c < 3; c++) {
       let v = 0;
       for (let k = 0; k < 8; k++) { const dr = k & 1, dg = k >> 1 & 1, db = k >> 2; v += (dr ? tr : 1 - tr) * (dg ? tg : 1 - tg) * (db ? tb : 1 - tb) * INV[(((b0 + db) * NI + g0 + dg) * NI + r0 + dr) * 3 + c]; }
-      o[c] = Math.pow(2, v);
+      o[c] = Math.max(Math.pow(2, v) - INV_EPS, 0);
     }
   }
   // 表示色 → シーン線形。白に近い色は逆変換が発散する (表示 1.0 はシーンで 25 以上) ので、最大成分を 0.9 付近でなだらかに頭打ちにしてから引く。
   // 飛んだハイライトには「少し手前の明るさの色に掛かる変化」がそのまま掛かる (UE のシーンには無い、表示済みの映像を扱うための近似)
-  const KNEE = 0.8, TOP = 0.92, xk = [0, 0, 0];
-  function toScene(x, o) {
-    const m = Math.max(x[0], x[1], x[2]);
-    if (m <= KNEE) return invTM(x, o);
-    const k = (KNEE + (TOP - KNEE) * (1 - Math.exp(-(m - KNEE) / (TOP - KNEE)))) / m;
-    xk[0] = x[0] * k; xk[1] = x[1] * k; xk[2] = x[2] * k; invTM(xk, o);
+  // 表の補間で引いた値 s を順計算すると、目標 t から e だけずれる。e が REFINE_TOL..REFINE_OFF のときは、ずれた分だけ引く場所をずらして
+  // もう一度表を引き (s1 = invTM(t + (t − F(s))))、重み w で s に混ぜる。w は e について連続 (TOL→2·TOL で 0→1、FULL→OFF で 1→0) なので、
+  // 入力を少し動かしても出力が跳ばない。e が大きい色 (色域の外: どのシーン値でも t は出ない) は表の値 (二乗和最小) をそのまま使う
+  const KNEE = 0.8, TOP = 0.92, xk = [0, 0, 0], REFINE_TOL = 0.2 / 255, REFINE_FULL = 2 / 255, REFINE_OFF = 4 / 255;
+  const rt = [0, 0, 0], rs = [0, 0, 0], ra = [0, 0, 0], rb = [0, 0, 0];
+  const fwd = (s, o) => { pre(s, sRGB_2_AP1, ra); post(ra, o); };
+  const dev = (f, t) => Math.max(Math.abs(f[0] - t[0]), Math.abs(f[1] - t[1]), Math.abs(f[2] - t[2]));
+  // o: シーン線形。base を渡すと、o を順計算した表示色 (≒ 頭打ち後の目標) も入れて返す
+  function toScene(x, o, base = rb) {
+    const m = Math.max(x[0], x[1], x[2]); let t = x;
+    if (m > KNEE) { const k = (KNEE + (TOP - KNEE) * (1 - Math.exp(-(m - KNEE) / (TOP - KNEE)))) / m; xk[0] = x[0] * k; xk[1] = x[1] * k; xk[2] = x[2] * k; t = xk; }
+    invTM(t, o); fwd(o, base); const e = dev(base, t);
+    if (e > REFINE_TOL && e < REFINE_OFF) {
+      for (let c = 0; c < 3; c++) { const v = t[c] + (t[c] - base[c]); rt[c] = v < 0 ? 0 : v > 1 ? 1 : v; }
+      invTM(rt, rs);
+      const w = Math.min((e - REFINE_TOL) / REFINE_TOL, 1, (REFINE_OFF - e) / (REFINE_OFF - REFINE_FULL));
+      for (let c = 0; c < 3; c++) o[c] += w * (rs[c] - o[c]);
+      fwd(o, base);
+    }
+    return o;
   }
   /* 表示 sRGB の映像に掛ける変換を作る: fn(rgb, out)。ホイールが既定値なら恒等 */
   function compile(P) {
@@ -178,8 +197,7 @@
     if (isIdentity(P)) return (x, o) => { o[0] = x[0]; o[1] = x[1]; o[2] = x[2]; return o; };
     const C = compileCC(P), Mw = m3(sRGB_2_AP1, wbMatrix(P.temp, P.tint)), s = [0, 0, 0], a = [0, 0, 0], b = [0, 0, 0], g = [0, 0, 0], base = [0, 0, 0];
     return (x, o) => {
-      toScene(x, s);
-      pre(s, sRGB_2_AP1, a); post(a, base);
+      toScene(x, s, base); // base = s を順計算した表示色 (変化だけを足すための基準)
       pre(s, Mw, a); ccAll(a, C, b); post(b, g);
       for (let i = 0; i < 3; i++) { const v = x[i] + g[i] - base[i]; o[i] = v < 0 ? 0 : v > 1 ? 1 : v; }
       return o;

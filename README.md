@@ -131,7 +131,18 @@ python tools/train_degrade.py --images <素の画像のフォルダ> --cache <�
 
 当てはめ (Levenberg–Marquardt、数値微分) は、まず Global の RGB 別 15 値、次に Shadows / Midtones / Highlights の 45 値を足す。既定値からの離れに小さな罰を付け、スライダーの範囲に収める。ホイールで表せるのは全体の色調とトーンで、「緑だけ青緑に寄せる」ような色相をずらすルックは表せない (実映像のルック 40 件での誤差の中央値は 1.6〜1.7 / 255。Python での実測)。
 
-UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。UE の実機と色が合うかの見比べは未確認。
+UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。
+
+UE 5.9 の実機との照合 (2026-12-12、実測。色票 144 枚 = グレー 12 段・ColorChecker 24 枚・12 色相 × 彩度 3 段 × 輝度 3 段を Unlit で並べ、Scene Capture の Final Color LDR を 8bit PNG で撮って比べた。差は 0〜255 の最大チャンネル差)
+
+- グレーディングなし: UE の絵と、このツールの順計算 (シーン値 → 表示) の差は平均 0.26/255
+- ホイールの式: 同じシーン値にホイールを掛けた UE の絵と、ツールの式の差は平均 0.4/255 (試験値 3 組で 0.37〜0.46)
+- ホイールと LUT: 同じ値を UE に貼った絵 (B) と、このツールの LUT を割り当てた絵 (C) の差は平均 0.64〜0.97/255、95% 点 2.2〜5.6/255、最大 23〜34/255 (逆変換を直す前は平均 1.07〜1.15、最大 28〜33)
+- LUT の割り当て: C と、ツールの LUT を撮影前の絵に掛けた計算の差は平均 0.55/255 前後
+
+**白に近い色と彩度の高い色は最大 20〜30/255 ずれる** (実測: 彩度 1.0・輝度 0.6 の色票で最大 22〜33/255、彩度 1.0・輝度 0.15 で最大 17〜23/255)。理由 (推測を含む): 表示済みの色からは元のシーンの明るさが分からない。白に近い色は頭打ちにした明るさで逆変換するので、実際のシーン値 (UE では 1 を大きく超えうる) とは別の値にホイールが掛かる。彩度の高い色の一部はトーンマッパーでどのシーン値からも出ない表示色 (色域の外) で、いちばん近いシーン値に置き換えている。グレーや肌色、ColorChecker の有彩色は平均 1/255 前後で合う。
+
+逆変換の表 (`models/ue_tm_inv65.u16`): 表示 sRGB の 65^3 の節点ごとに、順計算 (`pre` → `post`) を Levenberg–Marquardt 法で解いたシーン値を log2(s + 2^-12) で持つ (16bit、範囲 -12〜4.66)。引くときは三線形補間のあと、順計算とのずれを 1 回だけ詰める (`toScene`)。表を作るスクリプトはリポジトリの外 (`D:\Work\yt-grade-train\ue_verify\inv\`: `build_table_reg.js` → `to_eps.js` → `encode_u16_eps.js`)。逆変換の往復誤差 (どのシーン値でも出せる色、20^3 の格子の間の点) は平均 0.09/255、99% 点 1.9/255 (以前の 33^3 の表は平均 6.0/255、99% 点 43.5/255)。
 
 ### UE への貼り付け (UE 5.9 の実機で確かめた動き)
 
@@ -147,7 +158,7 @@ Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` と�
 
 - 256×16 PNG、横に 16 枚のスライスが青、各スライス内は横が赤・縦が緑 (上の行が緑 0)。値は sRGB のコード値
 - UE はトーンマッパーの後、sRGB に変換した色でこの LUT を引く (`PostProcessCombineLUTs.usf`)。半テクセルの補正は UE 側が行うので、LUT には入れない
-- Texture Group を `ColorLookupTable` にすると sRGB オフ・ミップなし・非圧縮 (BGRA8) になる。16bit PNG と 8bit PNG で描画結果は同じだった
+- Texture Group を `ColorLookupTable` にすると sRGB オフ・ミップなしになる。圧縮は、UE 5.9 で Python から Group だけを変えたとき Compression Settings が Default のままだった (実測)。描画で非圧縮扱いになるかは未確認。UE 5.9 の照合では Compression Settings を UserInterface2D (RGBA) に明示して合うことを確かめた。16bit PNG と 8bit PNG で描画結果は同じだった (UE 5.8)
 - 実機での照合: UE 5.8 の Scene Capture で同じ場面を LUT なし / ありで描き、LUT なしの画素にこのツールと同じ計算 (三線形補間) で LUT を掛けた結果と比べた。現実的なグレードの LUT で、入力が sRGB 0.1 以上の画素は平均 0.45/255。軸や上下を取り違えた場合は 10〜80/255 になるので、並びは正しい
 - 注意: ごく暗い画素 (sRGB で 0.02 未満) では、LUT が黒を持ち上げていても UE の出力はほぼ黒のままだった (LUT の計算では 0.03〜0.06 に浮くはずの所が 0)。黒を浮かせるルックは、UE では最暗部だけ浮きが弱く出る可能性がある。原因は未特定で、Scene Capture 経由の検証のためビューポートでは未確認
 
