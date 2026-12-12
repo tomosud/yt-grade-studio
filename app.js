@@ -949,7 +949,7 @@ window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(0); attac
  * 固定の動画を足すときは REELS に 1 行足す (id が空の行は出さない)。REELS[0] は、何も読み込まれていないときに最初に読む動画 */
 const REELS = [
   { id: 'JvvNQRHczp8', title: 'Cinematic Color Grades: Reference Reel', len: '11:10' },
-  { id: '', title: 'Everyday Cinematic Looks: Reference Reel of Common Grades', len: '16:52' }, // 公開されたら id を入れる
+  { id: 'fLV68MUtQQo', title: 'Everyday Cinematic Looks: Reference Reel of Common Grades', len: '16:53' },
 ].filter(r => /^[\w-]{11}$/.test(r.id));
 const isReel = id => REELS.some(r => r.id === id);
 const RECENT_MAX = 12;
