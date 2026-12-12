@@ -192,7 +192,7 @@ function render() {
     gradeOv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  splitDraw(split && !off); sampDraw();
+  splitDraw(split && !off); sampDraw(); tabTint();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -1125,14 +1125,17 @@ async function dgRun(add) {
 // 右: 色のずれ (円の外周 = 12 色相の入力、線の先 = 出力。中央の点列 = 暗い→明るいグレーの色かぶり、背景の円 = グレー全体の平均の色かぶりの向きと色、どちらも LUT_CAST 倍)。
 // 恒等の LUT では背景は色の付かないグレーになる。マウスを載せると LUT そのもの (16 枚の青スライス) を出す
 const LUT_CAST = 2.5; // 色かぶりの強調の倍率 (図の説明文と README に書いてある値)
+// グレー v を LUT に通した出力と、無彩色からのずれ (LUT_CAST 倍)。LUT の図の背景とタブのボタンの色の共通の根拠
+const lutCast = (f, v) => { const o = f([v, v, v]), m = (o[0] + o[1] + o[2]) / 3; return [o, o.map(q => (q - m) * LUT_CAST)]; };
+const lutBg = (d, v) => d.map(q => 0.07 + 0.16 * v + q); // 暗く抑えたグレー + 色かぶり (文字や線を読めるように)
 function lutViz(cv, fn) {
   const x = cv.getContext('2d'), W = cv.width, H = cv.height, P = H, pad = 10, col = ['#ff5a5a', '#5ad36a', '#5a9bff'];
   x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingEnabled = true; x.clearRect(0, 0, W, H); x.fillStyle = '#0b0c0e'; x.fillRect(0, 0, W, H);
   const f = fn || (c => c), X = v => pad + v * (P - 2 * pad), Y = v => H - pad - v * (H - 2 * pad), rgb = c => `rgb(${c.map(v => Math.round(clamp01(v) * 255)).join(',')})`;
-  const cast = v => { const o = f([v, v, v]), m = (o[0] + o[1] + o[2]) / 3; return [o, o.map(q => (q - m) * LUT_CAST)]; }; // 出力と、無彩色からのずれ (強調後)
+  const cast = v => lutCast(f, v); // 出力と、無彩色からのずれ (強調後)
   for (let px = Math.floor(X(0)); px < Math.ceil(X(1)); px++) {
-    const v = clamp01((px + 0.5 - X(0)) / (X(1) - X(0))), [o, d] = cast(v), L = 0.07 + 0.16 * v; // 背景は暗く抑え、カーブの線を読めるようにする
-    x.fillStyle = rgb(d.map(q => L + q)); x.fillRect(px, Y(1), 1, Y(0) - Y(1));
+    const v = clamp01((px + 0.5 - X(0)) / (X(1) - X(0))), [o, d] = cast(v); // 背景は暗く抑え、カーブの線を読めるようにする
+    x.fillStyle = rgb(lutBg(d, v)); x.fillRect(px, Y(1), 1, Y(0) - Y(1));
     x.fillStyle = rgb(o); x.fillRect(px, H - pad + 1, 1, 4); x.fillStyle = rgb([v, v, v]); x.fillRect(px, H - pad + 5, 1, 4); // 下端の帯: 上 = 出力、下 = 入力
   }
   x.strokeStyle = '#2c2f35'; x.lineWidth = 1; x.beginPath(); for (let i = 0; i <= 4; i++) { x.moveTo(X(i / 4), Y(0)); x.lineTo(X(i / 4), Y(1)); x.moveTo(X(0), Y(i / 4)); x.lineTo(X(1), Y(i / 4)); } x.stroke();
@@ -1172,7 +1175,7 @@ function dgSync() { // パネルを state.neutral に合わせる
   if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
   for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
   $('#dgWbS').disabled = $('#dgWb').value === 'off';
-  $('#tabs [data-tab=dg]').classList.toggle('dot', has && nt.on); tabUI();
+  tabUI();
   refsDraw();
   for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear', 'dgToGrade', 'dgUE']) $('#' + id).disabled = !has;
   const f = DG.frames[DG.frames.length - 1], bx = $('#dgBefore').getContext('2d'), ax = $('#dgAfter').getContext('2d');
@@ -1413,6 +1416,22 @@ function gradeSide() {
   if (curTab() !== 'grade') return;
   const key = JSON.stringify([state.ue, state.curves, ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
   lutDraw($('#lutGrade'), gradeNeutral() ? null : gradeColorFn()); refsDraw();
+}
+/* タブのボタンを、それぞれが持つグレーディングの色で塗る: ① = 取り出したルック (#lutLook と同じ)、② = 今のグレード (#lutGrade と同じ)。
+ * 左 (暗) → 右 (明) のグレーをその LUT に通した色かぶりを、LUT の図の背景と同じ計算 (lutCast / lutBg) で横のグラデーションにする。
+ * ルックが無い / グレードが既定なら無彩色。今いるタブは色ではなく、枠・番号の強調・もう一方を暗くすることで示す (CSS) */
+const TT = { key: '', timer: 0 }, ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, state.ue, state.curves, ueReady]); };
+function tabTint() {
+  const key = ttKey(); if (key === TT.key || TT.timer) return;
+  TT.timer = setTimeout(() => { // ドラッグ中は間引く
+    TT.timer = 0; const nt = state.neutral; TT.key = ttKey();
+    const np = nt && nt.p ? neutralEff(nt) : null, fns = { dg: np ? CL.cmcInverseFn(np) : null, grade: gradeNeutral() ? null : gradeColorFn() };
+    for (const [t, fn] of Object.entries(fns)) {
+      const f = fn || (c => c), stops = [];
+      for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutBg(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
+      const b = $(`#tabs [data-tab=${t}]`); b.style.background = `linear-gradient(90deg, ${stops.join(', ')})`; b.classList.toggle('tinted', !!fn);
+    }
+  }, 120); // 待つ間に変わった値も、描くときに読むので取りこぼさない
 }
 function tabUI() {
   const t = curTab(), nt = state.neutral, has = !!(nt && nt.p);
