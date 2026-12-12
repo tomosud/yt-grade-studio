@@ -4,15 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120932">
+<link rel="stylesheet" href="style.css?v=202612120942">
 </head>
-<body>
+<body class="tab-dg">
 <header>
   <h1>YT <span>Grade Studio</span></h1>
-  <nav id="tabs" title="The loaded video is shared between the two tabs">
-    <button data-tab="grade" class="on">Grade</button><button data-tab="dg">De-grade</button>
+  <nav id="tabs" title="Work from left to right: 1 extract the look of a video, 2 adjust it with the wheels and take it to Unreal Engine. Each tab can show its own video.">
+    <button data-tab="dg" class="on"><i>1</i><span><b>De-grade</b><small>extract the look</small></span></button><em>→</em><button data-tab="grade"><i>2</i><span><b>Grade</b><small>adjust · export to UE</small></span></button>
   </nav>
   <form id="urlForm">
+    <span id="vidFor" title="Each tab keeps its own video. A tab that has never loaded one shows the video of the other tab. Pick the same video from Recent to make them the same again."></span>
     <input id="url" placeholder="Paste a YouTube URL…" autocomplete="off" spellcheck="false">
     <select id="recent" title="Recently loaded videos (last 20, stored in this browser)"></select>
     <button type="submit" class="primary">Load</button>
@@ -27,17 +28,33 @@
   <button id="share">Share</button>
   <button id="export">Save</button>
   <button id="import">Open</button>
-  <button id="ueCopy" class="gonly primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button>
-  <button id="lut" class="gonly" title="Export the grade (wheels + curves) as an Unreal Engine color LUT (256x16, 16-bit PNG). Use either the UE values or this LUT in UE, not both. Bloom, sharpen, grain, chromatic aberration and vignette are not included.">Export LUT</button>
   <input type="file" id="file" accept=".json,application/json" hidden>
 </header>
 
 <div id="work">
   <aside id="wheelsCol" class="side gonly">
     <div class="phead"><b>COLOR WHEELS</b><small>same values as Unreal Engine · double-click to reset</small></div>
+    <p class="hint" id="grSrc"></p>
     <div id="wheels"></div>
     <p class="hint" id="grApprox"></p>
     <div id="regRange" class="sliders"></div>
+    <div class="phead sec"><b>WHITE BALANCE</b><small>UE Temp / Tint</small></div>
+    <div id="prim" class="sliders"></div>
+    <div class="phead sec"><b>CURVES</b>
+      <span id="curveTabs">
+        <button data-c="m" class="on">Y</button><button data-c="r">R</button><button data-c="g">G</button><button data-c="b">B</button>
+      </span>
+      <button id="curveReset">Reset</button>
+    </div>
+    <canvas id="curve" width="362" height="230"></canvas>
+    <small class="hint">Click to add a point / drag to move / double-click to remove</small>
+    <div class="phead sec"><b>LUT</b><small>left: tone curves of gray (R G B) · right: color shift · hover: the LUT itself</small></div>
+    <div class="lutrow">
+      <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input. Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
+      <div class="lutinfo"><b>Grade</b><small>wheels + curves</small>
+        <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Bloom, sharpen, grain, chromatic aberration and vignette are not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
+        <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button></span></div>
+    </div>
     <div class="phead sec"><b>POST PROCESS</b></div>
     <div id="fx" class="sliders"></div>
   </aside>
@@ -76,13 +93,14 @@
       <div class="dgrow">
         <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
-      <div class="dgrow"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels.">Send the look to Grade (UE wheels) →</button></div>
+      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b><small>fits Unreal Engine color wheels to this look</small></button></div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
       <div class="phead sec"><b>LUT</b><small>left: tone curves of gray (R G B) · right: color shift · hover: the LUT itself</small></div>
       <div class="lutrow">
         <canvas id="lutLook" width="448" height="200" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays (magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
         <div class="lutinfo"><b>Look</b><small>neutral → this look</small>
-          <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span></div>
+          <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
+          <span><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></span></div>
       </div>
       <div class="lutrow">
         <canvas id="lutInv" width="448" height="200" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
@@ -144,22 +162,10 @@
     </div>
     <canvas id="scope" width="384" height="256"></canvas>
     <p class="hint" id="scopeHint">Press Start and allow sharing of <b>this tab</b> to analyze the graded picture (Chrome / Edge). Frames are processed only inside your browser.</p>
-    <div class="gonly gcol">
-    <div class="phead sec"><b>WHITE BALANCE</b><small>UE Temp / Tint</small></div>
-    <div id="prim" class="sliders"></div>
-    <div class="phead sec"><b>CURVES</b>
-      <span id="curveTabs">
-        <button data-c="m" class="on">Y</button><button data-c="r">R</button><button data-c="g">G</button><button data-c="b">B</button>
-      </span>
-      <button id="curveReset">Reset</button>
-    </div>
-    <canvas id="curve" width="362" height="230"></canvas>
-    <small class="hint">Click to add a point / drag to move / double-click to remove</small>
-    </div>
-    <div class="donly gcol">
-      <div class="phead sec"><b>REFERENCES</b><small>hover: enlarge · hold click: original</small>
+    <div class="gcol" id="refsCol">
+      <div class="phead sec"><b>REFERENCES</b><small id="refsWhat">hover: enlarge · hold click: original</small>
         <button id="refAdd" title="Add your own neutral images. They are stored in this browser (IndexedDB) and can be removed with the × on each image.">+ Image</button><input type="file" id="refFile" accept="image/*" multiple hidden>
-        <button id="refCmp" title="Hold to see the reference photos without the look">Hold: no look</button>
+        <button id="refCmp" title="Hold to see the reference photos unchanged">Hold: original</button>
       </div>
       <div id="refs"></div>
     </div>
@@ -188,8 +194,8 @@
 </dialog>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120932"></script>
-<script src="uegrade.js?v=202612120932"></script>
-<script src="app.js?v=202612120932"></script>
+<script src="colorlab.js?v=202612120942"></script>
+<script src="uegrade.js?v=202612120942"></script>
+<script src="app.js?v=202612120942"></script>
 </body>
 </html>

@@ -85,12 +85,21 @@ dialog .chk { margin: 4px 0; }
 
 .side { flex: 0 0 auto; background: var(--panel); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
 #wheelsCol, #dgCol { width: 372px; }
-#tabs { display: flex; }
-#tabs button { border-radius: 0; margin-left: -1px; padding: 4px 14px; }
-#tabs button:first-child { border-radius: 4px 0 0 4px; margin-left: 0; }
-#tabs button:last-child { border-radius: 0 4px 4px 0; }
-#tabs button.dot::after { content: " \25CF"; color: var(--acc); }
-#tabs button.on.dot::after { color: #1a1205; }
+#tabs { display: flex; align-items: center; gap: 6px; }
+#tabs button { display: flex; align-items: center; gap: 7px; padding: 3px 12px 3px 6px; text-align: left; }
+#tabs button i { font-style: normal; font-weight: 700; width: 20px; height: 20px; line-height: 20px; text-align: center; border-radius: 50%; background: #3a3d45; color: #fff; }
+#tabs button span { display: flex; flex-direction: column; line-height: 1.15; }
+#tabs button small { color: var(--dim); font-size: 10px; }
+#tabs button.on i { background: #1a1205; color: var(--acc); } #tabs button.on small { color: #4a3510; }
+#tabs em { font-style: normal; color: var(--dim); font-size: 16px; }
+#tabs button.dot b::after { content: " \25CF"; color: var(--acc); }
+#tabs button.on.dot b::after { color: #1a1205; }
+#vidFor { color: var(--dim); font-size: 11px; white-space: nowrap; }
+#dgSend { position: sticky; bottom: -8px; z-index: 3; background: var(--panel); padding: 8px 0; margin: 4px 0; border-top: 1px solid var(--line); }
+#dgToGrade { width: 100%; padding: 9px 10px; display: flex; flex-direction: column; align-items: center; gap: 1px; white-space: normal; box-shadow: 0 0 0 2px #ff8c3a44; }
+#dgToGrade b { font-size: 14px; } #dgToGrade small { font-weight: 400; font-size: 10.5px; }
+#dgToGrade:disabled { opacity: .45; box-shadow: none; cursor: default; }
+#grSrc:empty { display: none; }
 body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .gcol { display: flex; flex-direction: column; gap: 4px; }
 .dgs { grid-template-columns: auto 1fr 34px; }
@@ -99,7 +108,7 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .lutinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lutinfo b { color: #fff; font-size: 11px; } .lutinfo small { color: var(--dim); }
 .lutinfo span { display: flex; gap: 4px; margin-top: 2px; } .lutinfo button { padding: 3px 8px; }
-.donly.gcol > .phead { position: sticky; top: 0; z-index: 2; background: var(--panel); padding-bottom: 4px; }
+#refsCol > .phead { position: sticky; top: 0; z-index: 2; background: var(--panel); padding-bottom: 4px; }
 #refs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 #refs canvas { width: 100%; height: auto; display: block; background: #000; }
 .ref { position: relative; }

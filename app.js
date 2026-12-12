@@ -41,7 +41,7 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
 ];
 // 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)
 const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1 }) : null;
-const neutralParams = () => (state.neutral && state.neutral.on) ? neutralEff(state.neutral) : null;
+const neutralParams = () => (state.neutral && state.neutral.on && !neutralForeign()) ? neutralEff(state.neutral) : null;
 const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
 const u4 = (r, g, b, w = 1) => [r, g, b, w];
 const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げると青く、上げると暖かくなる)
@@ -59,7 +59,11 @@ const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げる�
 let state = DEF();
 let bypass = false, split = false, splitPos = 0.5, grainSeed = 1;
 let rawView = false; // フレームを取り込む間だけ true: フィルタも重ね描きも外して元の映像を出す
-let video = null; // {id, start}
+let video = null; // {id, start}。今プレイヤーに出ている動画
+// タブごとの動画。null のタブは、もう一方のタブの動画をそのまま見せる (= 同じ動画)
+const tabVid = { dg: null, grade: null }, curTab = () => document.body.classList.contains('tab-dg') ? 'dg' : 'grade';
+// Grade タブで De-grade とは別の動画を見ているときは、逆グレード (その動画用ではない) を掛けない
+const neutralForeign = () => curTab() === 'grade' && !!tabVid.dg && !!video && tabVid.dg.id !== video.id;
 const ctrls = {};
 const yt = $('#yt'), stage = $('#stage'), filters = [$('#grade0'), $('#grade1')];
 let flip = 0;
@@ -171,7 +175,7 @@ function buildFilter(splitInFilter) {
 let raf = 0;
 function update() { if (!raf) raf = requestAnimationFrame(render); }
 function render() {
-  raf = 0;
+  raf = 0; if (typeof gradeSide === 'function') gradeSide();
   const S = state;
   // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
   flip ^= 1;
@@ -412,6 +416,7 @@ function saveSession(now) {
     const st = playerOK ? player.getPlayerState() : -1, t = (st === 1 || st === 2 || st === 3) ? curTime() : null;
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
+      videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : tabVid[curTab()] },
       state, split, splitPos, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
@@ -424,6 +429,7 @@ function saveHash() {
   hashTimer = setTimeout(() => {
     const p = new URLSearchParams();
     if (video) { p.set('v', video.id); if (video.start) p.set('t', video.start); }
+    { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (o && video && o.id !== video.id) p.set('vo', o.id); } // もう一方のタブの動画 (違うときだけ)
     if (JSON.stringify(state) !== JSON.stringify(DEF())) p.set('g', b64e(JSON.stringify(state)));
     if (document.body.classList.contains('big')) p.set('big', '1');
     p.set('tab', document.body.classList.contains('tab-dg') ? 'dg' : 'grade');
@@ -436,6 +442,7 @@ function loadHash() {
   if (p.has('big')) setBig(p.get('big') === '1');
   if (typeof setTab === 'function' && restored) setTab(linkTab(p));
   const v = p.get('v'); if (v && /^[\w-]{11}$/.test(v)) loadVideo({ id: v, start: parseInt(p.get('t')) || 0 });
+  const vo = p.get('vo'); if (vo && /^[\w-]{11}$/.test(vo)) tabVid[curTab() === 'dg' ? 'grade' : 'dg'] = { id: vo, start: 0 };
 }
 
 /* ---------- YouTube ---------- */
@@ -486,15 +493,20 @@ function attachPlayer() {
     } });
   } catch (e) { console.warn('YT API attach failed', e); }
 }
-function loadVideo(v) {
-  video = v; stepT = null; pushRecent(v.id);
+function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動画に戻すだけ
+  if (!sw) { // Grade で別の動画を読むと De-grade は前の動画のまま残る。De-grade で読むと、同じ動画を見ていた Grade も一緒に変わる
+    const prev = video ? { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) } : null;
+    if (curTab() === 'grade' && !tabVid.dg && prev && prev.id !== v.id) tabVid.dg = prev;
+    if (curTab() === 'dg' && tabVid.grade && prev && tabVid.grade.id === prev.id) tabVid.grade = null;
+  }
+  video = v; tabVid[curTab()] = v; stepT = null; pushRecent(v.id);
   $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
   if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
   else {
     yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start ? '&start=' + v.start : ''}`;
     attachPlayer();
   }
-  $('#empty').style.display = 'none';
+  $('#empty').style.display = 'none'; tabUI();
   update();
 }
 function curTime() {
@@ -598,11 +610,11 @@ async function exportLUT(fn, base, fmt) {
   if (!window.CompressionStream) throw new Error('CompressionStream missing');
   saveBlob(await CL.lutToStripPng(CL.lutFromFn(fn, 16), 16), base + '_LUT_256x16.png', 'image/png');
 }
-$('#lut').addEventListener('click', async () => {
+for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).addEventListener('click', async () => {
   try {
-    await UEG.ready; await exportLUT(gradeColorFn(), 'grade', 'ue');
+    await UEG.ready; await exportLUT(gradeColorFn(), 'grade' + (video ? '_' + video.id : ''), fmt);
     const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || S.grain > 0 || S.ca > 0 || S.vig > 0;
-    toast(skipped ? 'LUT exported (bloom / sharpen / grain / CA / vignette are not part of a LUT)' : 'LUT exported: 256x16, 16-bit PNG');
+    toast(skipped ? 'LUT exported (bloom / sharpen / grain / CA / vignette are not part of a LUT)' : fmt === 'ue' ? 'LUT exported: 256x16, 16-bit PNG' : 'LUT exported: 33-point .cube');
   } catch (e) { console.error(e); toast('LUT export failed'); }
 });
 /* ---------- UE に貼る値 ---------- */
@@ -923,16 +935,16 @@ function lutSlices(cv, fn) { // LUT そのもの: 16 枚の青スライス (赤 
   tx.putImageData(im, 0, 0); const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height); x.imageSmoothingEnabled = false; x.drawImage(t, 0, (cv.height - cv.width / 4) / 2, cv.width, cv.width / 4);
 }
 function lutDraw(cv, fn) { cv._fn = fn; (cv._hover ? lutSlices : lutViz)(cv, fn); }
-for (const id of ['#lutLook', '#lutInv']) { const cv = $(id); cv.addEventListener('pointerenter', () => { cv._hover = true; lutDraw(cv, cv._fn); }); cv.addEventListener('pointerleave', () => { cv._hover = false; lutDraw(cv, cv._fn); }); }
+for (const id of ['#lutLook', '#lutInv', '#lutGrade']) { const cv = $(id); cv.addEventListener('pointerenter', () => { cv._hover = true; lutDraw(cv, cv._fn); }); cv.addEventListener('pointerleave', () => { cv._hover = false; lutDraw(cv, cv._fn); }); }
 function dgSync() { // パネルを state.neutral に合わせる
   const nt = state.neutral, has = !!(nt && nt.p), np = has ? neutralEff(nt) : null;
   $('#dgOn').checked = has && nt.on; $('#dgOn').disabled = !has;
   if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
   for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
   $('#dgWbS').disabled = $('#dgWb').value === 'off';
-  $('#tabs [data-tab=dg]').classList.toggle('dot', has && nt.on);
+  $('#tabs [data-tab=dg]').classList.toggle('dot', has && nt.on); tabUI();
   refsDraw();
-  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear']) $('#' + id).disabled = !has;
+  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear', 'dgToGrade', 'dgUE']) $('#' + id).disabled = !has;
   const f = DG.frames[DG.frames.length - 1], bx = $('#dgBefore').getContext('2d'), ax = $('#dgAfter').getContext('2d');
   bx.clearRect(0, 0, 352, 198); ax.clearRect(0, 0, 352, 198); lutDraw($('#lutLook'), has ? CL.cmcInverseFn(np) : null); lutDraw($('#lutInv'), has ? c => CL.cmcApply(np, c) : null);
   if (!has) { $('#dgStatus').textContent = 'Load a video, pause on a representative frame and press Analyze frame.'; return; }
@@ -992,6 +1004,7 @@ async function dgToGrade() {
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
 $('#dgToGrade').addEventListener('click', dgToGrade);
+$('#dgUE').addEventListener('click', async () => { await dgToGrade(); if (curTab() === 'grade') $('#ueCopy').click(); });
 $('#dgAnalyze').addEventListener('click', () => dgRun(false));
 $('#dgAdd').addEventListener('click', () => dgRun(true));
 $('#dgImg').addEventListener('click', () => $('#dgFile').click());
@@ -1079,7 +1092,8 @@ function refsLutApply(src, L) {
 function refsZoomPaint(L = refsLut()) {
   if (!REFS.hoverSrc) return; const z = $('#refZoom'), raw = REFS.hoverRaw || !L;
   z.firstElementChild.getContext('2d').putImageData(raw ? REFS.hoverSrc : refsLutApply(REFS.hoverSrc, L), 0, 0);
-  z.lastElementChild.textContent = REFS.hoverRaw ? 'Original (no look) — release to show the look' : L ? 'Look LUT applied — hold the mouse button to see the original' : 'Original — no look yet (analyze a frame first)';
+  const gr = curTab() === 'grade';
+  z.lastElementChild.textContent = REFS.hoverRaw ? `Original — release to show the ${gr ? 'grade' : 'look'}` : L ? `${gr ? 'Grade (wheels + curves)' : 'Look LUT'} applied — hold the mouse button to see the original` : gr ? 'Original — the grade is neutral' : 'Original — no look yet (analyze a frame first)';
   z.classList.toggle('raw', raw);
 }
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
@@ -1095,11 +1109,17 @@ $('#refFile').addEventListener('change', async e => { // 自分の画像を足�
   }
   if (n) toast(n + ' image' + (n > 1 ? 's' : '') + ' added to the references (stored in this browser)');
 });
-function refsLut() { const np = REFS.raw ? null : neutralEff(state.neutral); return np ? CL.lutFromFn(CL.cmcInverseFn(np), 33) : null; }
+const gradeNeutral = () => !ueReady || (UEG.isIdentity(state.ue) && curvesId());
+// 参照写真に掛ける LUT。De-grade タブ: 取り出したルック (素 → 元の見た目)。Grade タブ: 今のグレード (ホイール + カーブ)。どちらも素の写真に掛けて見る
+function refsLut() {
+  if (REFS.raw) return null;
+  if (curTab() === 'grade') return gradeNeutral() ? null : CL.lutFromFn(gradeColorFn(), 33);
+  const np = neutralEff(state.neutral); return np ? CL.lutFromFn(CL.cmcInverseFn(np), 33) : null;
+}
 function refsPaint(it, L = refsLut()) { it.x.putImageData(L ? refsLutApply(it.src, L) : it.src, 0, 0); }
 function refsDraw() { // スライダーを動かしている間は間引く
-  if (!REFS.items || !document.body.classList.contains('tab-dg')) return;
-  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); refsZoomPaint(L); }, 60);
+  if (!REFS.items) return;
+  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); refsZoomPaint(L); }, curTab() === 'grade' ? 140 : 60);
 }
 { const b = $('#refCmp'), set = v => { if (REFS.raw !== v) { REFS.raw = v; b.classList.toggle('on', v); refsDraw(); } };
   b.addEventListener('pointerdown', () => set(true)); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => set(false)); }
@@ -1107,13 +1127,30 @@ function refsDraw() { // スライダーを動かしている間は間引く
 /* ---------- タブ: Grade / De-grade。動画・再生位置・状態は共通で、パネルだけ切り替える ---------- */
 // De-grade が既定のタブ。tab の無い古いリンクは、グレード (g) を持っていれば Grade として開く
 function linkTab(p) { const t = p.get('tab'); return t === 'grade' || t === 'dg' ? t : p.has('g') ? 'grade' : 'dg'; }
+// Grade タブの LUT の図と参照写真。グレードの値が変わったときだけ描き直す (render から呼ばれる)
+const GS = { key: '' };
+function gradeSide() {
+  if (curTab() !== 'grade') return;
+  const key = JSON.stringify([state.ue, state.curves, ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
+  lutDraw($('#lutGrade'), gradeNeutral() ? null : gradeColorFn()); refsDraw();
+}
+function tabUI() {
+  const t = curTab(), nt = state.neutral, has = !!(nt && nt.p);
+  const ot = tabVid[t === 'dg' ? 'grade' : 'dg'], diff = !!(ot && video && ot.id !== video.id);
+  $('#vidFor').textContent = (t === 'dg' ? 'Video for ① De-grade' : 'Video for ② Grade') + (diff ? ` (${t === 'dg' ? 'Grade' : 'De-grade'} has another)` : ' (same in both tabs)') + ':';
+  $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · hover: enlarge · hold click: original';
+  $('#grSrc').textContent = t !== 'grade' ? '' : neutralForeign() ? 'This tab shows a different video than De-grade, so the de-grade is not applied here: the wheels act on the video as it is.' : has && nt.on ? 'The video is de-graded first (neutral), then the wheels are applied.' : '';
+}
 function setTab(t) {
-  const dg = t === 'dg'; document.body.classList.toggle('tab-dg', dg);
-  for (const b of $('#tabs').children) b.classList.toggle('on', (b.dataset.tab === 'dg') === dg);
-  if (dg) { refsLoad(); refsDraw(); }
+  const dg = t === 'dg', old = curTab();
+  if (old !== t && video && tabVid[old]) tabVid[old] = { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) }; // 戻ったときに同じ位置から
+  document.body.classList.toggle('tab-dg', dg);
+  for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
+  const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
+  refsLoad(); GS.key = ''; refsDraw(); tabUI();
   update(); saveSession();
 }
-$('#tabs').addEventListener('click', e => { const t = e.target.dataset.tab; if (t) { setTab(t); saveHash(); } });
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b && b.dataset.tab) { setTab(b.dataset.tab); saveHash(); } });
 
 /* ---------- init ---------- */
 syncUI(); drawScopeIdle(); render();
@@ -1133,6 +1170,7 @@ syncUI(); drawScopeIdle(); render();
     dgAutoUI();
   }
   const p = new URLSearchParams(location.hash.slice(1));
+  { const fl = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash); document.body.classList.toggle('tab-dg', (fl ? linkTab(p) : s && s.tab ? s.tab : 'dg') === 'dg'); } // 動画を読む前にタブを決める
   // URL に動画/グレードがあり、それが前回自分で書いたものと違えば共有リンクとして優先。それ以外は IndexedDB から復元
   if ((p.has('v') || p.has('g')) && !(s && s.hash === location.hash)) loadHash();
   else if (s) {
@@ -1140,10 +1178,12 @@ syncUI(); drawScopeIdle(); render();
     split = !!s.split; $('#split').checked = split;
     if (Number.isFinite(s.splitPos)) { splitPos = clamp01(s.splitPos); $('#splitPos').value = splitPos; }
     setBig(!!s.big);
-    if (s.video && /^[\w-]{11}$/.test(s.video.id)) loadVideo({ id: s.video.id, start: Math.max(0, Math.floor(+s.video.start || 0)) });
+    for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, Math.floor(+q.start || 0)) }; }
+    if (tabVid[curTab()]) loadVideo(tabVid[curTab()]);
+    else if (s.video && /^[\w-]{11}$/.test(s.video.id)) { const keep = { ...tabVid }; loadVideo({ id: s.video.id, start: Math.max(0, Math.floor(+s.video.start || 0)) }); Object.assign(tabVid, keep); }
   }
   const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
-  if ((fromLink ? linkTab(p) : s && s.tab ? s.tab : 'dg') === 'dg') setTab('dg');
+  setTab(curTab());
   restored = true; saveSession();
 })();
 addEventListener('hashchange', loadHash);
