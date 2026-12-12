@@ -116,9 +116,10 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .lutinfo b { color: #fff; font-size: 11px; } .lutinfo small { color: var(--dim); }
 .lutinfo span { display: flex; gap: 4px; margin-top: 2px; } .lutinfo button { padding: 3px 8px; }
 #refsCol > .phead { position: sticky; top: 0; z-index: 2; background: var(--panel); padding-bottom: 4px; }
-#refs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+#refs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 4px; }
+#refs > .ref { grid-column: span 2; } /* + Image で足した写真は今までどおり 1 行に 2 枚 */
 #refs canvas { width: 100%; height: auto; display: block; background: #000; }
-.refq { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; } /* 1 場面の照明違い 4 枚 (左上が元の照明) */
+.refq { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; } /* 1 行 = 1 場面: 左から元の照明、照明違い 3 枚 */
 .ref { position: relative; }
 .ref:hover { outline: 1px solid var(--acc); }
 .ref button { position: absolute; top: 2px; right: 2px; display: none; padding: 0 5px; font-size: 12px; line-height: 16px; background: #000c; border-color: #555; }

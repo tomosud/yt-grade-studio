@@ -1231,13 +1231,13 @@ function pinRef(it) {
 $('#pinRef').addEventListener('dblclick', () => pinRef(null));
 addEventListener('keydown', e => { if (e.key === 'Escape' && PIN.it) pinRef(null); });
 // 1 枚ぶんのタイルを作る。id があれば自分で足した画像 (IndexedDB に保存、× で消せる)
-// box: 同梱の写真は場面ごとに 2x2 の枠 (照明条件の違う 4 枚) に入れる。full: 拡大・固定で使う元の解像度の画像 (src は一覧用の縮小版)
+// box: 同梱の写真は場面ごとに 1 行の枠 (照明条件の違う 4 枚を横に並べる) に入れる。full: 拡大・固定で使う元の解像度の画像 (src は一覧用の縮小版)
 function refsAdd(src, name, id, first, box, full) {
   const im = new Image(), el = document.createElement('div'), host = box || $('#refs'); el.className = 'ref'; el.title = name;
   if (first) host.prepend(el); else host.append(el); // 読み込みの完了順ではなく、呼んだ順に並べる
   im.onerror = () => el.remove();
   im.onload = () => {
-    const w = Math.min(im.naturalWidth, box ? 160 : 320), c = document.createElement('canvas'); // 一覧は軽い縮小版で描き、拡大表示のときだけ元の解像度で計算する
+    const w = Math.min(im.naturalWidth, box ? Math.min(320, Math.max(96, Math.ceil((el.clientWidth || 80) * devicePixelRatio))) : 320), c = document.createElement('canvas'); // 一覧は軽い縮小版で描き、拡大表示のときだけ元の解像度で計算する
     c.width = w; c.height = Math.max(1, Math.round(w * im.naturalHeight / im.naturalWidth));
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0, c.width, c.height);
     el.append(c);
@@ -1261,7 +1261,7 @@ function refsAdd(src, name, id, first, box, full) {
 }
 function refsLoad() { // 起動時に読む。同梱の写真はすぐ並べ、自分で足した画像は IndexedDB から読めたら先頭に足す (DB が遅い・使えなくても同梱の写真は出る)
   if (REFS.items) return; REFS.items = [];
-  for (const n of REF_SCENES) { // 場面ごとに 2x2: 左上が元の照明、残りが時間帯・天気・光源の違う 3 枚
+  for (const n of REF_SCENES) { // 1 行 = 1 場面: 左から元の照明、時間帯・天気・光源の違う 3 枚
     const box = document.createElement('div'); box.className = 'refq'; $('#refs').append(box);
     REF_LIGHTS[n].forEach((lb, i) => { const f = n + (i ? '_v' + i : ''); refsAdd('refs/thumbs/' + f + '.jpg' + VER, n + ' — ' + lb, undefined, false, box, 'refs/' + f + '.jpg' + VER); });
   }
