@@ -203,7 +203,7 @@ function render() {
     // Split の元の側を De-graded にするとき: もう 1 枚の重ねレイヤーで、元の側にだけ逆グレードの段を掛ける
     const aDg = split && !off && splitADg(), fa = filtersA[flip]; fa.innerHTML = aDg ? buildFilter(false, true) : ''; filtersA[flip ^ 1].innerHTML = '';
     gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
-  } else yt.style.filter = lv.style.filter = $('#pinRef').style.filter = ref;
+  } else { for (const e of ytEls) e.style.filter = ref; lv.style.filter = $('#pinRef').style.filter = ref; }
   filters[flip ^ 1].innerHTML = '';
   splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
@@ -777,7 +777,7 @@ function parseYT(s) {
 }
 // YouTube IFrame Player API: 再生位置の取得とコマ送り (一時停止 + 微小シーク) に使う
 let player = null, playerOK = false, apiReady = false, stepT = null, stepAt = 0;
-window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(); };
+window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(0); attachPlayer(1); };
 { const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.async = true; document.head.append(s); }
 // 最近読み込んだ動画 (20 件) を IndexedDB に覚えておき、URL 欄の横で選べるようにする
 const RECENT_MAX = 20;
@@ -798,13 +798,29 @@ function noteTitle() { // タイトルはプレイヤー API から取れた時�
   const r = recent.find(q => q.id === d.video_id); if (r && r.title !== d.title) { r.title = String(d.title).slice(0, 120); saveRecent(); }
 }
 $('#recent').addEventListener('change', e => { const id = e.target.value; e.target.selectedIndex = 0; if (id) loadVideo({ id, start: 0 }); });
-function attachPlayer() {
-  if (!apiReady || player || !video) return;
+/* プレイヤーは 2 つまで (iframe 2 枚)。タブごとに別の動画なら別のプレイヤーで持ち、タブの切り替えは表示・非表示だけにする:
+ * 読み直さない (cue しない) ので、最後に見ていたコマ・位置・状態がそのまま残り、再生前のサムネイル表示に戻らない。隠した側は一時停止する。
+ * 同じ動画なら同じプレイヤーを使い、何もしない。player / playerOK は表示中のプレイヤーを指す */
+const ytEls = [yt, (() => { const e = yt.cloneNode(false); e.id = 'yt2'; e.removeAttribute('src'); e.style.visibility = 'hidden'; yt.after(e); return e; })()];
+const SL = [{ p: null, ok: false, vid: null, want: null }, { p: null, ok: false, vid: null, want: null }]; let slot = 0;
+function useSlot(i) {
+  if (i !== slot) { const o = SL[slot]; if (o.ok) try { if (o.p.getPlayerState() === 1) o.p.pauseVideo(); } catch (e) {} }
+  slot = i; player = SL[i].p; playerOK = SL[i].ok;
+  ytEls.forEach((e, k) => { e.style.visibility = k === i ? '' : 'hidden'; });
+}
+function ytLoad(i, v) { // プレイヤー i に動画を読む (初めてなら iframe を作る)
+  const s = SL[i]; s.vid = v.id; s.want = v;
+  if (s.ok) s.p.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
+  else if (!s.p) { ytEls[i].src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start >= 1 ? '&start=' + Math.floor(v.start) : ''}`; attachPlayer(i); }
+}
+function attachPlayer(i) {
+  const s = SL[i]; if (!apiReady || s.p || !ytEls[i].getAttribute('src')) return;
   try {
-    player = new YT.Player(yt, { events: {
-      onReady: () => { playerOK = true; noteTitle(); if (video && video.start % 1 && player.getPlayerState() !== 1) player.cueVideoById({ videoId: video.id, startSeconds: video.start }); }, // URL の start は整数秒: 秒の端数まで合わせ直す
-      onStateChange: e => { if (e.data === 1) stepT = null; noteTitle(); if (typeof dgAutoOnState === 'function') dgAutoOnState(e.data); },
+    s.p = new YT.Player(ytEls[i], { events: {
+      onReady: () => { s.ok = true; if (i === slot) { player = s.p; playerOK = true; } noteTitle(); const v = s.want; if (v && v.id === s.vid && v.start % 1 && s.p.getPlayerState() !== 1) s.p.cueVideoById({ videoId: v.id, startSeconds: v.start }); }, // URL の start は整数秒: 秒の端数まで合わせる // URL の start は整数秒: 秒の端数まで合わせ直す
+      onStateChange: e => { if (i !== slot) return; if (e.data === 1) stepT = null; noteTitle(); if (typeof dgAutoOnState === 'function') dgAutoOnState(e.data); },
     } });
+    if (i === slot) player = s.p;
   } catch (e) { console.warn('YT API attach failed', e); }
 }
 function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動画に戻すだけ
@@ -818,16 +834,18 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
   video = v; tabVid[curTab()] = v; stepT = null;
   if (v.local) { // ローカルの動画: <video> で再生 (YouTube のプレイヤーは止めて隠す)
     if (playerOK) try { player.pauseVideo(); } catch (e) {}
-    yt.style.visibility = 'hidden'; lv.hidden = false; $('#url').value = '';
+    for (const e of ytEls) e.style.visibility = 'hidden'; lv.hidden = false; $('#url').value = '';
     if (lv.src !== LOCAL.url) { LP.ok = false; lv.src = LOCAL.url; } else if (LP.ok) LP.seekTo(v.start || 0);
   } else {
-  lv.pause(); lv.hidden = true; yt.style.visibility = '';
+  lv.pause(); lv.hidden = true;
   pushRecent(v.id);
   $('#url').value = 'https://www.youtube.com/watch?v=' + v.id;
-  if (playerOK) player.cueVideoById({ videoId: v.id, startSeconds: v.start || 0 });
+  const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg'], oid = o && !o.local ? o.id : null; // もう一方のタブの動画 (そのプレイヤーは触らない)
+  const has = SL.findIndex(q => q.vid === v.id);
+  if (sw && has >= 0) useSlot(has); // タブの切り替え: この動画を持っているプレイヤーを出すだけ (読み直さない)
   else {
-    yt.src = `https://www.youtube.com/embed/${v.id}?rel=0&playsinline=1&fs=0&enablejsapi=1&origin=${encodeURIComponent(location.origin)}${v.start >= 1 ? '&start=' + Math.floor(v.start) : ''}`;
-    attachPlayer();
+    const i = SL[slot].vid == null || SL[slot].vid === v.id || SL[slot].vid !== oid ? slot : slot ^ 1; // もう一方のタブの動画を持つプレイヤーは使わない
+    useSlot(i); ytLoad(i, v);
   }
   }
   $('#empty').style.display = 'none'; tabUI();
@@ -1480,7 +1498,7 @@ setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
   // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: De-grade first がオンなら、一時停止したフレームで推定し直す (同じきっかけ)
-  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2) { DGA.seen = -1; return; }
+  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0)) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
   const t = P().getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   const key = video.id + '@' + t, tk = dg ? 'dg' : 'grade';
@@ -1769,7 +1787,7 @@ function setTab(t) {
   if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = vref(video, at); } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
   document.body.classList.toggle('tab-dg', dg);
   if (dg) { pinRef(null); wbClose(); }
-  DGA.ui = ''; GRS.err = ''; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
+  DGA.ui = ''; GRS.err = ''; DGA.hold = performance.now() + 1500; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
   refsLoad(); GS.key = ''; refsDraw(); tabUI();
