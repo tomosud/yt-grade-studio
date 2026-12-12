@@ -1118,18 +1118,33 @@ async function dgRun(add) {
 }
 // LUT の中身を小さく描く: 16 枚のスライス (青) を 8x2 に並べ、各スライス内は横が赤・縦が緑。fn が無ければ恒等
 // LUT の中身を読める形で描く。左: グレーを入れたときの R / G / B の出力 (トーンカーブ。3 本が離れている所が色かぶり)。
-// 右: 色のずれ (円の外周 = 12 色相の入力、線の先 = 出力。中央の点列 = 暗い→明るいグレーの色かぶり)。マウスを載せると LUT そのもの (16 枚の青スライス) を出す
+// 左の背景は横軸の明るさごとに「そのグレーを LUT に通した色」の無彩色からのずれを LUT_CAST 倍して、暗く抑えたグレーに足した色 (青へ寄る LUT なら青み)。
+// 下端の細い帯は、下が入力のグレー、上がその LUT の出力 (強調なし)。
+// 右: 色のずれ (円の外周 = 12 色相の入力、線の先 = 出力。中央の点列 = 暗い→明るいグレーの色かぶり、背景の円 = グレー全体の平均の色かぶりの向きと色、どちらも LUT_CAST 倍)。
+// 恒等の LUT では背景は色の付かないグレーになる。マウスを載せると LUT そのもの (16 枚の青スライス) を出す
+const LUT_CAST = 2.5; // 色かぶりの強調の倍率 (図の説明文と README に書いてある値)
 function lutViz(cv, fn) {
   const x = cv.getContext('2d'), W = cv.width, H = cv.height, P = H, pad = 10, col = ['#ff5a5a', '#5ad36a', '#5a9bff'];
   x.setTransform(1, 0, 0, 1, 0, 0); x.imageSmoothingEnabled = true; x.clearRect(0, 0, W, H); x.fillStyle = '#0b0c0e'; x.fillRect(0, 0, W, H);
-  const f = fn || (c => c), X = v => pad + v * (P - 2 * pad), Y = v => H - pad - v * (H - 2 * pad);
+  const f = fn || (c => c), X = v => pad + v * (P - 2 * pad), Y = v => H - pad - v * (H - 2 * pad), rgb = c => `rgb(${c.map(v => Math.round(clamp01(v) * 255)).join(',')})`;
+  const cast = v => { const o = f([v, v, v]), m = (o[0] + o[1] + o[2]) / 3; return [o, o.map(q => (q - m) * LUT_CAST)]; }; // 出力と、無彩色からのずれ (強調後)
+  for (let px = Math.floor(X(0)); px < Math.ceil(X(1)); px++) {
+    const v = clamp01((px + 0.5 - X(0)) / (X(1) - X(0))), [o, d] = cast(v), L = 0.07 + 0.16 * v; // 背景は暗く抑え、カーブの線を読めるようにする
+    x.fillStyle = rgb(d.map(q => L + q)); x.fillRect(px, Y(1), 1, Y(0) - Y(1));
+    x.fillStyle = rgb(o); x.fillRect(px, H - pad + 1, 1, 4); x.fillStyle = rgb([v, v, v]); x.fillRect(px, H - pad + 5, 1, 4); // 下端の帯: 上 = 出力、下 = 入力
+  }
   x.strokeStyle = '#2c2f35'; x.lineWidth = 1; x.beginPath(); for (let i = 0; i <= 4; i++) { x.moveTo(X(i / 4), Y(0)); x.lineTo(X(i / 4), Y(1)); x.moveTo(X(0), Y(i / 4)); x.lineTo(X(1), Y(i / 4)); } x.stroke();
   x.strokeStyle = '#555'; x.beginPath(); x.moveTo(X(0), Y(0)); x.lineTo(X(1), Y(1)); x.stroke();
+  x.strokeStyle = '#000'; x.globalAlpha = 0.55; x.lineWidth = 4.5; // 線の縁取り (着色した背景の上でも読めるように)
+  for (let c = 0; c < 3; c++) { x.beginPath(); for (let i = 0; i <= 64; i++) { const v = i / 64, o = f([v, v, v])[c]; i ? x.lineTo(X(v), Y(clamp01(o))) : x.moveTo(X(v), Y(clamp01(o))); } x.stroke(); }
   x.globalCompositeOperation = 'lighter'; x.lineWidth = 2.2;
   for (let c = 0; c < 3; c++) { x.strokeStyle = col[c]; x.globalAlpha = fn ? 0.95 : 0.3; x.beginPath(); for (let i = 0; i <= 64; i++) { const v = i / 64, o = f([v, v, v])[c]; i ? x.lineTo(X(v), Y(clamp01(o))) : x.moveTo(X(v), Y(clamp01(o))); } x.stroke(); }
   x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
   // 色のずれ: R-(G+B)/2 を横、(G-B)*√3/2 を縦に取った平面 (赤が右、緑が左下、青が左上 = ホイールと同じ向き)
   const cx = P + (W - P) / 2, cy = H / 2, R = Math.min(W - P, H) / 2 - pad, S = R / 0.62, uv = c => [(c[0] - (c[1] + c[2]) / 2) * S, (c[1] - c[2]) * 0.866 * S];
+  { let m = [0, 0, 0]; for (let i = 1; i <= 7; i++) { const d = cast(i / 8)[1]; m = m.map((q, k) => q + d[k] / 7); } // グレー全体の平均の色かぶり (強調後)
+    const b = uv(m), g = x.createRadialGradient(cx + b[0], cy + b[1], 0, cx, cy, R); g.addColorStop(0, rgb(m.map(q => 0.2 + q))); g.addColorStop(1, rgb(m.map(q => 0.07 + q * 0.4)));
+    x.fillStyle = g; x.beginPath(); x.arc(cx, cy, R, 0, TAU); x.fill(); }
   x.strokeStyle = '#2c2f35'; x.lineWidth = 1; x.beginPath(); x.arc(cx, cy, R, 0, TAU); x.moveTo(cx - R, cy); x.lineTo(cx + R, cy); x.moveTo(cx, cy - R); x.lineTo(cx, cy + R); x.stroke();
   for (let i = 0; i < 12; i++) {
     const h = i / 12, c = hsv1(h, 0.5).map(v => v * 0.75), o = f(c), a = uv(c), b = uv(o), css = `rgb(${c.map(v => Math.round(v * 255)).join(',')})`;
@@ -1137,7 +1152,7 @@ function lutViz(cv, fn) {
     x.beginPath(); x.arc(cx + a[0], cy + a[1], 2.5, 0, TAU); x.stroke(); x.beginPath(); x.arc(cx + b[0], cy + b[1], 5, 0, TAU); x.fill();
   }
   x.globalAlpha = 1;
-  if (fn) for (let i = 1; i <= 7; i++) { const v = i / 8, b = uv(f([v, v, v])); x.fillStyle = `rgb(${Math.round(60 + v * 195)},${Math.round(60 + v * 195)},${Math.round(60 + v * 195)})`; x.beginPath(); x.arc(cx + b[0] * 2.5, cy + b[1] * 2.5, 3.2, 0, TAU); x.fill(); } // グレーの色かぶりは 2.5 倍に拡大
+  if (fn) for (let i = 1; i <= 7; i++) { const v = i / 8, b = uv(f([v, v, v])); x.fillStyle = `rgb(${Math.round(60 + v * 195)},${Math.round(60 + v * 195)},${Math.round(60 + v * 195)})`; x.beginPath(); x.arc(cx + b[0] * LUT_CAST, cy + b[1] * LUT_CAST, 3.2, 0, TAU); x.fill(); } // グレーの色かぶりは LUT_CAST 倍に拡大
 }
 function lutSlices(cv, fn) { // LUT そのもの: 16 枚の青スライス (赤 →、緑 ↓)
   const t = document.createElement('canvas'); t.width = 128; t.height = 32; const tx = t.getContext('2d'), im = tx.createImageData(128, 32), d = im.data;
