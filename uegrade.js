@@ -305,6 +305,23 @@ End Surface
 End Map
 `;
   }
+  // UE の Output Log (Cmd) に貼って Enter する 1 行の Python。Python Editor Script Plugin が要る (UE 5.9 の既定では無効)。
+  // 対象: 選択中の Post Process Volume (複数可)。無ければレベルの PPV_YTGrade、それも無ければ Unbound で新しく作る (reset では作らない)。
+  // Color Grading カテゴリの 32 項目を毎回全部書く: ホイール関係 25 項目は値 + オーバーライドのチェック、
+  // Misc の 7 項目 (Temperature Type・Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・Intensity・LUT) は既定値 + チェックなし。
+  // なので何度貼っても結果は同じで、前に貼った値やチェックは残らない。1 回の Undo (Ctrl+Z) で戻る
+  const MISC_DEF = [['TemperatureType', 'TEMP_WhiteBalance'], ['BlueCorrection', '0.600000'], ['ExpandGamut', '1.000000'], ['ToneCurveAmount', '1.000000'], ['SceneColorTint', '(R=1.000000,G=1.000000,B=1.000000,A=1.000000)'], ['ColorGradingIntensity', '1.000000'], ['ColorGradingLUT', 'None']];
+  const gradeStruct = (P, on) => { const p = props(P).concat(MISC_DEF); return '(' + p.map(([k], i) => `bOverride_${k}=${on && i < 25 ? 'True' : 'False'}`).join(',') + ',' + p.map(([k, v]) => `${k}=${v}`).join(',') + ')'; };
+  function pyLine(X, reset) {
+    return 'py import unreal as u;S=u.get_editor_subsystem(u.EditorActorSubsystem);'
+      + "V=[a for a in S.get_selected_level_actors() if isinstance(a,u.PostProcessVolume)] or [a for a in S.get_all_level_actors() if isinstance(a,u.PostProcessVolume) and a.get_actor_label()=='PPV_YTGrade'];"
+      + `T=u.ScopedEditorTransaction('YT Grade: ${reset ? 'reset' : 'paste'} color grading');T.__enter__();`
+      + (reset ? '' : "V=V or [(lambda n:(n.set_actor_label('PPV_YTGrade'),n.set_editor_property('unbound',True),n)[2])(S.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0)))];")
+      + `X='${X}';W=lambda a:(a.modify(),(s:=a.get_editor_property('settings')).import_text(X),a.set_editor_property('settings',s));[W(a) for a in V];T.__exit__(None,None,None);`
+      + `u.log('YT Grade: ${reset ? 'reset color grading on' : 'wrote 25 color grading values to'} '+(', '.join(a.get_actor_label() for a in V) or 'nothing (select a Post Process Volume)'))`;
+  }
+  const pyText = P => pyLine(gradeStruct(P, true), false);
+  const pyResetText = () => pyLine(gradeStruct(DEF(), false), true);
 
   /* ---------- 映像に掛けるための近似: カーブ → 行列 → カーブ (→ 行列 → カーブ) ----------
    * YouTube の iframe には SVG フィルタしか掛けられないので、正確な変換をこの形に最小二乗で近似する (Adam、解析的な勾配)。
@@ -354,5 +371,5 @@ End Map
     return e / (N * 3) * 255;
   }
 
-  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, ready, wbMatrix, props, settingsText, listText, t3d, detailsText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
+  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, ready, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
 })();

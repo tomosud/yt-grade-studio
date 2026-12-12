@@ -169,11 +169,25 @@ UE 5.9 の実機との照合 (2026-12-12、実測。色票 144 枚 = グレー 1
 
 ### UE への貼り付け (UE 5.9 の実機で確かめた動き)
 
-- **New Post Process Volume**: テキストをコピーし、レベルのビューポートで Edit → Paste。全部の値とオーバーライドのチェックが入った Post Process Volume (Unbound) が 1 つできる。全ホイールを一度に確実に入れるならこれ
+おすすめは **Python (Output Log)**。既にある Post Process Volume に、値とオーバーライドのチェックをまとめて入れられ、何度貼り直しても結果が同じになる。
+
+1. 初回だけ: UE の Edit → Plugins で **Python Editor Script Plugin** を有効にして再起動する (UE 5.9 の既定では無効)
+2. 値を入れたい Post Process Volume をアウトライナーかビューポートで選ぶ (複数可)。選ばなければレベルの `PPV_YTGrade` に入り、それも無ければ Unbound の `PPV_YTGrade` が新しくできる
+3. このツールで Python の 1 行をコピーし、UE の Window → Output Log の下の入力欄 (左が **Cmd** のまま) に貼って Enter
+4. Output Log に `YT Grade: wrote 25 color grading values to …` と出る。Ctrl+Z 1 回で貼る前に戻る
+
+- 1 行は Color Grading カテゴリの 32 項目を毎回全部書く。ホイール関係の 25 項目 (Temperature・Global / Shadows / Midtones / Highlights・Shadows Max / Highlights Min / Max) は値とチェックを入れる。Misc の 7 項目 (Temperature Type・Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・Color Grading Intensity・Color Grading LUT) は既定値に戻してチェックを外す。前に貼った値やチェックは残らない。Bloom など他のカテゴリには触らない
+- 25 項目に全部チェックを入れるので、そのボリュームが効いている所では、優先度 (Priority) の低いほかのボリュームのホイールの値は使われない。何もいじっていないホイールも既定値で上書きする。ツールの画面と同じ絵にするための選択
+- **リセット用の 1 行** は、Color Grading の 32 項目を既定値に戻してチェックを全部外す。選択も `PPV_YTGrade` も無いときは何もしない
+- 実測 (UE 5.9、2026-12-12): 試験値 3 組を、新しく作る・選択した既存のボリュームに貼る・2 つ選んで貼る・値を変えて貼り直す、で読み戻し、25 項目の差は 0、チェックは 25 個とも入り、Misc の 7 項目はチェックなし。先に入れておいた余計なチェック (Blue Correction・LUT・別の値の Gamma) は消え、Bloom は残った。Undo / Redo とリセットも確かめた。実行はエディターのコンソールコマンド (`execute_console_command`) からで、Output Log の入力欄に手で貼ったときの動き (約 3.5 KB の 1 行が通るか) は未確認
+
+ほかの貼り方:
+
+- **New Post Process Volume**: テキストをコピーし、レベルのビューポートで Edit → Paste。全部の値とオーバーライドのチェックが入った Post Process Volume (Unbound) が 1 つできる。貼るたびに新しいボリュームが増える (同じ名前があっても別名で新しく作る。UE 5.9 のソースで確認) ので、前のものは自分で消す。Python プラグインを入れられないときに
 - **Details panel: Color Grading category**: 既にある Post Process Volume の Details で、Color Grading の見出しを右クリック → Paste All Properties in Category (または Shift + 左クリック)。**画面に見えている行にしか入らない** (ホイールを畳み、Temperature / Global / Shadows / Midtones / Highlights を開いて、全部の行が見える高さにする)。**オーバーライドのチェックは付かない** ので自分で付ける。Misc グループは畳んでおく (開いていると既定値に戻る)
 - **Details panel: 〜 group**: グループ名を右クリック → Paste All Properties in Group。1 グループずつなので画面に収まる。チェックが付かないのは同じ
 
-Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` という JSON で、名前の組がそのカテゴリ / グループと全部一致しないと Paste が押せない (UE の `SDetailCategoryTableRow` / `SDetailSingleItemRow`)。
+Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` という JSON で、名前の組がそのカテゴリ / グループと全部一致しないと Paste が押せない (UE の `SDetailCategoryTableRow` / `SDetailSingleItemRow`)。貼り付けは行ごとに値を入れるだけで、オーバーライドのチェック (`bOverride_…`、行の左のチェック) を入れる処理は無い。チェックは独立した行を持たないので、JSON に `Settings.bOverride_…` を足すと名前の組が合わなくなり、Paste が押せなくなる (UE 5.9 のソースで確認)。
 
 以前の版 (独自のリフト / ガンマ / ゲインのホイール) で作ったグレードは値の意味が違うため引き継がれない (カーブ・レンズ・逆グレードは残る)。
 
