@@ -10,29 +10,26 @@ const TAU = Math.PI * 2;
 const CL = window.ColorLab;
 
 const UEG = window.UEG;
-// グレードは UE (Unreal Engine) の Post Process Color Grading と同じ値で持つ (uegrade.js)。カーブとポストプロセスはこのツールだけのもの
+// グレードは UE (Unreal Engine) の Post Process Color Grading と同じ値で持つ (uegrade.js)。カーブとレンズ (ソフト / ブルーム) はこのツールだけのもの
 const DEF = () => ({
   ue: UEG.DEF(),
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
-  bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, grain: 0, ca: 0,
-  vig: 0, vigSize: 0.5, bars: 0,
+  bloom: 0, bloomTh: 0.7, bloomRad: 14, sharpen: 0, // レンズ: 色を変える前の絵に掛ける (逆グレードの後、ホイールの前)
   // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
   neutral: null,
+  // Grade タブ: 動画を逆グレードしてからグレードする (既定オン)。gnt = ① と違う動画のとき、Grade タブで推定したその動画の逆グレード ({ vid, …neutral と同じ形 })
+  dgFirst: true, gnt: null,
 });
 
 const PRIM = [ // state.ue の値 (UE の White Balance)
   ['temp', 'Temp (K)', 1500, 15000, 10],
   ['tint', 'Tint', -1, 1, 0.01],
 ];
-const FX = [
+const FX = [ // レンズ (色の前に掛かる)。グレイン・色収差・ビネット・レターボックスは色ではないので廃止した (古いデータのキーは読み飛ばす)
+  ['sharpen', 'Sharpen / Soften', -1, 2, 0.01],
   ['bloom', 'Bloom intensity', 0, 1, 0.01],
   ['bloomTh', 'Bloom threshold', 0, 0.95, 0.01],
   ['bloomRad', 'Bloom radius', 1, 40, 0.5],
-  ['sharpen', 'Sharpen / Soften', -1, 2, 0.01],
-  ['grain', 'Film grain', 0, 0.5, 0.005],
-  ['ca', 'Chromatic aberr. (px)', 0, 8, 0.1],
-  ['vig', 'Vignette intensity', 0, 1, 0.01],
-  ['vigSize', 'Vignette size', 0, 1, 0.01],
 ];
 const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線形光の輝度)
   ['shMax', 'Shadows max', 0.01, 1, 0.005],
@@ -42,22 +39,33 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
 // 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)
 const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1 }) : null;
 const neutralParams = () => (state.neutral && state.neutral.on && !neutralForeign()) ? neutralEff(state.neutral) : null;
-const BARS = [[0, 'None'], [1.85, '1.85:1'], [2, '2.00:1'], [2.39, '2.39:1 Scope'], [2.76, '2.76:1']];
+// Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
+function grSource() {
+  if (!video) return null;
+  if (!neutralForeign() && state.neutral && state.neutral.p) return 'dg';
+  if (state.gnt && state.gnt.p && state.gnt.vid === video.id) return 'gr';
+  return null;
+}
+// Grade タブの動画に掛ける逆グレード。切り替えがオフ・参照写真を固定中・まだ推定が無いときは null
+function grNeutral() {
+  if (!state.dgFirst || PIN.it) return null;
+  const s = grSource(); return s === 'dg' ? neutralEff(state.neutral) : s === 'gr' ? neutralEff(state.gnt) : null;
+}
 const u4 = (r, g, b, w = 1) => [r, g, b, w];
 const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げると青く、上げると暖かくなる)
   'Select a look…': null,
   'Teal & Orange': { ue: { g: { con: u4(1, 1, 1, 1.1), sat: u4(1, 1, 1, 1.1) }, s: { gain: u4(0.8, 1, 1.15) }, h: { gain: u4(1, 0.93, 0.8) } } },
-  'Cinematic': { ue: { g: { con: u4(1, 1, 1, 1.12), sat: u4(1, 1, 1, 0.95) } }, bloom: 0.3, bloomTh: 0.65, vig: 0.4, ca: 1.2, grain: 0.06, bars: 2.39 },
-  'Bleach Bypass': { ue: { g: { sat: u4(1, 1, 1, 0.5), con: u4(1, 1, 1, 1.3) } }, grain: 0.05 },
-  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8) } }, grain: 0.12, vig: 0.4, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
-  'Noir (B&W)': { ue: { g: { sat: u4(1, 1, 1, 0), con: u4(1, 1, 1, 1.35) } }, grain: 0.1, vig: 0.5 },
-  'Day for Night': { ue: { temp: 4800, g: { gain: u4(1, 1, 1, 0.5), sat: u4(1, 1, 1, 0.6), con: u4(1, 1, 1, 1.15) } }, vig: 0.4 },
-  'Cyberpunk': { ue: { tint: 0.3, g: { sat: u4(1, 1, 1, 1.3), con: u4(1, 1, 1, 1.08) }, s: { gain: u4(0.85, 0.9, 1.2) }, h: { gain: u4(1.1, 0.9, 1.05) } }, bloom: 0.45, bloomTh: 0.55, ca: 2 },
+  'Cinematic': { ue: { g: { con: u4(1, 1, 1, 1.12), sat: u4(1, 1, 1, 0.95) } }, bloom: 0.3, bloomTh: 0.65 },
+  'Bleach Bypass': { ue: { g: { sat: u4(1, 1, 1, 0.5), con: u4(1, 1, 1, 1.3) } } },
+  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8) } }, sharpen: -0.3, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
+  'Noir (B&W)': { ue: { g: { sat: u4(1, 1, 1, 0), con: u4(1, 1, 1, 1.35) } } },
+  'Day for Night': { ue: { temp: 4800, g: { gain: u4(1, 1, 1, 0.5), sat: u4(1, 1, 1, 0.6), con: u4(1, 1, 1, 1.15) } } },
+  'Cyberpunk': { ue: { tint: 0.3, g: { sat: u4(1, 1, 1, 1.3), con: u4(1, 1, 1, 1.08) }, s: { gain: u4(0.85, 0.9, 1.2) }, h: { gain: u4(1.1, 0.9, 1.05) } }, bloom: 0.45, bloomTh: 0.55 },
   'Warm Sunset': { ue: { temp: 8200, g: { sat: u4(1, 1, 1, 1.1) }, h: { gain: u4(1.05, 1, 0.88) } }, bloom: 0.2 },
 };
 
 let state = DEF();
-let bypass = false, split = false, splitPos = 0.5, grainSeed = 1;
+let bypass = false, split = false, splitPos = 0.5;
 const PIN = { it: null }; // Grade タブで動画の場所に固定した参照写真 (下の pinRef)
 let rawView = false; // フレームを取り込む間だけ true: フィルタも重ね描きも外して元の映像を出す
 let video = null; // {id, start}。今プレイヤーに出ている動画
@@ -131,18 +139,25 @@ function buildFilter(splitInFilter) {
 
   // Chromium は feComponentTransfer の表の出力を 8bit に切り捨てるので、半階調ぶん足して四捨五入にする (CPU 側の計算 = LUT 書き出しと合わせるため。実測で確認)
   const HALF = 0.5 / 255, up = t => t.split(' ').map(v => Math.min(1, +v + HALF).toFixed(4)).join(' ');
-  const np = PIN.it ? null : neutralParams(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない
+  const np = PIN.it ? null : curTab() === 'grade' ? grNeutral() : neutralParams(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない
   if (np) { // 逆グレード: カーブ → 行列 → カーブ。ユーザーのグレードはこの後に掛かる
     const tv = k => k.map(v => Math.min(1, +v + HALF).toFixed(4)).join(' '), tf = c => ['R', 'G', 'B'].map((n, i) => `<feFunc${n} type="table" tableValues="${tv(c[i])}"/>`).join('');
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c1));
     cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${np.m[i * 3]} ${np.m[i * 3 + 1]} ${np.m[i * 3 + 2]} 0 ${np.b[i]}`).join(' ')} 0 0 0 1 0"`);
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c2));
   }
-  const GR = curTab() === 'grade'; // De-grade タブの映像は逆グレードの結果だけ (ホイール・カーブ・エフェクトは Grade タブで掛かる)
-  if (GR && S.ca > 0) { // 色収差: R/B を左右にずらして再合成
-    const src = cur, ch = i => add('feColorMatrix', `in="${src}" type="matrix" values="${[0, 1, 2].map(j => [0, 1, 2].map(c => (c === j && j === i ? 1 : 0)).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0"`);
-    const r = add('feOffset', `in="${ch(0)}" dx="${S.ca}" dy="0"`), g = ch(1), b = add('feOffset', `in="${ch(2)}" dx="${-S.ca}" dy="0"`);
-    cur = arith(arith(r, g, 1, 1), b, 1, 1);
+  const GR = curTab() === 'grade'; // De-grade タブの映像は逆グレードの結果だけ (レンズ・ホイール・カーブは Grade タブで掛かる)
+  // レンズ: 色を変える前の絵に掛ける (逆グレードの後、ホイールの前)。固定した参照写真には掛けない (色だけを見る)
+  const LENS = GR && !PIN.it;
+  if (LENS && S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
+    const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
+    cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
+  }
+  if (LENS && S.bloom > 0) { // 閾値抽出 → ぼかし → 加算
+    const k = 1 / (1 - S.bloomTh), f = `type="linear" slope="${k.toFixed(3)}" intercept="${(-S.bloomTh * k).toFixed(3)}"`;
+    const t = add('feComponentTransfer', `in="${cur}"`, `<feFuncR ${f}/><feFuncG ${f}/><feFuncB ${f}/>`);
+    const b = add('feGaussianBlur', `in="${t}" stdDeviation="${S.bloomRad}"`);
+    cur = arith(cur, b, 1, (S.bloom * 1.5).toFixed(3));
   }
   const ch = GR ? gradeApprox() : null;
   if (ch) for (const l of ch.L) { // UE のホイール (近似): カーブ → 行列 → カーブ
@@ -150,21 +165,6 @@ function buildFilter(splitInFilter) {
     else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
   }
   if (GR && !curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
-  if (GR && S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
-    const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
-    cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
-  }
-  if (GR && S.bloom > 0) { // 閾値抽出 → ぼかし → 加算
-    const k = 1 / (1 - S.bloomTh), f = `type="linear" slope="${k.toFixed(3)}" intercept="${(-S.bloomTh * k).toFixed(3)}"`;
-    const t = add('feComponentTransfer', `in="${cur}"`, `<feFuncR ${f}/><feFuncG ${f}/><feFuncB ${f}/>`);
-    const b = add('feGaussianBlur', `in="${t}" stdDeviation="${S.bloomRad}"`);
-    cur = arith(cur, b, 1, (S.bloom * 1.5).toFixed(3));
-  }
-  if (GR && S.grain > 0) {
-    const t = add('feTurbulence', `type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="${grainSeed}"`);
-    const m = add('feColorMatrix', `in="${t}" type="matrix" values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1"`);
-    cur = arith(cur, m, 1, S.grain, -S.grain / 2);
-  }
   if (split && splitInFilter) { // 左:元映像 / 右:グレーディング後
     const w = stage.clientWidth, hgt = stage.clientHeight, x = Math.round(w * splitPos);
     const f = add('feFlood', `x="${x}" y="0" width="${Math.max(w - x, 1)}" height="${hgt}" flood-color="#fff"`);
@@ -190,19 +190,9 @@ function render() {
     gradeOv.style.left = split && !off ? splitPos * 100 + '%' : '0';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  const inner = Math.round((1 - S.vigSize) * 70);
-  $('#vig').style.background = (!off && S.vig > 0 && curTab() === 'grade')
-    ? `radial-gradient(ellipse at center, transparent ${inner}%, rgba(0,0,0,${(S.vig * 0.6).toFixed(3)}) ${inner + (100 - inner) * 0.6}%, rgba(0,0,0,${S.vig.toFixed(3)}) 120%)` : 'none';
-  const bar = (!off && S.bars > 16 / 9 && curTab() === 'grade') ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
-  $('#barT').style.height = $('#barB').style.height = bar + '%';
   const wipe = $('#wipe'); wipe.style.display = split && !off ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
   saveHash(); saveSession();
 }
-setInterval(() => { // グレインを動かす
-  if (state.grain <= 0 || bypass || document.hidden) return;
-  grainSeed = grainSeed % 97 + 1;
-  update();
-}, 90);
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
 
 /* ---------- sliders ---------- */
@@ -223,14 +213,6 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
 mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
 mkSliders($('#fx'), FX);
 mkSliders($('#regRange'), REG, () => state.ue, () => UEG.DEF());
-{
-  const l = document.createElement('label'), s = document.createElement('select');
-  l.textContent = 'Letterbox';
-  for (const [v, t] of BARS) s.add(new Option(t, v));
-  s.addEventListener('change', () => { state.bars = +s.value; update(); });
-  $('#fx').append(l, s);
-  ctrls.bars = { get: () => state.bars, set: v => { s.value = String(v); if (s.selectedIndex < 0) s.selectedIndex = 0; } };
-}
 
 /* ---------- color wheels (UE と同じ値) ---------- */
 // 4 つの範囲 × Saturation / Contrast / Gamma / Gain / Offset。値は UE と同じ [R, G, B, W] で、効く値は RGB × W (Offset は RGB + W)。
@@ -413,17 +395,19 @@ function syncUI() {
 }
 function applyState(o) {
   const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
+  const ntParse = q => { // 逆グレードの値を確かめて読む (state.neutral と state.gnt で共通)
+    const pp = q && CL.cmcValidate(q.p); if (!pp) return null;
+    const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
+    return { on: q.on !== false, method: ['stat', 'none'].includes(q.method) ? q.method : 'ml', p: pp, tone: num(q.tone) ? clamp01(q.tone) : s0, color: num(q.color) ? clamp01(q.color) : s0,
+      wb: gain && ['gray', 'shades', 'white'].includes(q.wb) ? q.wb : 'off', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: gain };
+  };
   if (o && typeof o === 'object') for (const k in d) {
     if (!(k in o)) continue;
     if (k === 'ue') d.ue = UEG.validate(o.ue);
     else if (k === 'curves') { for (const c in d.curves) { const a = o.curves && o.curves[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) d.curves[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } }
-    else if (k === 'neutral') {
-      const q = o.neutral, pp = q && CL.cmcValidate(q.p);
-      if (!pp) continue;
-      const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
-      d.neutral = { on: q.on !== false, method: ['stat', 'none'].includes(q.method) ? q.method : 'ml', p: pp, tone: num(q.tone) ? clamp01(q.tone) : s0, color: num(q.color) ? clamp01(q.color) : s0,
-        wb: gain && ['gray', 'shades', 'white'].includes(q.wb) ? q.wb : 'off', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: gain };
-    }
+    else if (k === 'neutral') { const v = ntParse(o.neutral); if (v) d.neutral = v; }
+    else if (k === 'gnt') { const q = o.gnt, v = q && typeof q.vid === 'string' && /^[\w-]{11}$/.test(q.vid) ? ntParse(q) : null; if (v) d.gnt = { ...v, vid: q.vid }; }
+    else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;
     else if (num(o[k])) d[k] = o[k];
   }
   for (const [k, , min, max] of FX) d[k] = clamp(d[k], min, max);
@@ -629,7 +613,7 @@ $('#urlForm').addEventListener('submit', e => {
 let toastT = 0;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
 for (const name in LOOKS) $('#look').add(new Option(name));
-$('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState({ ...l, neutral: state.neutral }); }); // ルックを替えても逆グレードは残す
+$('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState({ ...l, neutral: state.neutral, gnt: state.gnt, dgFirst: state.dgFirst }); }); // ルックを替えても逆グレードは残す
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
 $('#split').addEventListener('change', e => { split = e.target.checked; update(); });
@@ -680,7 +664,7 @@ function gradeColorFn() { // UE のホイール (正確な計算) → カーブ
 }
 // 画面に出ている色 = 逆グレード → グレード (サムネイル用)
 function fullColorFn() {
-  const g = gradeColorFn(), np = neutralParams();
+  const g = gradeColorFn(), np = curTab() === 'grade' ? grNeutral() : neutralParams();
   return np ? c => g(CL.cmcApply(np, c)) : g;
 }
 function saveBlob(data, name, type) {
@@ -697,8 +681,8 @@ async function exportLUT(fn, base, fmt) {
 for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).addEventListener('click', async () => {
   try {
     await UEG.ready; await exportLUT(gradeColorFn(), 'grade' + (video ? '_' + video.id : ''), fmt);
-    const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || S.grain > 0 || S.ca > 0 || S.vig > 0;
-    toast(skipped ? 'LUT exported (bloom / sharpen / grain / CA / vignette are not part of a LUT)' : fmt === 'ue' ? 'LUT exported: 256x16, 16-bit PNG' : 'LUT exported: 33-point .cube');
+    const S = state, skipped = S.bloom > 0 || S.sharpen !== 0 || !!grNeutral();
+    toast(skipped ? 'LUT exported: wheels + curves only (the de-grade and the lens are not part of it)' : fmt === 'ue' ? 'LUT exported: 256x16, 16-bit PNG' : 'LUT exported: 33-point .cube');
   } catch (e) { console.error(e); toast('LUT export failed'); }
 });
 /* ---------- UE に貼る値 ---------- */
@@ -855,12 +839,10 @@ async function makeThumb() {
       const v = x.createLinearGradient(0, 0, 0, H); v.addColorStop(0, '#fff'); v.addColorStop(0.5, '#fff0'); v.addColorStop(0.5, '#0000'); v.addColorStop(1, '#000');
       x.fillStyle = v; x.fillRect(0, 0, W, H); im = x.getImageData(0, 0, W, H);
     }
-    const f = fullColorFn(), d = im.data, S = state, inner = (1 - S.vigSize) * 0.7;
-    for (let py = 0, i = 0; py < H; py++) for (let px = 0; px < W; px++, i += 4) {
+    const f = fullColorFn(), d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
       const cc = f([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
-      let k = 1;
-      if (S.vig > 0) { const r = Math.hypot((px / W - 0.5) * 2, (py / H - 0.5) * 2) / 1.2; k = 1 - S.vig * clamp01((r - inner) / Math.max(1 - inner, 0.01)); }
-      d[i] = cc[0] * 255 * k; d[i + 1] = cc[1] * 255 * k; d[i + 2] = cc[2] * 255 * k;
+      d[i] = cc[0] * 255; d[i + 1] = cc[1] * 255; d[i + 2] = cc[2] * 255;
     }
     x.putImageData(im, 0, 0);
   }
@@ -966,29 +948,49 @@ function dgMakeFrame(c) {
   thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, 352, 198);
   return { px, chw, thumb, mean: lum / (S * S * 3) };
 }
-async function dgEstimate() {
+// フレームから逆グレードを推定する。推定器と強さは ① De-grade のパネルの設定を使う (Grade タブの推定も同じ)
+async function estimateNeutral(frames, prev) {
   const method = $('#dgMethod').value; let p;
   if (method === 'none') p = CL.cmcIdentity();
   else if (method === 'ml') {
     const sess = await dgSession();
-    for (const f of DG.frames) if (!f.ml) f.ml = CL.cmcFromParams((await sess.run({ image: new ort.Tensor('float32', f.chw, [1, 3, 224, 224]) })).params.data);
-    p = CL.cmcMean(DG.frames.map(f => f.ml));
+    for (const f of frames) if (!f.ml) f.ml = CL.cmcFromParams((await sess.run({ image: new ort.Tensor('float32', f.chw, [1, 3, 224, 224]) })).params.data);
+    p = CL.cmcMean(frames.map(f => f.ml));
   } else {
-    const n = DG.frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0; // 1 画素おきに全フレームを集める
-    for (const f of DG.frames) for (let i = 0; i < 224 * 224; i += 2) { all[o++] = f.px[i * 3]; all[o++] = f.px[i * 3 + 1]; all[o++] = f.px[i * 3 + 2]; }
+    const n = frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0; // 1 画素おきに全フレームを集める
+    for (const f of frames) for (let i = 0; i < 224 * 224; i += 2) { all[o++] = f.px[i * 3]; all[o++] = f.px[i * 3 + 1]; all[o++] = f.px[i * 3 + 2]; }
     p = CL.estimateStat(all);
   }
   p = CL.cmcValidate(p); if (!p) throw new Error('estimate produced invalid parameters');
-  const o = state.neutral;
-  state.neutral = { on: true, method, p, tone: +$('#dgTone').value, color: +$('#dgColor').value, wb: $('#dgWb').value, wbS: +$('#dgWbS').value, wbGain: o ? o.wbGain : null };
-  dgWb(); dgSync(); update();
+  const nt = { on: true, method, p, tone: +$('#dgTone').value, color: +$('#dgColor').value, wb: $('#dgWb').value, wbS: +$('#dgWbS').value, wbGain: prev ? prev.wbGain : null };
+  ntWb(nt, frames); return nt;
 }
+async function dgEstimate() { state.neutral = await estimateNeutral(DG.frames, state.neutral); dgSync(); update(); }
 // ホワイトバランスのゲインを、推定器の補正 (いまのトーン / 色味の強さ) を掛けた後のフレームから測り直す
-function dgWb() {
-  const nt = state.neutral; if (!nt || !nt.p || nt.wb === 'off' || !DG.frames.length) return;
-  const e = neutralEff(nt, true), n = DG.frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0;
-  for (const f of DG.frames) for (let i = 0; i < 224 * 224; i += 2) { const c = CL.cmcApply(e, [f.px[i * 3], f.px[i * 3 + 1], f.px[i * 3 + 2]]); all[o++] = c[0]; all[o++] = c[1]; all[o++] = c[2]; }
+function ntWb(nt, frames) {
+  if (!nt || !nt.p || nt.wb === 'off' || !frames.length) return;
+  const e = neutralEff(nt, true), n = frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0;
+  for (const f of frames) for (let i = 0; i < 224 * 224; i += 2) { const c = CL.cmcApply(e, [f.px[i * 3], f.px[i * 3 + 1], f.px[i * 3 + 2]]); all[o++] = c[0]; all[o++] = c[1]; all[o++] = c[2]; }
   nt.wbGain = CL.wbGains(all, nt.wb);
+}
+function dgWb() { ntWb(state.neutral, DG.frames); }
+/* Grade タブ: ① と違う動画 (または ① でまだ解析していない動画) の逆グレードを、このタブで推定する。
+ * 一時停止したフレーム 1 枚から、① と同じ推定器・設定で推定し、state.gnt にその動画の分として持つ (① のルックは書き換えない) */
+const GRS = { msg: '', err: '' };
+const grNeedsEst = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video && !grSource();
+async function grRun() {
+  if (DG.busy || !video) return; const vid = video.id;
+  DG.busy = true; GRS.err = ''; GRS.msg = 'Reading the frame…'; tabUI();
+  try {
+    const c = await grabRawFrame(); if (!c) { GRS.err = CAPG.err || 'Tab capture is needed to read the frame.'; return; }
+    const f = dgMakeFrame(c);
+    if (f.mean < 0.02) { GRS.err = 'The frame was black: play a little and pause on another frame.'; return; }
+    GRS.msg = 'Estimating the de-grade…'; tabUI();
+    const nt = await estimateNeutral([f], null);
+    if (!video || video.id !== vid) return; // 推定の間に動画が替わった
+    state.gnt = { ...nt, vid }; update(); saveHash();
+  } catch (e) { console.error(e); GRS.err = 'De-grade estimate failed: ' + (e && e.message || e); }
+  finally { DG.busy = false; GRS.msg = ''; rawView = false; tabUI(); }
 }
 async function dgRun(add) {
   if (DG.busy) return;
@@ -1072,15 +1074,16 @@ function dgAutoOnState() {}
 // De-grade タブで共有がまだ無いときは、動画の上に開始ボタン (#capGate) を出す: 1 回のクリックで共有の許可を求め、許可されたら再生する
 function dgAutoUI() {
   const on = $('#dgAuto').checked, cap = !!capStream, dg = document.body.classList.contains('tab-dg'), vid = !!video;
-  const gate = on && !cap && dg && vid && !CAPG.closed, key = [on, cap, dg, vid, CAPG.closed, CAPG.err].join('|'); if (DGA.ui === key) return; DGA.ui = key;
+  const gateDg = on && !cap && dg && vid && !CAPG.closed, gateGr = !dg && !cap && !CAPG.closed && grNeedsEst(), gate = gateDg || gateGr; // Grade: 逆グレードの推定にタブ共有が要るとき
+  const key = [on, cap, dg, vid, CAPG.closed, CAPG.err, gateGr].join('|'); if (DGA.ui === key) return; DGA.ui = key;
   $('#dgAutoBar').className = on ? (cap ? 'on' : 'wait') : 'off';
   $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
   $('#dgAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
-  $('#dgCapBtn').hidden = !on || cap || gate || !vid;
+  $('#dgCapBtn').hidden = !on || cap || gateDg || !vid;
   $('#dgAutoMsg').textContent = !on ? 'Nothing is analyzed automatically. Press “Analyze frame” to analyze the current frame yourself.'
     : cap ? 'Next: pause the video. The paused frame is analyzed automatically (frame step and the time slider also re-analyze).'
     : !vid ? 'Load a video, then press Start on the video.'
-    : gate ? 'Press Start on the video: it allows this tab to be read and starts playback.'
+    : gateDg ? 'Press Start on the video: it allows this tab to be read and starts playback.'
     : 'To read the video frame, the browser needs your permission to capture this tab (once per visit). Choose “This tab” in the dialog.';
   const g = $('#capGate'); g.hidden = !gate; g.classList.toggle('err', !!CAPG.err);
   $('#capErr').textContent = CAPG.err; $('#capErr').hidden = !CAPG.err; $('#capClose').hidden = !CAPG.err;
@@ -1095,11 +1098,13 @@ $('#capGo').addEventListener('click', async () => {
 $('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとは帯の Allow tab capture で許可できる
 setInterval(() => {
   dgAutoUI();
-  if (!$('#dgAuto').checked || !document.body.classList.contains('tab-dg') || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
+  const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
+  // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: 逆グレードがまだ無い動画なら、一時停止したフレームで 1 回推定する
+  if (!(dg ? $('#dgAuto').checked : grNeedsEst()) || !playerOK || !capStream || player.getPlayerState() !== 2) { DGA.seen = -1; return; }
   const t = player.getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   if (t === DGA.done || DG.busy || ++DGA.stable < 2) return;
-  DGA.done = t; dgRun(false);
+  DGA.done = t; dg ? dgRun(false) : grRun();
 }, 250);
 $('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
 $('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
@@ -1115,7 +1120,7 @@ async function dgToGrade() {
     if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
     for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
     const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
-    state.ue = r.P; nt.on = true; syncUI(); setTab('grade'); saveHash();
+    state.ue = r.P; nt.on = true; state.dgFirst = true; syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
     toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
@@ -1276,13 +1281,32 @@ function tabUI() {
   const ot = tabVid[t === 'dg' ? 'grade' : 'dg'], diff = !!(ot && video && ot.id !== video.id);
   $('#vidFor').textContent = (t === 'dg' ? 'Video for ① De-grade' : 'Video for ② Grade') + (diff ? ` (${t === 'dg' ? 'Grade' : 'De-grade'} has another)` : ' (same in both tabs)') + ':';
   $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · hover: enlarge · hold click: original';
-  $('#grSrc').textContent = t !== 'grade' ? '' : neutralForeign() ? 'This tab shows a different video than De-grade, so the de-grade is not applied here: the wheels act on the video as it is.' : has && nt.on ? 'The video is de-graded first (neutral), then the wheels are applied.' : '';
+  if (t === 'grade') grUI();
 }
+// Grade タブの「逆グレードしてからグレード」の状態: 何が掛かっているか / 次に何をすればよいか
+function grUI() {
+  const src = grSource(), on = state.dgFirst, g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
+  $('#grDgFirst').checked = on;
+  const b = $('#grEst'); b.hidden = !on || !video || !!PIN.it || src === 'dg'; b.disabled = DG.busy; b.textContent = src === 'gr' ? 'Re-estimate from this frame' : 'Estimate from this frame';
+  const M = { ml: 'ML model', stat: 'statistical', none: 'no estimator' };
+  const msg = !video ? '' : !on ? 'Off: the lens and the wheels act on the video as it is.'
+    : PIN.it ? 'Pinned reference image: it is neutral material, so it is not de-graded (and the lens is not applied).'
+    : GRS.msg ? GRS.msg
+    : src === 'dg' ? 'De-graded with the look analyzed in ① De-grade (same video), then the lens and the wheels are applied.'
+    : src === 'gr' ? `De-graded with an estimate made here for this video (${M[g.method] || g.method}, 1 frame), then the lens and the wheels are applied.`
+    : (GRS.err ? GRS.err + ' ' : '') + (capStream ? 'Not estimated yet: pause the video and that frame is analyzed. Until then the video is shown as it is.'
+      : CAPG.closed || GRS.err ? 'Not estimated yet: press “Estimate from this frame” (it asks to share this tab). Until then the video is shown as it is.'
+      : 'Not estimated yet: press Start on the video (it asks to share this tab), then pause. Until then the video is shown as it is.');
+  const e = $('#grSrc'); e.textContent = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src);
+}
+$('#grDgFirst').addEventListener('change', e => { state.dgFirst = e.target.checked; GRS.err = ''; DGA.ui = ''; grUI(); update(); });
+$('#grEst').addEventListener('click', () => { DGA.done = -1; grRun(); }); // 共有がまだなら、この押した操作の中で許可を求める
 function setTab(t) {
   const dg = t === 'dg', old = curTab();
   if (old !== t && video && tabVid[old]) tabVid[old] = { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) }; // 戻ったときに同じ位置から
   document.body.classList.toggle('tab-dg', dg);
   if (dg) { pinRef(null); wbClose(); }
+  DGA.done = -1; DGA.ui = ''; GRS.err = '';
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
   refsLoad(); GS.key = ''; refsDraw(); tabUI();

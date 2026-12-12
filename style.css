@@ -70,10 +70,7 @@ dialog .chk { margin: 4px 0; }
 #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; }
 #yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 .ov { position: absolute; pointer-events: none; }
-#vig { inset: 0; }
 #gradeOv { top: 0; right: 0; bottom: 0; left: 0; }
-.bar { left: 0; right: 0; height: 0; background: #000; }
-#barT { top: 0; } #barB { bottom: 0; }
 #wipe { top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.7); display: none; }
 #empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
@@ -100,6 +97,8 @@ dialog .chk { margin: 4px 0; }
 #dgToGrade b { font-size: 14px; } #dgToGrade small { font-weight: 400; font-size: 10.5px; }
 #dgToGrade:disabled { opacity: .45; box-shadow: none; cursor: default; }
 #grSrc:empty { display: none; }
+#grSrc.warn { color: var(--acc); }
+#grDgRow { display: flex; align-items: center; gap: 8px; } #grDgRow button { margin-left: auto; padding: 2px 8px; }
 body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .gcol { display: flex; flex-direction: column; gap: 4px; }
 .dgs { grid-template-columns: auto 1fr 34px; }
