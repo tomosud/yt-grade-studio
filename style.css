@@ -38,8 +38,6 @@ h1 span { color: var(--tx); font-weight: 400; }
 #recentPop { position: absolute; z-index: 50; top: calc(100% + 4px); right: 0; width: 360px; max-height: min(70vh, 620px); overflow-y: auto;
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #000a; padding: 4px; }
 #recentPop .rhead { display: flex; align-items: center; justify-content: space-between; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 6px 3px; }
-#recentPop .rhead button { padding: 1px 7px; font-size: 11px; text-transform: none; letter-spacing: 0; }
-#recentPop .rhead button:disabled { opacity: .4; cursor: default; }
 #recentPop .rhead + .rhead, #recentPop .rrow + .rhead { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
 #recentPop .rrow { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
 #recentPop .rrow:hover { background: var(--panel2); }

@@ -1015,9 +1015,7 @@ function renderRecent() {
   $('#recent').textContent = `Recent (${hist.length}) ▾`;
   const parts = [];
   if (REELS.length) parts.push(h('Reference reels', 'Reference videos of graded shots: always listed here, not part of the history'), ...REELS.map(r => recentRow(r)));
-  const rh = h('Recent', `Videos you loaded, newest first (last ${RECENT_MAX}, stored in this browser)`), clr = document.createElement('button');
-  clr.type = 'button'; clr.textContent = 'Clear history'; clr.title = 'Remove all videos from the history (the reference reels, the videos in the tabs and your grade stay). You can undo it for a few seconds'; clr.disabled = !hist.length;
-  clr.addEventListener('click', e => { e.stopPropagation(); recentClear(); }); rh.append(clr); parts.push(rh);
+  parts.push(h('Recent', `Videos you loaded, newest first (last ${RECENT_MAX}, stored in this browser). × removes one`));
   if (hist.length) for (const r of hist) parts.push(recentRow(r, () => recentDel(r.id)));
   else { const e = document.createElement('div'); e.className = 'rnone'; e.textContent = 'No videos yet'; parts.push(e); }
   pop.replaceChildren(...parts);
@@ -1029,7 +1027,6 @@ function pushRecent(id) {
   recent = [{ id, title: old ? old.title : '' }, ...recent.filter(r => r.id !== id)].slice(0, RECENT_MAX); saveRecent();
 }
 function recentUndo(prev, msg) { toastUndo(msg, () => { recent = [...recent, ...prev.filter(p => !recent.some(r => r.id === p.id))].slice(0, RECENT_MAX); saveRecent(); }); } // 消したあとに読んだ動画は残す
-function recentClear() { const prev = recent; if (!prev.length) return; recent = []; saveRecent(); recentUndo(prev, 'History cleared.'); }
 function recentDel(id) { const prev = recent; recent = recent.filter(r => r.id !== id); saveRecent(); recentUndo(prev, 'Removed from the history.'); }
 const titleAsked = new Set();
 function recentTitles() { // 題名の無い行は YouTube の oEmbed から補う (1 本につき 1 回)
