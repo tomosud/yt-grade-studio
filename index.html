@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121951">
+<link rel="stylesheet" href="style.css?v=202612121954">
 </head>
 <body class="tab-dg">
 <header>
@@ -47,10 +47,12 @@
       </div>
       <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
     </div>
+    <div id="amtRow" class="sliders" title="How strongly the whole grade (wheels, white balance, curves) acts: 0 = no grade, 1 = as set, 2 = twice the effect. The wheels keep their own values; the picture, the LUT and the UE values use the scaled values. Double-click: back to 1.00. Hover: enlarge"></div>
+    <datalist id="amtTicks"><option value="0"></option><option value="1"></option><option value="2"></option></datalist>
     <div class="phead sec"><b>LUT</b><small>wheels + curves · left: gray curves · right: color shift · hover: the LUT</small></div>
     <div class="lutrow">
       <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input, on the color each gray turns into (cast magnified 2.5x). Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-      <div class="lutinfo"><b>Grade</b><small>wheels + curves only (no de-grade)</small>
+      <div class="lutinfo"><b>Grade</b><small id="grLutNote">wheels + curves only (no de-grade)</small>
         <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Wheels + curves only: the de-grade is not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
         <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button></span></div>
     </div>
@@ -220,6 +222,7 @@
   <p class="hint">These are the color wheel values of the Grade tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
   <div class="row"><select id="ueFmt"><option value="py" selected>Python (Output Log) — sets the override checkboxes, repeatable</option><option value="pyreset">Python: reset color grading</option><option value="d:all">Details panel: Color Grading category (all wheels at once)</option><option value="d:g">Details panel: Global group</option><option value="d:s">Details panel: Shadows group</option><option value="d:m">Details panel: Midtones group</option><option value="d:h">Details panel: Highlights group</option><option value="d:temp">Details panel: Temperature group</option><option value="t3d">New Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
   <textarea id="ueText" readonly rows="12" spellcheck="false"></textarea>
+  <div class="hint" id="ueAmt" hidden></div>
   <div class="hint" id="ueNote"></div>
   <div class="row"><button id="ueDo" class="primary">Copy</button><button id="ueClose">Close</button></div>
 </dialog>
@@ -231,8 +234,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121951"></script>
-<script src="uegrade.js?v=202612121951"></script>
-<script src="app.js?v=202612121951"></script>
+<script src="colorlab.js?v=202612121954"></script>
+<script src="uegrade.js?v=202612121954"></script>
+<script src="app.js?v=202612121954"></script>
 </body>
 </html>

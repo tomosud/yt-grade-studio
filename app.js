@@ -14,6 +14,7 @@ const UEG = window.UEG;
 const DEF = () => ({
   ue: UEG.DEF(),
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
+  amt: 1, // グレード全体の強さ (0 = グレードなし、1 = そのまま、2 = 効きを倍)。ホイール・カーブの元の値は変えず、実効の値 (ueEff / curvesEff) を作って使う
   // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
   neutral: null,
   // Grade タブ: 動画を逆グレードしてからグレードする (既定オン)。gnt = ① と違う動画のとき、Grade タブで推定したその動画の逆グレード ({ vid, …neutral と同じ形 })
@@ -98,10 +99,29 @@ function spline(pts) { // 単調 3 次補間 (Fritsch–Carlson)
   };
 }
 const lin2 = p => p.length === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1;
-const curvesId = () => ['m', 'r', 'g', 'b'].every(c => lin2(state.curves[c]));
-function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 点の表にする
-  const cm = spline(state.curves.m), N = 256;
-  return ['r', 'g', 'b'].map(ch => { const cc = spline(state.curves[ch]); return Array.from({ length: N }, (_, i) => +clamp01(cc(clamp01(cm(i / (N - 1))))).toFixed(4)).join(' '); });
+/* グレード全体の強さ (state.amt = k)。画面・LUT・UE に貼る値のすべてが同じ「実効の値」を使う (画面 = UE に貼った結果、を崩さない)。
+ * 掛け算で効く値 (Saturation / Contrast / Gamma / Gain の RGB と W): v^k (既定 1 に対する対数の補間)。Offset: v*k。
+ * Temp: 6500K からの差をミレッド (1e6/K) で k 倍。Tint: *k。範囲の境目 (Shadows max など) は変えない。カーブ: 対角線との差を k 倍。
+ * k = 0 で恒等、k = 1 で元の値そのもの。UE の範囲 (uegrade.js の validate と同じ) を超えたら収め、AMT.clamped を立てる */
+const AMT = { key: '', P: null, clamped: false };
+const amtK = () => { const k = state.amt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 2) : 1; };
+function ueEff() {
+  const k = amtK(), P = state.ue; if (k === 1) { AMT.clamped = false; return P; }
+  const key = k + JSON.stringify(P); if (key === AMT.key) return AMT.P;
+  const o = JSON.parse(JSON.stringify(P)); let cl = false;
+  const lim = (v, lo, hi) => { if (v < lo - 1e-9 || v > hi + 1e-9) { cl = true; return Math.min(hi, Math.max(lo, v)); } return v; };
+  for (const r of UEG.RANGES) for (const w of UEG.ROWS) o[r][w] = P[r][w].map(v => lim(w === 'off' ? v * k : v > 0 ? v ** k : 1 + (v - 1) * k, -8, 8));
+  const m0 = 1e6 / 6500, m = m0 + (1e6 / P.temp - m0) * k; o.temp = lim(m > 0 ? 1e6 / m : 15000, 1500, 15000); o.tint = lim(P.tint * k, -1, 1);
+  AMT.key = key; AMT.P = o; AMT.clamped = cl; return o;
+}
+function curvesEff() {
+  const k = amtK(); if (k === 1) return state.curves;
+  const o = {}; for (const c in state.curves) o[c] = state.curves[c].map(([x, y]) => [x, clamp01(x + (y - x) * k)]); return o;
+}
+const curvesId = () => { const C = curvesEff(); return ['m', 'r', 'g', 'b'].every(c => C[c].every(([x, y]) => Math.abs(x - y) < 1e-9) || lin2(C[c])); };
+function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 点の表にする (強さを掛けた実効のカーブ)
+  const C = curvesEff(), cm = spline(C.m), N = 256;
+  return ['r', 'g', 'b'].map(ch => { const cc = spline(C[ch]); return Array.from({ length: N }, (_, i) => +clamp01(cc(clamp01(cm(i / (N - 1))))).toFixed(4)).join(' '); });
 }
 /* UE のホイールは 3D の変換 (トーンマッパーの逆 → 線形 AP1 → トーンマッパー) で、SVG フィルタには載らない。
  * そこで正確な計算 (UEG.compile) を「カーブ → 行列 → カーブ」に最小二乗で近似して映像に掛ける。LUT の書き出しや参照写真は正確な計算を使う。
@@ -109,16 +129,17 @@ function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 �
 let ueReady = false;
 const GA = { key: '', ch: null, X: null, Y: null, err: 0, left: 0, timer: 0 };
 function gradeApprox() {
-  if (!ueReady || UEG.isIdentity(state.ue)) { GA.key = ''; clearTimeout(GA.timer); gaShow(); return null; }
+  const P = ueReady ? ueEff() : null;
+  if (!ueReady || UEG.isIdentity(P)) { GA.key = ''; clearTimeout(GA.timer); gaShow(); return null; }
   if (!GA.X) { // 近似に使う色: グレーの周りに散らした 700 点 (決め打ちの乱数) とグレーの階段
     const a = []; let s = 7; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
     for (let i = 0; i < 700; i++) { const g = rnd() ** 1.2, k = 0.4 * rnd(); for (let c = 0; c < 3; c++) a.push(clamp01(g + (rnd() - 0.5) * k)); }
     for (let i = 0; i <= 32; i++) a.push(i / 32, i / 32, i / 32);
     GA.X = Float64Array.from(a); GA.Y = new Float64Array(a.length);
   }
-  const key = JSON.stringify(state.ue);
+  const key = JSON.stringify(P);
   if (key !== GA.key) {
-    GA.key = key; const f = UEG.compile(state.ue), x = [0, 0, 0], o = [0, 0, 0];
+    GA.key = key; const f = UEG.compile(P), x = [0, 0, 0], o = [0, 0, 0];
     for (let i = 0; i < GA.X.length; i += 3) { x[0] = GA.X[i]; x[1] = GA.X[i + 1]; x[2] = GA.X[i + 2]; f(x, o); GA.Y[i] = o[0]; GA.Y[i + 1] = o[1]; GA.Y[i + 2] = o[2]; }
     if (!GA.ch) { GA.ch = UEG.chainNew(3); const K = UEG.K; for (let c = 0; c < 3; c++) for (let i = 0; i < K; i++) { GA.ch.L[0].v[c * K + i] = (i / (K - 1)) ** 1.5; GA.ch.L[2].v[c * K + i] = (i / (K - 1)) ** (1 / 1.5); } GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.01); }
     GA.ch.adam = null; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 100, 0.01); GA.left = 5;
@@ -188,7 +209,7 @@ function render() {
   { const cv = $('#pinCv'); if (!cv.hidden) { // De-grade タブの固定した参照画像: 処理後 (ルックを掛けた絵) を、Split なら処理後の側だけ出す
     const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight);
     cv.style.visibility = off ? 'hidden' : ''; cv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H, 1).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : ''; } }
-  pinHints(); splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
+  pinHints(); splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -352,6 +373,8 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
     ctrls[k] = { set: v => { i.value = v; show(); if (typeof BIG !== 'undefined' && BIG.sl[k]) BIG.sl[k](); }, get: () => tgt()[k] };
   }
 }
+const AMTDEF = [['amt', 'GRADE AMOUNT', 0, 2, 0.01]];
+mkSliders($('#amtRow'), AMTDEF); $('#amtRow input').setAttribute('list', 'amtTicks');
 mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
 mkSliders($('#regRange'), REG, () => state.ue, () => UEG.DEF());
 
@@ -588,6 +611,7 @@ $('#wheelsCol').addEventListener('scroll', () => { BIG.drag = false; bigClose();
   const rangesWb = [[REG, () => state.ue, () => UEG.DEF()], [PRIM, () => state.ue, () => UEG.DEF()]];
   for (const id of ['#regRange', '#prim']) bigHover($(id), () => bigSliders('rwb', 'Ranges · White balance', rangesWb, $('#regRange')));
   bigHover(curveCv, () => bigCurve(curveCv));
+  bigHover($('#amtRow'), () => bigSliders('amt', 'Grade amount (0 = none · 1 = as set · 2 = twice)', [[AMTDEF, () => state, () => DEF()]], $('#amtRow')));
 }
 
 /* ---------- state I/O ---------- */
@@ -614,6 +638,7 @@ function applyState(o) {
     else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;
     else if (num(o[k])) d[k] = o[k];
   }
+  d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 2);
   // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
   if (o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
@@ -1081,7 +1106,7 @@ function toastUndo(msg, undo) {
 }
 /* グレードの設定 = ホイール (UE の値。ホワイトバランスと Shadows max / Highlights min・max を含む)・カーブ・レンズ。
  * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
-const GRADE_KEYS = ['ue', 'curves']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
+const GRADE_KEYS = ['ue', 'curves', 'amt']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
 const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
 // 保存物 (Keep・Save した JSON。古い形式は state 丸ごと) からグレードの設定だけを取り出す。無い項目は既定。① の解析結果などは読まない
 const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => s && typeof s === 'object' && q in s).map(q => [q, s[q]])) });
@@ -1090,6 +1115,11 @@ function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }
 // 置き換える前のグレードとルックの選択を覚えて、Undo の toast を出す
 let lookIdx = 0; // ルックの選択欄で最後に選ばれていた項目 (change の時点では選択はもう新しい方なので、別に覚える)
 function gradeUndoable(msg) { const g = gradeOf(state), li = lookIdx; return () => toastUndo(msg, () => { setGrade(g); $('#look').selectedIndex = lookIdx = li; }); }
+function amtUI() {
+  const k = amtK(), chg = Math.abs(k - 1) > 1e-9; ueEff(); $('#amtRow').classList.toggle('chg', chg);
+  const n = $('#grLutNote'); if (n) n.textContent = chg ? `wheels + curves × amount ${k.toFixed(2)} (no de-grade)` : 'wheels + curves only (no de-grade)';
+  const u = $('#ueAmt'); if (u) { u.hidden = !chg; u.textContent = chg ? `Grade amount ${k.toFixed(2)} applied: these are the scaled values (the wheels show the values as set).${AMT.clamped ? ' Some values reached the Unreal Engine limit and were clamped.' : ''}` : ''; }
+}
 function resetUI() {
   const b = $('#reset'), d = gradeIsDef(); if (b.disabled === d) return;
   b.disabled = d; b.title = d ? 'The grade is already at default' : 'Reset the grade (wheels, white balance, curves) to default — asks first';
@@ -1158,7 +1188,7 @@ $('#import').addEventListener('click', () => $('#file').click());
 /* ---------- LUT export (Unreal Engine: 256x16, 16-bit PNG) ---------- */
 // SVG フィルタと同じ色処理を CPU で評価する。空間系 (ブルーム/シャープ/グレイン/色収差/ビネット) は LUT では表現できないので含めない
 function gradeColorFn() { // UE のホイール (正確な計算) → カーブ
-  const g = ueReady ? UEG.compile(state.ue) : (x, o) => { o[0] = x[0]; o[1] = x[1]; o[2] = x[2]; return o; };
+  const g = ueReady ? UEG.compile(ueEff()) : (x, o) => { o[0] = x[0]; o[1] = x[1]; o[2] = x[2]; return o; };
   if (curvesId()) return c => g(c, [0, 0, 0]);
   const t = curveLUTs().map(s => s.split(' ').map(Number)), lk = (a, x) => { const f = clamp01(x) * (a.length - 1), i = Math.min(Math.floor(f), a.length - 2); return a[i] + (a[i + 1] - a[i]) * (f - i); };
   return c => { const o = g(c, [0, 0, 0]); return [lk(t[0], o[0]), lk(t[1], o[1]), lk(t[2], o[2])]; };
@@ -1188,7 +1218,7 @@ for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).
 });
 /* ---------- UE に貼る値 ---------- */
 function ueFill() {
-  const f = $('#ueFmt').value, P = state.ue, T = $('#ueText');
+  const f = $('#ueFmt').value, P = ueEff(), T = $('#ueText'); // 強さを掛けた実効の値 (画面・LUT と同じ)
   T.value = f === 'py' ? UEG.pyText(P) : f === 'pyreset' ? UEG.pyResetText() : f.startsWith('d:') ? UEG.detailsText(P, f.slice(2)) : f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
   T.classList.toggle('wrap', f === 'py' || f === 'pyreset' || f === 'settings'); // 1 行の書式は折り返して全部見せる
   const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -1746,7 +1776,7 @@ async function dgToGrade() {
     if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
     for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
     const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
-    state.ue = r.P; nt.on = true; state.dgFirst = true; TT.sent = ttGrade(); syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    state.ue = r.P; state.amt = 1; nt.on = true; state.dgFirst = true; TT.sent = ttGrade(); syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
     toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
@@ -1927,7 +1957,7 @@ async function refsAddFiles(files) { // 自分の画像を足す (選んだ・�
   }
   if (n) toast(n + ' image' + (n > 1 ? 's' : '') + ' added to the references (stored in this browser)');
 }
-const gradeNeutral = () => !ueReady || (UEG.isIdentity(state.ue) && curvesId());
+const gradeNeutral = () => !ueReady || (UEG.isIdentity(ueEff()) && curvesId());
 // 参照写真に掛ける LUT。De-grade タブ: 取り出したルック (素 → 元の見た目)。Grade タブ: 今のグレード (ホイール + カーブ)。どちらも素の写真に掛けて見る
 function refsLut() {
   if (REFS.raw) return null;
@@ -1949,7 +1979,7 @@ function linkTab(p) { const t = p.get('tab'); return t === 'grade' || t === 'dg'
 const GS = { key: '' };
 function gradeSide() {
   if (curTab() !== 'grade') return;
-  const key = JSON.stringify([state.ue, state.curves, ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
+  const key = JSON.stringify([state.ue, state.curves, state.amt, ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
   lutDraw($('#lutGrade'), gradeNeutral() ? null : gradeColorFn()); refsDraw();
 }
 /* タブのボタンの右端の色の丸: そのタブが持つグレーディングの色。① = 取り出したルック (#lutLook と同じ)、② = 今のグレード (#lutGrade と同じ)。
@@ -1958,7 +1988,7 @@ function gradeSide() {
  * 今いるタブは今までどおりオレンジの塗りで示す。sent = Send したときのグレード (比べて title に「Send から変えたか」を出す。保存はしない) */
 // grad: 同じ作りのグラデーション (CSS)。orig = 無彩色、look = ① のルック、dg = 今の映像に掛けている逆グレードの変換 (#lutInv と同じ向き)、grade = 今のグレード。
 // 流れの図 (SOURCE) と Split のラベルの丸もこれを使う
-const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves]), ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
+const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt]), ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
 function swGrad(fn) { // グレーの暗 → 明をその変換に通した色かぶり (LUT の図と同じ lutCast、2.5 倍) を、明るめのグレーに足した横のグラデーション
   const f = fn || (c => c), stops = [];
   for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }

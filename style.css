@@ -344,3 +344,9 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #playHint { position: absolute; left: 0; right: 0; z-index: 3; text-align: center; font-size: 11px; color: #ffffff6a; pointer-events: none; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; }
 #playHint.over { color: #ffffffa0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 #playHint[hidden] { display: none; }
+
+/* グレード全体の強さ: SOURCE と LUT の間の 1 行。目盛り (0 / 1 / 2) は datalist */
+#amtRow { grid-template-columns: auto 1fr 40px; margin: 6px 0 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #ffffff08; }
+#amtRow label { color: #fff; font-size: 11px; letter-spacing: .04em; }
+#amtRow.chg { border-color: var(--acc); } #amtRow.chg output { color: var(--acc); }
+#ueAmt { color: var(--acc); }

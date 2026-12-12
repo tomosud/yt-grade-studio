@@ -11,6 +11,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | --- | --- |
 | カラーホイール | Unreal Engine の Post Process Color Grading と同じ値・同じ式。Global / Shadows / Midtones / Highlights × Saturation / Contrast / Gamma / Gain / Offset (各 R G B W)、Shadows max / Highlights min / max |
 | ホワイトバランス | UE の Temp / Tint (色温度からの色順応) |
+| グレードの強さ | Grade タブの SOURCE のすぐ下の **GRADE AMOUNT** (0〜2、既定 1.00、ダブルクリックで 1.00、マウスを載せると拡大)。0 = グレードなし、1 = 設定どおり、2 = 効きを倍。ホイール・カーブの値は書き換えず、強さを掛けた「実効の値」を作り、画面・LUT・UE values のすべてがそれを使う (画面 = UE に貼った結果のまま)。式: Saturation / Contrast / Gamma / Gain は v^k、Offset は v×k、Temp は 6500K からの差をミレッドで k 倍、Tint は ×k、範囲の境目 (Shadows max など) は変えない、カーブは対角線との差を k 倍。UE の範囲を超えた値は収める (UE values のダイアログに一言出る)。逆グレードの強さは変えない。Reset・Keep・Save / Open・共有 URL に入る (古いデータは 1.00)。De-grade の Send the look は 1.00 に戻す |
 | UE へのコピー | ホイールの値を UE に貼れるテキストで取り出す (**UE values**: Post Process Volume ごと / Settings 構造体 / プロパティの一覧) |
 | カーブ | Y / R / G / B のスプライン カーブ (マウスを載せると拡大して調整できる) |
 | ルック | ティール & オレンジ、シネマティック、ブリーチバイパス、ノワール ほか。選ぶとグレードの設定 (ホイール・ホワイトバランス・カーブ) だけを置き換える (逆グレードは残る)。前のグレードは数秒出る **Undo** で戻せる |
