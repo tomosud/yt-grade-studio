@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121824">
+<link rel="stylesheet" href="style.css?v=202612121834">
 </head>
 <body class="tab-dg">
 <header>
@@ -138,7 +138,8 @@
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <video id="lv" hidden playsinline preload="auto"></video>
-      <img id="pinRef" alt="" hidden title="Double-click (or Esc): back to the video">
+      <img id="pinRef" alt="" hidden title="Double-click (or Esc, or a click outside the image): back to the video">
+      <canvas id="pinCv" hidden></canvas>
       <div id="gradeOvA" class="ov"></div><div id="gradeOv" class="ov"></div>
       <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA"></span><span id="swB"></span></div>
       <div id="samp" hidden><div id="sampBox" title="Sample area: only these pixels are used to estimate the de-grade. Drag inside to move, drag a handle to resize, double-click: whole frame"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><span class="sbtn"><button id="sampReset" title="Back to the whole frame">Reset</button><button id="sampDone" title="Stop editing (Esc)">Done</button></span></div></div>
@@ -231,8 +232,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121824"></script>
-<script src="uegrade.js?v=202612121824"></script>
-<script src="app.js?v=202612121824"></script>
+<script src="colorlab.js?v=202612121834"></script>
+<script src="uegrade.js?v=202612121834"></script>
+<script src="app.js?v=202612121834"></script>
 </body>
 </html>

@@ -283,8 +283,11 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #idbNote[hidden] { display: none; }
 #idbNote span { flex: 1; }
 /* Grade: 動画の場所に固定した参照写真 (動画と同じフィルタが上の #gradeOv で掛かる) */
-#pinRef { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; cursor: zoom-out; }
-#pinRef[hidden] { display: none; }
+#pinRef { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#pinRef[hidden], #pinCv[hidden] { display: none; }
+#pinCv { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; } /* De-grade タブ: 固定した参照画像に取り出したルックを掛けた絵 (Split の処理後の側) */
+#viewer:has(#stage.pinned) { cursor: zoom-out; } /* 固定中: 絵の外の余白のクリックで動画に戻る */
+#stage.pinned #pinRef { cursor: default; }
 #stage.pinned #empty { visibility: hidden; }
 #pinCap { display: none; position: absolute; right: 8px; bottom: 8px; z-index: 1; pointer-events: none; padding: 3px 8px; border-radius: 4px; font-size: 11px; color: #ddd; background: #000a; }
 #stage.pinned #pinCap { display: block; }

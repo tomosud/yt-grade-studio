@@ -205,6 +205,9 @@ function render() {
     gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
   } else { for (const e of ytEls) e.style.filter = ref; lv.style.filter = $('#pinRef').style.filter = ref; }
   filters[flip ^ 1].innerHTML = '';
+  { const cv = $('#pinCv'); if (!cv.hidden) { // De-grade タブの固定した参照画像: 処理後 (ルックを掛けた絵) を、Split なら処理後の側だけ出す
+    const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight);
+    cv.style.visibility = off ? 'hidden' : ''; cv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H, 1).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : ''; } }
   splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
@@ -260,6 +263,7 @@ function splitDraw(on) {
 // { t: 文字, d: 添える色の丸 (TT.grad のキー), pick: 元の側をクリックで Original / De-graded に切り替えられる }
 function splitLabels() {
   const O = { t: 'Original', d: ['orig'] };
+  if (curTab() === 'dg' && PIN.it) return [{ t: 'Pinned image', d: ['orig'] }, neutralEff(state.neutral) ? { t: 'With the extracted look', d: ['look'] } : { t: 'Unchanged (no look yet)', d: ['orig'] }];
   if (curTab() === 'dg') return [O, neutralParams() ? { t: 'De-graded', d: ['dg'] } : { t: 'Unchanged (de-grade not applied)', d: ['orig'] }];
   const dgd = !!vidNeutral(), gr = !gradeNeutral() || lensOn(); // 固定した参照画像には逆グレードもレンズも掛けない
   if (dgd && splitA === 'dg') return [{ t: 'De-graded', d: ['dg'], pick: true }, gr ? { t: 'Graded', d: ['dg', 'grade'] } : { t: 'Unchanged', d: ['dg'] }]; // 比較元 = グレードが始まる絵: 違いはグレードだけ
@@ -313,7 +317,7 @@ function sampSet(r) {
 }
 function sampDraw() {
   const dg = curTab() === 'dg', r = sampGet(), full = sampFull(r); if (!dg || !video) SAMP.edit = false;
-  const el = $('#samp'); el.hidden = !(dg && video && !rawView && (SAMP.edit || !full)); // 読み取りの間 (rawView) は隠す: 枠や暗い覆いをフレームに写さない
+  const el = $('#samp'); el.hidden = !(dg && video && !rawView && !PIN.it && (SAMP.edit || !full)); // 読み取りの間 (rawView) は隠す: 枠や暗い覆いをフレームに写さない
   el.classList.toggle('edit', SAMP.edit); el.classList.toggle('full', full);
   const b = $('#sampBox'); b.style.left = r[0] * 100 + '%'; b.style.top = r[1] * 100 + '%'; b.style.width = r[2] * 100 + '%'; b.style.height = r[3] * 100 + '%';
   const e = $('#sampEdit'); e.textContent = SAMP.edit ? 'Done' : 'Sample area…'; e.classList.toggle('primary', SAMP.edit); e.disabled = !video;
@@ -1079,11 +1083,12 @@ const canRead = () => !!capStream || isLocal(); // 動画のコマを読める
 const LOCK_DG = ['#dgAutoBar', '#dgAnalyze', '#dgAdd', '#sampEdit', '#sampFull'];
 let lockKey = '';
 function lockUI() {
-  const lk = capLock(), sup = capSupported(), key = [lk, sup].join('|'); if (key === lockKey) return; lockKey = key;
+  const lk = capLock(), sup = capSupported(), pin = !!PIN.it, key = [lk, sup, pin].join('|'); if (key === lockKey) return; lockKey = key;
   document.body.classList.toggle('caplock', lk);
   const els = [...LOCK_DG.map(s => $(s))];
   for (const c of $('#wheelsCol').children) { if (c.classList.contains('lockNote')) continue; if (c.querySelector && c.querySelector('#grLutUE') || (c.nextElementSibling && c.nextElementSibling.querySelector && c.nextElementSibling.querySelector('#grLutUE'))) break; if (!c.classList.contains('phead') || c !== $('#wheelsCol').firstElementChild) els.push(c); }
   for (const e of els) if (e) { e.inert = lk; e.classList.toggle('vlock', lk); }
+  for (const s of LOCK_DG) { const e = $(s); if (e && pin && !lk) { e.inert = true; e.classList.add('vlock'); e.title = e.title.replace(/ \(off while a reference image is pinned\)$/, '') + ' (off while a reference image is pinned)'; } else if (e) e.title = e.title.replace(/ \(off while a reference image is pinned\)$/, ''); } // 固定した参照画像は ① の解析の入力にしない
   const msg = sup ? 'Tab capture is off: the video is shown as it is and these tools are off (without it the video cannot be read, so the picture would not match the values). Allow it to continue with the same values.'
     : 'This browser cannot share a tab (use Chrome or Edge on a computer), so the tools are off on the video. Reference images (click one in REFERENCES) and still images (Image…) still work.';
   for (const n of document.querySelectorAll('.lockNote')) { n.hidden = !lk; n.querySelector('span').textContent = msg; n.querySelector('button').hidden = !sup; }
@@ -1385,6 +1390,7 @@ async function grRun() {
 }
 async function dgRun(add) {
   if (DG.busy) return;
+  if (PIN.it) return toast('A reference image is pinned: the analysis reads the video only. Back to the video first (click outside the image, or Esc).');
   if (!video) return toast('Load a video first');
   DG.busy = true; $('#dgStatus').textContent = 'Grabbing the frame…';
   try {
@@ -1513,7 +1519,7 @@ setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
   // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: De-grade first がオンなら、一時停止したフレームで推定し直す (同じきっかけ)
-  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0) || !vidFits()) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
+  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0) || !vidFits() || PIN.it) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
   const t = P().getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   const key = video.id + '@' + t, tk = dg ? 'dg' : 'grade';
@@ -1581,17 +1587,48 @@ const REFS = { items: null, raw: false, timer: 0, hover: null };
 /* Grade タブ: 参照写真をクリックすると、動画の場所にその写真を固定して表示する。動画と同じ SVG フィルタ (ホイール・カーブ・エフェクト) が掛かる
  * 別の写真をクリック = 切り替え、固定した写真か同じサムネイルをダブルクリック / Esc = 動画に戻る。De-grade タブへ移ると外す */
 function pinRef(it) {
-  if (it && curTab() !== 'grade') it = null;
   if (PIN.it === it) return;
   if (PIN.it) PIN.it.el.classList.remove('pinned');
   PIN.it = it; const im = $('#pinRef');
   stage.classList.toggle('pinned', !!it);
   if (it) {
     it.el.classList.add('pinned'); im.src = it.full || it.im.src; im.hidden = false;
-    $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + ' — double-click or Esc: back to video';
+    pinCapSet();
     if (pOK() && P().getPlayerState() === 1) P().pauseVideo();
   } else { im.hidden = true; im.removeAttribute('src'); }
-  update();
+  pinPaint(); update();
+}
+function pinCapSet() {
+  const it = PIN.it; if (!it) return;
+  const nolook = curTab() === 'dg' && !neutralEff(state.neutral);
+  $('#pinCap').textContent = (it.el.title || '').replace(/^refs\//, '').replace(/\?.*$/, '') + (nolook ? ' — no look extracted yet: plain image' : '') + ' — click outside · its thumbnail · double-click · Esc: back to video';
+}
+/* De-grade タブ: 固定した参照画像に取り出したルックを掛けた絵 (一覧のサムネイルと同じ処理) を、元の解像度で #pinCv に描く。
+ * Grade タブは SVG フィルタ (今のグレード) を #pinRef に掛けるので使わない。ルックが無ければ素の画像だけ */
+function pinPaint(L) {
+  const cv = $('#pinCv'), it = PIN.it;
+  if (!it || curTab() !== 'dg') { cv.hidden = true; return; }
+  if (L === undefined) L = refsLut();
+  pinCapSet(); if (!L) { cv.hidden = true; return; }
+  const fi = refsFull(it); if (!(fi.complete && fi.naturalWidth)) { fi.addEventListener('load', () => { if (PIN.it === it) pinPaint(); }, { once: true }); }
+  const w = Math.min(fi.naturalWidth || 1, 1600), h = Math.max(1, Math.round(w * fi.naturalHeight / fi.naturalWidth)); cv.width = w; cv.height = h;
+  const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(fi, 0, 0, w, h);
+  x.putImageData(refsLutApply(x.getImageData(0, 0, w, h), L), 0, 0); cv.hidden = false;
+}
+// 固定中、絵 (固定した画像) の外の余白 (動画の列の黒い帯・画像の上下左右の余り) を押して離したら動画に戻る。
+// 余白で押して余白で離したときだけ (Split のノブ・線などのドラッグの終わりが余白に落ちても戻らない)。絵の上のクリックは何もしない
+{
+  const viewer = $('#viewer'); let down = false;
+  const margin = e => {
+    if (!PIN.it) return false; const t = e.target, im = $('#pinRef');
+    if (t === viewer) return true;
+    if (t !== im && t !== stage) return false;
+    const r = im.getBoundingClientRect(), k = Math.min(r.width / (im.naturalWidth || 1), r.height / (im.naturalHeight || 1)), w = (im.naturalWidth || 1) * k, h = (im.naturalHeight || 1) * k;
+    const x0 = r.left + (r.width - w) / 2, y0 = r.top + (r.height - h) / 2;
+    return e.clientX < x0 || e.clientX > x0 + w || e.clientY < y0 || e.clientY > y0 + h;
+  };
+  viewer.addEventListener('pointerdown', e => { down = e.button === 0 && margin(e); }, true);
+  viewer.addEventListener('click', e => { const d = down; down = false; if (d && margin(e)) pinRef(null); });
 }
 $('#pinRef').addEventListener('dblclick', () => pinRef(null));
 addEventListener('keydown', e => { if (e.key === 'Escape' && PIN.it) pinRef(null); });
@@ -1615,8 +1652,8 @@ function refsAdd(src, name, id, first, box, full) {
     // 押している間だけ、拡大表示を無加工 (LUT なし) にする
     el.addEventListener('pointerdown', e => { if (e.target.tagName === 'BUTTON') return; REFS.downAt = performance.now(); if (REFS.hover !== it) refsZoom(it); REFS.hoverRaw = true; refsZoomPaint(); });
     // Grade タブ: 短いクリックで動画の場所に固定 (長押しは今までどおり「元の写真を見る」)。同じサムネイルのダブルクリックで動画に戻る
-    el.addEventListener('click', e => { if (e.target.tagName === 'BUTTON' || curTab() !== 'grade' || performance.now() - (REFS.downAt || 0) > 350) return; pinRef(it); REFS.noZoom = it; refsZoom(null); }); // 固定した写真の上に拡大表示を重ねない (マウスが離れるまで)
-    el.addEventListener('dblclick', e => { if (e.target.tagName === 'BUTTON' || curTab() !== 'grade') return; if (PIN.it === it) pinRef(null); });
+    // 両方のタブ: 短いクリックで動画の場所に固定、固定中のサムネイルをもう一度クリックで動画に戻る (長押しは今までどおり「元の写真を見る」)
+    el.addEventListener('click', e => { if (e.target.tagName === 'BUTTON' || performance.now() - (REFS.downAt || 0) > 350) return; pinRef(PIN.it === it ? null : it); REFS.noZoom = it; refsZoom(null); }); // 固定した写真の上に拡大表示を重ねない (マウスが離れるまで)
     for (const ev of ['pointerup', 'pointercancel']) el.addEventListener(ev, () => { if (REFS.hoverRaw) { REFS.hoverRaw = false; refsZoomPaint(); } });
     el.addEventListener('pointerenter', () => refsZoom(it)); el.addEventListener('pointerleave', () => { REFS.noZoom = null; refsZoom(null); });
     REFS.items.push(it);
@@ -1686,7 +1723,7 @@ function refsLut() {
 function refsPaint(it, L = refsLut()) { it.x.putImageData(L ? refsLutApply(it.src, L) : it.src, 0, 0); }
 function refsDraw() { // スライダーを動かしている間は間引く
   if (!REFS.items) return;
-  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); refsZoomPaint(L); }, curTab() === 'grade' ? 140 : 60);
+  clearTimeout(REFS.timer); REFS.timer = setTimeout(() => { const L = refsLut(); for (const it of REFS.items) refsPaint(it, L); refsZoomPaint(L); pinPaint(L); }, curTab() === 'grade' ? 140 : 60);
 }
 { const b = $('#refCmp'), set = v => { if (REFS.raw !== v) { REFS.raw = v; b.classList.toggle('on', v); refsDraw(); } };
   b.addEventListener('pointerdown', () => set(true)); for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => set(false)); }
@@ -1732,7 +1769,7 @@ function tabUI() {
   const t = curTab(), nt = state.neutral, has = !!(nt && nt.p);
   const ot = tabVid[t === 'dg' ? 'grade' : 'dg'], diff = !!(ot && video && ot.id !== video.id);
   $('#vidFor').textContent = (t === 'dg' ? 'Video for ① De-grade' : 'Video for ② Grade') + (diff ? ` (${t === 'dg' ? 'Grade' : 'De-grade'} has another)` : ' (same in both tabs)') + ':';
-  $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · hover: enlarge · hold click: original';
+  $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · click: pin on the video (again: back) · hover: enlarge · hold click: original';
   if (t === 'grade') grUI();
   sampDraw();
 }
@@ -1808,7 +1845,7 @@ function setTab(t) {
   const dg = t === 'dg', old = curTab();
   if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = vref(video, at); } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
   document.body.classList.toggle('tab-dg', dg);
-  if (dg) { pinRef(null); wbClose(); }
+  if (old !== t) pinRef(null); if (dg) wbClose(); // 固定した参照画像はタブを替えると外す (両方のタブ)
   DGA.ui = ''; GRS.err = ''; DGA.hold = performance.now() + 1500; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
   for (const b of $('#tabs').querySelectorAll('button')) b.classList.toggle('on', b.dataset.tab === t);
   const tv = tabVid[t]; if (tv && (!video || tv.id !== video.id)) loadVideo(tv, true); // このタブ用の動画が別にあれば切り替える
