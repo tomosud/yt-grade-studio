@@ -643,7 +643,7 @@ function saveSession(now) {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: t ?? video.start ?? 0 } : tabVid[curTab()] },
       state, split, splitPos, splitY, splitAng, splitA, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
-      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
   if (now === true) write(); else sessTimer = setTimeout(write, 400);
@@ -1077,8 +1077,7 @@ function renderKeeps() {
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
-    for (const [act, txt, tip] of [['video', '\u25B6', 'Also load the video saved with this keep'], ['rename', '\u270E', 'Rename'], ['del', '\u00D7', 'Delete']]) {
-      if (act === 'video' && !k.video) continue;
+    for (const [act, txt, tip] of [['rename', '\u270E', 'Rename'], ['del', '\u00D7', 'Delete']]) {
       const b = document.createElement('button'); b.dataset.act = act; b.textContent = txt; b.title = tip; acts.append(b);
     }
     d.append(acts); return d;
@@ -1090,7 +1089,7 @@ async function addKeep() {
   try {
     const rec = {
       name: '', created: Date.now(), grade: gradeOf(state), // グレードの設定だけ (① の解析結果・逆グレード・オン/オフは入れない: ② → ① へ逆流させない)
-      video: video ? { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) } : null, thumb: await makeThumb(),
+      thumb: await makeThumb(), // 動画の情報は持たない (Keep はグレードの設定だけ)
     };
     rec.id = await idb.keeps.put(rec); rec.name = 'Keep ' + rec.id; await idb.keeps.put(rec);
     keeps.unshift(rec); activeKeep = rec.id; renderKeeps(); keepBar.scrollLeft = 0; toast(`Saved "${rec.name}"`);
@@ -1114,8 +1113,7 @@ keepBar.addEventListener('click', async e => {
       // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
       const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)), undo = gradeUndoable(`"${k.name}" applied.`);
       setGrade(keepGrade(k)); $('#look').selectedIndex = lookIdx = 0; activeKeep = k.id; if (changed) undo();
-      // Keep に紐づく動画へ切り替える (URL 欄とアドレスバーにも反映)。同じ動画を再生中なら読み込み直さない
-      if (k.video && (act === 'video' || ($('#keepVideo').checked && (!video || video.id !== k.video.id)))) loadVideo({ id: k.video.id, start: k.video.start || 0 });
+      // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
       for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
     }
   } catch (err) { console.error(err); toast('Keep operation failed'); }
@@ -1665,7 +1663,6 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
   if (s) {
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
-    if (typeof s.keepVideo === 'boolean') $('#keepVideo').checked = s.keepVideo;
     if (typeof s.autoAn === 'boolean') $('#dgAuto').checked = s.autoAn;
     dgAutoUI();
   }
@@ -1696,5 +1693,4 @@ addEventListener('hashchange', () => loadHash());
 setInterval(saveSession, 5000); // 再生位置を定期保存
 addEventListener('pagehide', () => saveSession(true));
 $('#fps').addEventListener('change', () => saveSession());
-$('#keepVideo').addEventListener('change', () => saveSession());
 $('#scopeMode').addEventListener('change', () => saveSession());
