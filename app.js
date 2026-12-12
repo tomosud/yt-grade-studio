@@ -79,8 +79,9 @@ let flip = 0;
 const gradeOv = $('#gradeOv'), gradeOvA = $('#gradeOvA'), filtersA = [$('#gradeA0'), $('#gradeA1')];
 // 今の映像に掛けている逆グレード: De-grade タブは ① の結果 (Apply to the video がオンのとき)、Grade タブは grNeutral。固定した参照写真には掛けない
 const vidNeutral = () => PIN.it ? null : curTab() === 'grade' ? grNeutral() : neutralParams();
-// Split の元の側: 'orig' = 元の映像、'dg' = 逆グレードしただけの絵 (Grade タブで逆グレードが掛かっているときだけ選べる。保存はしない)
-let splitA = 'orig';
+// Split の比較元 (元の側): 'dg' = 逆グレードしただけの絵 (グレードが始まる絵。既定)、'orig' = 元の映像。
+// Grade タブで逆グレードが掛かっているときだけ効く。掛かっていない (オフ・推定待ち・固定した参照写真・De-grade タブ) ときは Original。選んだ方はセッションに保存
+let splitA = 'dg';
 const splitADg = () => splitA === 'dg' && curTab() === 'grade' && !!vidNeutral();
 const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
 
@@ -204,7 +205,7 @@ function render() {
     gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  splitDraw(split && !off); sampDraw(); tabTint(); resetUI();
+  splitDraw(split && !off); sampDraw(); tabTint(); resetUI(); flowDraw();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -261,14 +262,15 @@ function splitLabels() {
   const O = { t: 'Original', d: ['orig'] };
   if (curTab() === 'dg') return [O, neutralParams() ? { t: 'De-graded', d: ['dg'] } : { t: 'Unchanged (de-grade not applied)', d: ['orig'] }];
   const dgd = !!vidNeutral(), gr = !gradeNeutral() || lensOn(); // 固定した参照画像には逆グレードもレンズも掛けない
-  const a = dgd && splitA === 'dg' ? { t: 'De-graded', d: ['dg'], pick: true } : { ...O, pick: dgd };
-  return [a, dgd && gr ? { t: 'De-graded + graded', d: ['dg', 'grade'] } : dgd ? { t: 'De-graded', d: ['dg'] } : gr ? { t: 'Graded', d: ['grade'] } : { t: 'Unchanged', d: ['orig'] }];
+  if (dgd && splitA === 'dg') return [{ t: 'De-graded', d: ['dg'], pick: true }, gr ? { t: 'Graded', d: ['dg', 'grade'] } : { t: 'Unchanged', d: ['dg'] }]; // 比較元 = グレードが始まる絵: 違いはグレードだけ
+  return [{ ...O, pick: dgd }, dgd && gr ? { t: 'De-graded + graded', d: ['dg', 'grade'] } : dgd ? { t: 'De-graded', d: ['dg'] } : gr ? { t: 'Graded', d: ['grade'] } : { t: 'Unchanged', d: ['orig'] }];
 }
 const lensOn = () => !PIN.it && (state.bloom > 0 || Math.abs(state.sharpen || 0) > 1e-3); // Grade タブでレンズが掛かっている
 $('#swA').addEventListener('pointerdown', e => { // 元の側のラベル: Original ⇔ De-graded (グレード前の中立の絵)
   if (e.button !== 0 || !e.currentTarget.classList.contains('pick')) return; e.preventDefault(); e.stopPropagation();
-  splitA = splitA === 'dg' ? 'orig' : 'dg'; swLoud(1500); update();
+  setSplitA(splitA === 'dg' ? 'orig' : 'dg');
 });
+function setSplitA(v) { if (splitA === v) return; splitA = v; swLoud(1500); flowDraw(); update(); saveSession(); }
 // ラベルは普段は控えめ。Split をオンにした直後・ドラッグ中はしばらくはっきり出す (線やノブに乗せたときは CSS の :hover)
 let swLoudT = 0;
 function swLoud(ms) { $('#swipe').classList.add('loud'); clearTimeout(swLoudT); if (ms) swLoudT = setTimeout(() => $('#swipe').classList.remove('loud'), ms); }
@@ -640,7 +642,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: t ?? video.start ?? 0 } : tabVid[curTab()] },
-      state, split, splitPos, splitY, splitAng, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
+      state, split, splitPos, splitY, splitAng, splitA, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
@@ -1564,16 +1566,23 @@ function tabUI() {
  * De-grade のチップを押すと、Turn off / Turn on と同じ切り替え */
 function flowDraw() {
   const el = $('#grFlow'); if (!el) return;
-  const on = state.dgFirst && !PIN.it, has = !!vidNeutral(), G = { orig: '#777', grade: '#777', ...TT.grad };
-  const chip = (cls, dot, name, tip) => `<span class="chip ${cls}" title="${tip}">${dot ? `<i class="ldot" style="background:${dot}"></i>` : ''}${name}</span>`;
-  const parts = [chip('', G.orig, PIN.it ? 'Pinned image' : 'Original', PIN.it ? 'The pinned reference image (neutral material)' : 'The video as it is')];
-  if (on) parts.push(chip('dg' + (has ? '' : ' waiting'), has ? G.dg : '', has ? 'De-grade' : 'De-grade (waiting)', (has ? 'De-grade: removes the look of the video (same color as the de-grade LUT). ' : 'De-grade: no estimate yet — the video is shown as it is until it is estimated. ') + 'Click: turn off'));
+  const on = state.dgFirst && !PIN.it, has = !!vidNeutral(), G = { orig: '#777', grade: '#777', ...TT.grad }, aDg = splitADg();
+  const chip = (cls, dot, name, tip, mark) => `<span class="chip ${cls}${mark ? ' cmp' : ''}" title="${tip}">${dot ? `<i class="ldot" style="background:${dot}"></i>` : ''}${name}${mark ? '<em>Split</em>' : ''}</span>`;
+  const pickTip = has ? ' Click: compare the grade against this picture in Split.' : '';
+  const parts = [chip('orig' + (has ? ' sel' : ''), G.orig, PIN.it ? 'Pinned image' : 'Original', (PIN.it ? 'The pinned reference image (neutral material).' : 'The video as it is.') + pickTip, split && !aDg)];
+  if (on) parts.push(chip(has ? 'dg sel' : 'dg waiting', has ? G.dg : '', has ? 'De-grade' : 'De-grade (waiting)', has ? 'De-grade: removes the look of the video (same color as the de-grade LUT). The grade starts from this picture.' + pickTip + ' Turn off: the button above.' : 'De-grade: no estimate yet — the video is shown as it is until it is estimated.', split && aDg));
   else if (!PIN.it && video) parts.push(chip('dg off', '', 'De-grade off', 'De-grade first is off. Click: turn on'));
   if (lensOn()) parts.push(chip('lens', '', 'Lens', 'Sharpen / soften and bloom (LENS)'));
   parts.push(chip('', G.grade, 'Grade', 'The wheels, white balance and curves (the color in the ② Grade tab)'));
   const h = parts.join('<b>→</b>'); if (el.innerHTML !== h) el.innerHTML = h;
 }
-$('#grFlow').addEventListener('click', e => { if (e.target.closest('.chip.dg')) $('#grAutoBtn').click(); });
+$('#grFlow').addEventListener('click', e => { // Original / De-grade のチップ: Split の比較元を選ぶ (Split がオフならオンにする)。De-grade off のチップ: オンに戻す
+  const c = e.target.closest('.chip'); if (!c) return;
+  if (c.classList.contains('off')) return $('#grAutoBtn').click();
+  if (!c.classList.contains('sel')) return;
+  if (!split) { split = true; $('#split').checked = true; swLoud(2500); }
+  setSplitA(c.classList.contains('dg') ? 'dg' : 'orig'); flowDraw(); update();
+});
 function grUI() {
   const src = grSource(), on = state.dgFirst, cap = !!capStream, g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
   const auto = on && !!video && !PIN.it && src !== 'dg'; // 一時停止のたびに推定し直す状態
@@ -1658,6 +1667,7 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     if (Number.isFinite(s.splitPos)) { splitPos = clamp01(s.splitPos); $('#splitPos').value = splitPos; }
     if (Number.isFinite(s.splitY)) splitY = clamp01(s.splitY);
     if (Number.isFinite(s.splitAng)) splitAng = clamp(s.splitAng, -180, 180);
+    if (s.splitA === 'orig' || s.splitA === 'dg') splitA = s.splitA;
     setBig(!!s.big);
     for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0) }; }
     if (tabVid[curTab()]) loadVideo(tabVid[curTab()]);

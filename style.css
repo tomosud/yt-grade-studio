@@ -236,7 +236,9 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #grFlow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 2px; }
 #grFlow > b { color: var(--dim); font-weight: 400; }
 #grFlow .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 4px; border: 1px solid #4a4e57; border-radius: 11px; font-size: 11px; line-height: 16px; background: #0004; white-space: nowrap; }
-#grFlow .chip.dg { cursor: pointer; border-color: #4caf72; } #grFlow .chip.dg:hover { background: #4caf7222; }
+#grFlow .chip.dg { border-color: #4caf72; } #grFlow .chip.sel, #grFlow .chip.off { cursor: pointer; } #grFlow .chip.sel:hover { background: #ffffff14; }
+#grFlow .chip.cmp { box-shadow: 0 0 0 1px #fff inset; } /* Split の比較元 */
+#grFlow .chip em { font-style: normal; font-size: 9px; line-height: 12px; padding: 0 4px; margin-left: 2px; border-radius: 6px; background: #fff; color: #111; }
 #grFlow .chip.waiting { border-style: dashed; border-color: var(--acc); color: var(--acc); opacity: .8; }
 #grFlow .chip.off { border-style: dashed; color: var(--dim); text-decoration: line-through; }
 #grFlow .chip.lens { color: var(--dim); padding-left: 7px; }
