@@ -887,7 +887,7 @@ const localId = () => fileId(LOCAL);
 const recId = r => r ? fileId(r) : '';
 function lfPrune() { // どのタブからも指されていないファイルを手放す
   const used = new Set(['dg', 'grade'].map(k => tabVid[k] && tabVid[k].local ? tabVid[k].id : null));
-  for (const [id, f] of LFILES) if (!used.has(id)) { if (f.url !== LOCAL.url) URL.revokeObjectURL(f.url); LFILES.delete(id); }
+  for (const [id, f] of LFILES) if (!used.has(id)) { if (f.stream) f.stream.getTracks().forEach(t => t.stop()); else if (f.url !== LOCAL.url) URL.revokeObjectURL(f.url); LFILES.delete(id); }
   for (const id in LOCAL.recs) if (!used.has(id) && id !== recId(LOCAL.rec)) delete LOCAL.recs[id];
   if (idbReadOK) idb.set('localVideos', LOCAL.recs).catch(e => console.warn('IndexedDB write failed', e));
 }
@@ -896,15 +896,15 @@ function lvWant() { // 今のタブが開きたいのに開いていないファ
   if (t && t.local && !LFILES.has(t.id)) return LOCAL.recs[t.id] || (recId(LOCAL.rec) === t.id ? LOCAL.rec : null);
   return !LFILES.size && !video ? LOCAL.rec : null; // 何も開いていない: 最後のファイルを開き直せるように
 }
-const vref = (v, t) => v.local ? { id: v.id, start: t, local: true, name: v.name } : { id: v.id, start: t };
+const vref = (v, t) => v.local ? { id: v.id, start: t, local: true, name: v.name, img: v.img } : { id: v.id, start: t };
 // YouTube の player と同じ呼び方 (状態: -1 準備中 / 0 終わり / 1 再生中 / 2 一時停止)
 const LP = {
   ok: false,
-  getPlayerState() { if (!LP.ok) return -1; if (lv.ended) return 0; return lv.paused ? 2 : 1; },
+  getPlayerState() { if (!LP.ok) return -1; if (isStill()) return 2; if (lv.ended) return 0; return lv.paused ? 2 : 1; }, // 静止画は常に一時停止として扱う
   getCurrentTime() { return lv.currentTime; },
   seekTo(t) { const d = lv.duration; lv.currentTime = Math.max(0, Number.isFinite(d) ? Math.min(t, d - 0.001) : t); },
-  playVideo() { lv.play().catch(e => console.warn('play failed', e)); },
-  pauseVideo() { lv.pause(); },
+  playVideo() { if (isStill()) return; lv.play().catch(e => console.warn('play failed', e)); }, // 静止画は再生しない (live.js も動かない)
+  pauseVideo() { if (!isStill()) lv.pause(); },
 };
 const P = () => isLocal() ? LP : player, pOK = () => isLocal() ? LP.ok : playerOK;
 lv.addEventListener('loadedmetadata', () => { LP.ok = true; if (isLocal() && video.start) LP.seekTo(video.start); update(); });
@@ -919,6 +919,7 @@ function lvResumeUI(ask) {
 }
 // 開いたファイルを使えるようにする (play: 今のタブで再生する)。新しいファイルは前の保持を置き換える
 async function openLocal(file, handle, play = true) {
+  if (file && isImgFile(file)) return openImage(file, file.name);
   if (!file || !/^video\/|\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(file.type || file.name)) return toast('That is not a video file');
   const meta = { name: file.name, size: file.size, mod: file.lastModified }, id = fileId(meta);
   if (!LFILES.has(id)) LFILES.set(id, { ...meta, url: URL.createObjectURL(file), handle });
@@ -931,10 +932,59 @@ async function openLocal(file, handle, play = true) {
   loadVideo({ id, start, local: true, name: file.name }); lfPrune();
   saveHash(); saveSession();
 }
+/* ---------- 静止画を動画の代わりに (File… / 動画の枠へのドロップ / 貼り付け) ----------
+ * 画像は「1 コマだけの動画」として扱う: 縮めた絵を canvas に描き、その captureStream を <video id="lv"> の srcObject にする。
+ * 表示・① の解析・スコープ・Keep のサムネイルはローカルの動画と同じ経路 (lv / localFrame) で動き、圧縮も掛からない。再生はしない。
+ * 入れた画像は、このページを開いているあいだだけ覚える (IMGS。IndexedDB には入れない。再読み込みで消える) */
+const IMG_MAX = 24, IMG_EDGE = 3840; // 覚える枚数と、長辺の上限 (メモリを抑える)
+const IMGS = []; // { id, name, blob, thumb } 新しい順
+let imgSeq = 0;
+const isImgFile = f => !!f && (/^image\//.test(f.type) || /\.(png|jpe?g|webp|avif|gif|bmp)$/i.test(f.name || ''));
+const isStill = () => isLocal() && !!video.img;
+async function imgDecode(blob) { // スマホの写真の回転を反映。色は sRGB として扱う (広色域のプロファイルはブラウザが sRGB に変換する)
+  let bm; try { bm = await createImageBitmap(blob, { imageOrientation: 'from-image' }); } catch (e) { return null; }
+  const k = Math.min(1, IMG_EDGE / Math.max(bm.width, bm.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(bm.width * k)); c.height = Math.max(1, Math.round(bm.height * k));
+  c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height); if (bm.close) bm.close(); return c;
+}
+async function openImage(blob, name, it) {
+  name = name || 'Pasted image';
+  if (!it && blob.lastModified && name !== 'Pasted image') { // 同じファイルを開き直した: 履歴の同じ行を使って先頭へ
+    const i = IMGS.findIndex(q => q.name === name && q.blob.size === blob.size && q.blob.lastModified === blob.lastModified);
+    if (i >= 0) { it = IMGS[i]; IMGS.splice(i, 1); IMGS.unshift(it); }
+  }
+  const c = await imgDecode(blob);
+  if (!c) { toast(`“${name}” cannot be read as an image in this browser (PNG, JPEG, WebP, AVIF, GIF and BMP work; HEIC, TIFF and EXR do not)`); return false; }
+  if (!it) { // 履歴に足す (貼り付けは毎回 1 件)
+    const t = document.createElement('canvas'), k = 54 / c.height; t.width = Math.max(1, Math.round(c.width * k)); t.height = 54; t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+    it = { id: 'img:' + (++imgSeq), name, blob, thumb: t.toDataURL('image/jpeg', 0.8), w: c.width, h: c.height }; IMGS.unshift(it); IMGS.splice(IMG_MAX);
+  }
+  if (!LFILES.has(it.id)) { const s = c.captureStream(0); LFILES.set(it.id, { name, size: blob.size, mod: 0, url: '', handle: null, stream: s, cv: c }); }
+  loadVideo({ id: it.id, start: 0, local: true, name, img: true }); lfPrune(); saveHash(); saveSession();
+  return true;
+}
+function imgKick(lf) { // captureStream(0) はコマを頼んだときだけ流す: 出し直すたびに何度か頼む (受け手が付く前の 1 回は捨てられる)
+  const t = lf.stream.getVideoTracks()[0]; if (!t || !t.requestFrame) return;
+  for (const ms of [0, 60, 200, 600]) setTimeout(() => { try { t.requestFrame(); } catch (e) {} }, ms);
+}
+// 貼り付け: 画像があれば、マウスが REFERENCES の欄の上なら参照画像へ、それ以外は動画の所へ (今のタブ)。
+// 入力欄で文字を貼るとき (クリップボードに文字があるとき) と、画像が無いときは何もしない (普通の貼り付けのまま)
+let ptrEl = null;
+addEventListener('pointermove', e => { ptrEl = e.target; }, { passive: true });
+addEventListener('paste', e => {
+  const cd = e.clipboardData; if (!cd) return;
+  const files = [...cd.files].filter(isImgFile); if (!files.length) return;
+  const a = document.activeElement, typing = a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]');
+  if (typing && [...cd.types].includes('text/plain')) return;
+  if (document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  if (ptrEl && ptrEl.closest && ptrEl.closest('#refsCol')) return refsAddFiles(files);
+  openImage(files[0], files[0].name && files[0].name !== 'image.png' ? files[0].name : 'Pasted image').then(ok => { if (ok) toast(`Pasted image opened in ${curTab() === 'dg' ? '① De-grade' : '② Grade'} (point at REFERENCES and paste to add it there instead)`); });
+});
 async function pickLocal() {
   if (window.showOpenFilePicker) {
     try {
-      const [h] = await showOpenFilePicker({ multiple: false, types: [{ description: 'Video files', accept: { 'video/*': ['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.ogv'] } }] });
+      const [h] = await showOpenFilePicker({ multiple: false, types: [{ description: 'Videos and images', accept: { 'video/*': ['.mp4', '.m4v', '.mov', '.webm', '.mkv', '.ogv'], 'image/*': ['.png', '.jpg', '.jpeg', '.webp', '.avif', '.gif', '.bmp'] } }] });
       if (h) await openLocal(await h.getFile(), h);
     } catch (e) { if (e && e.name !== 'AbortError') { console.warn(e); toast('Could not open that file'); } }
   } else $('#vfile').click();
@@ -958,7 +1008,7 @@ const DZ = { el: $('#dropZone'), timer: 0 };
 const dzFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
 function dzShow(on) { clearTimeout(DZ.timer); DZ.el.hidden = !on; if (on) DZ.timer = setTimeout(() => dzShow(false), 400); } // dragover が途切れたら (外へ出た・Esc) 消す
 addEventListener('dragenter', e => { if (dzFiles(e)) dzShow(true); });
-addEventListener('dragover', e => { if (!dzFiles(e)) return; e.preventDefault(); dzShow(true); if (!DZ.el.contains(e.target)) e.dataTransfer.dropEffect = 'none'; });
+addEventListener('dragover', e => { if (!dzFiles(e)) return; e.preventDefault(); dzShow(true); if (!DZ.el.contains(e.target) && !e.target.closest('#refsCol')) e.dataTransfer.dropEffect = 'none'; });
 addEventListener('drop', e => { if (!dzFiles(e)) return; e.preventDefault(); dzShow(false); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && !DZ.el.hidden) dzShow(false); });
 DZ.el.addEventListener('dragover', e => { if (!dzFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
@@ -971,9 +1021,9 @@ DZ.el.addEventListener('drop', async e => {
     const it = items[vi], hp = it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
     const h = await hp; return openLocal(files[vi], h && h.kind === 'file' ? h : null);
   }
-  const imgs = files.filter(isImg);
-  if (imgs.length) return refsAddFiles(imgs);
-  toast('That is not a video file (or an image for the references)');
+  const imgs = files.filter(isImgFile);
+  if (imgs.length) return openImage(imgs[0], imgs[0].name); // 画像は動画の代わりに (参照画像へは REFERENCES の欄に落とす)
+  toast('That is not a video or image file');
 });
 // 起動時: 前回のファイルの記録があれば、許可が残っていれば黙って開き直す。無ければボタンを出す
 async function localBoot() {
@@ -1041,6 +1091,14 @@ function renderRecent() {
   const best = REELS.filter(r => !r.full), full = REELS.filter(r => r.full); // サムネイルは開くたびに作り直すので、YouTube 側でまだ無くても後で出る
   if (best.length) parts.push(h('Reference reels', 'Reference videos of graded shots: always listed here, not part of the history'), ...best.map(r => recentRow(r)));
   if (full.length) parts.push(h('Full collection', 'Every shot of the collection (about 3 hours each, silent), in different orders: always listed here, not part of the history'), ...full.map(r => recentRow(r)));
+  if (IMGS.length) { // 開いた・貼った画像 (このページを開いているあいだだけ)
+    parts.push(h('Images (this session)', `Images you opened, dropped or pasted, newest first (last ${IMG_MAX}). Forgotten when the page is reloaded`));
+    for (const it of IMGS) {
+      const b = document.createElement('div'); b.className = 'rrow' + (video && video.id === it.id ? ' cur' : ''); b.title = `${it.name} (${it.w}×${it.h}) — click to show it in this tab`;
+      const i = document.createElement('i'), im = new Image(); im.alt = ''; im.src = it.thumb; i.append(im); const t = document.createElement('span'); t.textContent = it.name; b.append(i, t);
+      b.addEventListener('click', () => { recentShow(false); openImage(it.blob, it.name, it); }); parts.push(b);
+    }
+  }
   parts.push(h('Recent', `Videos you loaded, newest first (last ${RECENT_MAX}, stored in this browser). × removes one`));
   if (hist.length) for (const r of hist) parts.push(recentRow(r, () => recentDel(r.id)));
   else { const e = document.createElement('div'); e.className = 'rnone'; e.textContent = 'No videos yet'; parts.push(e); }
@@ -1111,7 +1169,8 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
   if (v.local) { // ローカルの動画: <video> で再生 (YouTube のプレイヤーは止めて隠す)
     if (playerOK) try { player.pauseVideo(); } catch (e) {}
     for (const e of ytEls) e.style.visibility = 'hidden'; lv.hidden = false; $('#url').value = '';
-    if (lv.src !== LOCAL.url) { LP.ok = false; lv.src = LOCAL.url; } else if (LP.ok) LP.seekTo(v.start || 0);
+    if (lf && lf.stream) { if (lv.srcObject !== lf.stream) { LP.ok = false; lv.removeAttribute('src'); lv.srcObject = lf.stream; } imgKick(lf); lv.play().catch(() => {}); } // 静止画 (流れを再生しないと絵が出ない。状態は LP で一時停止として返す)
+    else if (lv.srcObject || lv.src !== LOCAL.url) { LP.ok = false; lv.srcObject = null; lv.src = LOCAL.url; } else if (LP.ok) LP.seekTo(v.start || 0);
   } else {
   lv.pause(); lv.hidden = true;
   pushRecent(v.id);
@@ -1124,7 +1183,7 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
     useSlot(i); ytLoad(i, v);
   }
   }
-  $('#empty').style.display = 'none'; tabUI();
+  $('#empty').style.display = 'none'; document.body.classList.toggle('still', !!(v.local && v.img)); tabUI();
   update();
 }
 // 今の動画の実際の再生位置 (秒)。取れないとき (プレイヤーの準備中・別の動画を読み込み中・頭出し待ちで 0 を返すとき) は null。
@@ -1339,7 +1398,7 @@ function setBig(b) { document.body.classList.toggle('big', b); $('#big').classLi
 $('#big').addEventListener('click', () => setBig(!document.body.classList.contains('big')));
 function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本の URL に組み立てる
   const p = new URLSearchParams();
-  if (video) {
+  if (video && !video.local) { // ローカルの動画・画像は共有できない (グレードだけ)
     p.set('v', video.id);
     const t = $('#shareT').checked ? Math.floor(curTime() ?? video.start ?? 0) : 0;
     if (t > 0) p.set('t', t);
@@ -1351,6 +1410,7 @@ function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本�
 const refreshShare = () => { $('#shareUrl').value = shareURL(); };
 $('#share').addEventListener('click', () => {
   if (!video) toast('No video loaded: the link will contain the grade only');
+  else if (video.local) toast(video.img ? 'Images are not shared: the link contains the grade only' : 'Local video files are not shared: the link contains the grade only');
   $('#shareBig').checked = document.body.classList.contains('big');
   refreshShare(); $('#shareDlg').showModal(); $('#shareUrl').select();
 });
@@ -1382,6 +1442,7 @@ function saveBlob(data, name, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 // fn を 3D LUT にして保存する。fmt: 'ue' = Unreal Engine 用 256x16 の 16bit PNG / 'cube' = 33^3 の .cube
+const vidTag = () => video.local ? (String(video.name || 'local').replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'local') : video.id; // 書き出すファイル名に入れる名前 (ローカルの動画・画像はファイル名)
 async function exportLUT(fn, base, fmt) {
   if (fmt === 'cube') return saveBlob(CL.lutToCube(CL.lutFromFn(fn, 33), 33, base), base + '_33.cube', 'text/plain');
   if (!window.CompressionStream) throw new Error('CompressionStream missing');
@@ -1389,7 +1450,7 @@ async function exportLUT(fn, base, fmt) {
 }
 for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).addEventListener('click', async () => {
   try {
-    await UEG.ready; await exportLUT(gradeColorFn(), 'grade' + (video ? '_' + video.id : ''), fmt);
+    await UEG.ready; await exportLUT(gradeColorFn(), 'grade' + (video ? '_' + vidTag() : ''), fmt);
     const skipped = !!grNeutral();
     toast(skipped ? 'LUT exported: wheels + curves only (the de-grade is not part of it)' : fmt === 'ue' ? 'LUT exported: 256x16, 16-bit PNG' : 'LUT exported: 33-point .cube');
   } catch (e) { console.error(e); toast('LUT export failed'); }
@@ -2374,7 +2435,7 @@ for (const [id, dir, fmt, name] of [['dgLutUE', 'look', 'ue', 'look'], ['dgLutCu
   $('#' + id).addEventListener('click', async () => {
     const np = neutralEff(state.neutral); if (!np) return;
     try {
-      await exportLUT(dir === 'look' ? CL.cmcInverseFn(np) : c => CL.cmcApply(np, c), name + (video ? '_' + video.id : ''), fmt);
+      await exportLUT(dir === 'look' ? CL.cmcInverseFn(np) : c => CL.cmcApply(np, c), name + (video ? '_' + vidTag() : ''), fmt);
       toast(dir === 'look' ? 'Look LUT exported (neutral → original look)' : 'De-grade LUT exported (original → neutral)');
     } catch (e) { console.error(e); toast('LUT export failed'); }
   });
@@ -2506,12 +2567,19 @@ function refsZoomPaint(L = refsLut()) {
   z.classList.toggle('raw', raw);
 }
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
+// REFERENCES の欄に画像を落とすと参照画像に足す (動画の枠に落とした画像は、動画の代わりに開く)
+$('#refsCol').addEventListener('dragover', e => { if (!dzFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; $('#refsCol').classList.add('drop'); });
+$('#refsCol').addEventListener('dragleave', e => { if (!$('#refsCol').contains(e.relatedTarget)) $('#refsCol').classList.remove('drop'); });
+$('#refsCol').addEventListener('drop', e => {
+  if (!dzFiles(e)) return; e.preventDefault(); e.stopPropagation(); dzShow(false); $('#refsCol').classList.remove('drop');
+  const imgs = [...e.dataTransfer.files].filter(isImgFile); if (imgs.length) refsAddFiles(imgs); else toast('Only images can be added to the references');
+});
 $('#refFile').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; refsAddFiles(files); });
 async function refsAddFiles(files) { // 自分の画像を足す (選んだ・動画の枠に落とした)。長辺 1600 までに縮めた JPEG を IndexedDB に残す
   refsLoad(); let n = 0;
   for (const f of files) {
     try {
-      const bmp = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
+      const bmp = await createImageBitmap(f, { imageOrientation: 'from-image' }), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
       c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k)); c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
       const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9)), id = await idb.refs.put({ name: f.name, blob, added: Date.now() });
       refsAdd(URL.createObjectURL(blob), f.name, id, true); n++;

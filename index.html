@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612130143">
+<link rel="stylesheet" href="style.css?v=202612130213">
 </head>
 <body class="tab-dg">
 <header>
@@ -17,9 +17,9 @@
     <input id="url" placeholder="Paste a YouTube URL…" autocomplete="off" spellcheck="false">
     <div id="recentWrap"><button type="button" id="recent" title="Reference reels and the videos you loaded recently (last 12, stored in this browser)">Recent ▾</button><div id="recentPop" hidden></div></div>
     <button type="submit" class="primary">Load</button>
-    <button type="button" id="openFile" title="Open a video file from this computer instead of YouTube (or drop it on the video). The file stays in your browser: nothing is uploaded. Each tab remembers its own file.">File…</button>
+    <button type="button" id="openFile" title="Open a video or image file from this computer instead of YouTube (or drop it on the video, or paste an image with Ctrl+V). An image works as a one-frame video and is remembered until the page is reloaded (Recent). The file stays in your browser: nothing is uploaded. Each tab remembers its own file.">File…</button>
     <button type="button" id="lvResume" class="primary" hidden></button>
-    <input type="file" id="vfile" accept="video/*,.mkv,.mov" hidden>
+    <input type="file" id="vfile" accept="video/*,.mkv,.mov,image/*" hidden>
   </form>
   <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
   <label class="chk" title="Compare the original and the processed picture: labels by the line say which side is which. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways (all the way to an edge: one side on the whole picture).">Split
@@ -245,9 +245,9 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612130143"></script>
-<script src="uegrade.js?v=202612130143"></script>
-<script src="app.js?v=202612130143"></script>
-<script src="live.js?v=202612130143"></script>
+<script src="colorlab.js?v=202612130213"></script>
+<script src="uegrade.js?v=202612130213"></script>
+<script src="app.js?v=202612130213"></script>
+<script src="live.js?v=202612130213"></script>
 </body>
 </html>

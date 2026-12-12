@@ -417,3 +417,6 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 
 /* GRADE AMOUNT で元の値が範囲を超え、上限 / 下限で止まっている数値 */
 .wheel span.clip, .sliders output.clip { color: #ff8a65; text-decoration: underline dotted; }
+/* 静止画を動画の代わりに開いているとき: 再生・コマ送り・時刻は使わない */
+body.still #stepB, body.still #stepF, body.still #playBtn, body.still #fps, body.still #fpsHint, body.still #tc { visibility: hidden; }
+#refsCol.drop { outline: 2px dashed var(--acc); outline-offset: -2px; }
