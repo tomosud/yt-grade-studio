@@ -1078,7 +1078,7 @@ async function addKeep() {
   if (keeps.length >= KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some to add more`);
   try {
     const rec = {
-      name: '', created: Date.now(), state: JSON.parse(JSON.stringify(state)),
+      name: '', created: Date.now(), grade: gradeOf(state), // グレードの設定だけ (① の解析結果・逆グレード・オン/オフは入れない: ② → ① へ逆流させない)
       video: video ? { id: video.id, start: Math.floor(curTime() ?? video.start ?? 0) } : null, thumb: await makeThumb(),
     };
     rec.id = await idb.keeps.put(rec); rec.name = 'Keep ' + rec.id; await idb.keeps.put(rec);
@@ -1086,6 +1086,8 @@ async function addKeep() {
   } catch (e) { console.error(e); toast('Could not save the keep'); }
 }
 $('#keepAdd').addEventListener('click', addKeep);
+// Keep のグレード。古い Keep (state を丸ごと保存していた) は、グレードの部分だけを取り出す (無い項目は既定)
+const keepGrade = k => { const s = k.grade || k.state || {}; return gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => q in s).map(q => [q, s[q]])) }); };
 keepBar.addEventListener('click', async e => {
   const el = e.target.closest('.keep'); if (!el) return;
   const k = keeps.find(q => q.id === +el.dataset.id); if (!k) return;
@@ -1098,7 +1100,9 @@ keepBar.addEventListener('click', async e => {
       const n = prompt('Name', k.name); if (!n || !n.trim()) return;
       k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
     } else {
-      $('#look').selectedIndex = lookIdx = 0; applyState(k.state); activeKeep = k.id;
+      // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
+      const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)), undo = gradeUndoable(`"${k.name}" applied.`);
+      setGrade(keepGrade(k)); $('#look').selectedIndex = lookIdx = 0; activeKeep = k.id; if (changed) undo();
       // Keep に紐づく動画へ切り替える (URL 欄とアドレスバーにも反映)。同じ動画を再生中なら読み込み直さない
       if (k.video && (act === 'video' || ($('#keepVideo').checked && (!video || video.id !== k.video.id)))) loadVideo({ id: k.video.id, start: k.video.start || 0 });
       for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
