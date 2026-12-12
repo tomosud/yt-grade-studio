@@ -1450,8 +1450,8 @@ keepBar.addEventListener('click', async e => {
       k.name = n.trim().slice(0, 60); await idb.keeps.put(k); renderKeeps();
     } else {
       // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
-      const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)), undo = gradeUndoable(`"${k.name}" applied.`);
-      setGrade(keepGrade(k)); $('#look').selectedIndex = lookIdx = 0; activeKeep = k.id; if (changed) undo();
+      const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)); // Undo は付けない (本人の指示。タイルが選択状態になるので、文だけで知らせる)
+      setGrade(keepGrade(k)); $('#look').selectedIndex = lookIdx = 0; activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
       // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
       for (const c of keepBar.children) c.classList.toggle('on', +c.dataset.id === k.id);
     }
