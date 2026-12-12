@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612120942">
+<link rel="stylesheet" href="style.css?v=202612120951">
 </head>
 <body class="tab-dg">
 <header>
@@ -91,7 +91,7 @@
         <input type="range" id="dgWbS" min="0" max="1" step="0.01" value="1"><output id="dgWbSOut">1.00</output>
       </div>
       <div class="dgrow">
-        <label class="chk" title="Apply the de-grade to the video. Your own grade (Grade tab) is applied on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
+        <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the wheels, curves and effects are applied in the Grade tab on top of it."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
       <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b><small>fits Unreal Engine color wheels to this look</small></button></div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
@@ -194,8 +194,8 @@
 </dialog>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612120942"></script>
-<script src="uegrade.js?v=202612120942"></script>
-<script src="app.js?v=202612120942"></script>
+<script src="colorlab.js?v=202612120951"></script>
+<script src="uegrade.js?v=202612120951"></script>
+<script src="app.js?v=202612120951"></script>
 </body>
 </html>

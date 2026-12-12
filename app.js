@@ -137,28 +137,29 @@ function buildFilter(splitInFilter) {
     cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${np.m[i * 3]} ${np.m[i * 3 + 1]} ${np.m[i * 3 + 2]} 0 ${np.b[i]}`).join(' ')} 0 0 0 1 0"`);
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c2));
   }
-  if (S.ca > 0) { // 色収差: R/B を左右にずらして再合成
+  const GR = curTab() === 'grade'; // De-grade タブの映像は逆グレードの結果だけ (ホイール・カーブ・エフェクトは Grade タブで掛かる)
+  if (GR && S.ca > 0) { // 色収差: R/B を左右にずらして再合成
     const src = cur, ch = i => add('feColorMatrix', `in="${src}" type="matrix" values="${[0, 1, 2].map(j => [0, 1, 2].map(c => (c === j && j === i ? 1 : 0)).join(' ') + ' 0 0').join(' ')} 0 0 0 1 0"`);
     const r = add('feOffset', `in="${ch(0)}" dx="${S.ca}" dy="0"`), g = ch(1), b = add('feOffset', `in="${ch(2)}" dx="${-S.ca}" dy="0"`);
     cur = arith(arith(r, g, 1, 1), b, 1, 1);
   }
-  const ch = gradeApprox();
+  const ch = GR ? gradeApprox() : null;
   if (ch) for (const l of ch.L) { // UE のホイール (近似): カーブ → 行列 → カーブ
     if (l.t === 'c') { const K = UEG.K; cur = add('feComponentTransfer', `in="${cur}"`, ['R', 'G', 'B'].map((n, c) => `<feFunc${n} type="table" tableValues="${Array.from(l.v.subarray(c * K, c * K + K), v => Math.min(1, v + HALF).toFixed(4)).join(' ')}"/>`).join('')); }
     else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
   }
-  if (!curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
-  if (S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
+  if (GR && !curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
+  if (GR && S.sharpen !== 0) { // アンシャープマスク (負値でソフト)
     const b = add('feGaussianBlur', `in="${cur}" stdDeviation="${S.sharpen > 0 ? 1.2 : 3}"`);
     cur = arith(cur, b, 1 + S.sharpen, -S.sharpen);
   }
-  if (S.bloom > 0) { // 閾値抽出 → ぼかし → 加算
+  if (GR && S.bloom > 0) { // 閾値抽出 → ぼかし → 加算
     const k = 1 / (1 - S.bloomTh), f = `type="linear" slope="${k.toFixed(3)}" intercept="${(-S.bloomTh * k).toFixed(3)}"`;
     const t = add('feComponentTransfer', `in="${cur}"`, `<feFuncR ${f}/><feFuncG ${f}/><feFuncB ${f}/>`);
     const b = add('feGaussianBlur', `in="${t}" stdDeviation="${S.bloomRad}"`);
     cur = arith(cur, b, 1, (S.bloom * 1.5).toFixed(3));
   }
-  if (S.grain > 0) {
+  if (GR && S.grain > 0) {
     const t = add('feTurbulence', `type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="${grainSeed}"`);
     const m = add('feColorMatrix', `in="${t}" type="matrix" values="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1"`);
     cur = arith(cur, m, 1, S.grain, -S.grain / 2);
@@ -189,9 +190,9 @@ function render() {
   } else yt.style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
   const inner = Math.round((1 - S.vigSize) * 70);
-  $('#vig').style.background = (!off && S.vig > 0)
+  $('#vig').style.background = (!off && S.vig > 0 && curTab() === 'grade')
     ? `radial-gradient(ellipse at center, transparent ${inner}%, rgba(0,0,0,${(S.vig * 0.6).toFixed(3)}) ${inner + (100 - inner) * 0.6}%, rgba(0,0,0,${S.vig.toFixed(3)}) 120%)` : 'none';
-  const bar = (!off && S.bars > 16 / 9) ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
+  const bar = (!off && S.bars > 16 / 9 && curTab() === 'grade') ? (1 - (16 / 9) / S.bars) / 2 * 100 : 0;
   $('#barT').style.height = $('#barB').style.height = bar + '%';
   const wipe = $('#wipe'); wipe.style.display = split && !off ? 'block' : 'none'; wipe.style.left = splitPos * 100 + '%';
   saveHash(); saveSession();
