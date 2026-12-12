@@ -79,6 +79,12 @@ const vidNeutral = () => PIN.it ? null : curTab() === 'grade' ? grNeutral() : ne
 // Split の比較元 (元の側): 'dg' = 逆グレードしただけの絵 (グレードが始まる絵。既定)、'orig' = 元の映像。
 // Grade タブで逆グレードが掛かっているときだけ効く。掛かっていない (オフ・推定待ち・固定した参照写真・De-grade タブ) ときは Original。選んだ方はセッションに保存
 let splitA = 'dg';
+/* Split はタブごとに別々に持つ (オン/オフ・ノブの位置・線の角度)。上の変数は今いるタブの値。タブを替えるとき SPL に預けて、行き先の値を戻す */
+const SPL = { dg: null, grade: null };
+const splDef = () => ({ on: false, x: 0.5, y: 0.75, a: 0 });
+const splGet = () => ({ on: split, x: splitPos, y: splitY, a: splitAng });
+const splParse = o => { const d = splDef(), num = v => typeof v === 'number' && Number.isFinite(v); if (!o || typeof o !== 'object') return d; return { on: !!o.on, x: num(o.x) ? clamp01(o.x) : d.x, y: num(o.y) ? clamp01(o.y) : d.y, a: num(o.a) ? clamp(o.a, -180, 180) : d.a }; };
+function splSet(o) { o = splParse(o); split = o.on; splitPos = o.x; splitY = o.y; splitAng = o.a; $('#split').checked = split; $('#splitPos').value = splitPos; }
 const splitADg = () => splitA === 'dg' && curTab() === 'grade' && !!vidNeutral();
 const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
 
@@ -718,7 +724,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? vref(video, t ?? video.start ?? 0) : tabVid[curTab()] },
-      state, split, splitPos, splitY, splitAng, splitA, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
+      state, split, splitPos, splitY, splitAng, splitA, splitTabs: { dg: SPL.dg, grade: SPL.grade, [curTab()]: splGet() }, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
@@ -2098,6 +2104,7 @@ function setTab(t) {
   if (!$('#resetAsk').hidden) $('#resetNo').click(); // Reset の確認を出したままタブを替えたら閉じる
   const dg = t === 'dg', old = curTab();
   if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = vref(video, at); } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
+  if (old !== t) { SPL[old] = splGet(); splSet(SPL[t]); } // Split はタブごと
   document.body.classList.toggle('tab-dg', dg);
   if (old !== t) pinRef(null); if (dg) wbClose(); // 固定した参照画像はタブを替えると外す (両方のタブ)
   DGA.ui = ''; GRS.err = ''; DGA.hold = performance.now() + 1500; // 自動解析の済み印 (DGA.done) はタブごとなので消さない: 行き来しただけで同じコマを解析し直さない
@@ -2136,10 +2143,11 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
   if ((p.has('v') || p.has('g')) && !(s && s.hash === location.hash)) loadHash(s && s.videos);
   else if (s) {
     applyState(s.state);
-    split = !!s.split; $('#split').checked = split;
-    if (Number.isFinite(s.splitPos)) { splitPos = clamp01(s.splitPos); $('#splitPos').value = splitPos; }
-    if (Number.isFinite(s.splitY)) splitY = clamp01(s.splitY);
-    if (Number.isFinite(s.splitAng)) splitAng = clamp(s.splitAng, -180, 180);
+    { // タブごとの Split。古いデータ (1 組だけ) は両方のタブに同じ値として読む
+      const one = { on: s.split, x: s.splitPos, y: s.splitY, a: s.splitAng }, t = s.splitTabs && typeof s.splitTabs === 'object' ? s.splitTabs : null;
+      for (const k of ['dg', 'grade']) SPL[k] = splParse(t ? t[k] : one);
+      splSet(SPL[curTab()]);
+    }
     if (s.splitA === 'orig' || s.splitA === 'dg') splitA = s.splitA;
     setBig(!!s.big);
     for (const k of ['dg', 'grade']) { const q = s.videos && s.videos[k]; if (q && /^[\w-]{11}$/.test(q.id)) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0) }; else if (q && q.local && typeof q.id === 'string' && q.id.startsWith('file:')) tabVid[k] = { id: q.id, start: Math.max(0, +q.start || 0), local: true, name: String(q.name || '') }; }
