@@ -801,7 +801,7 @@ $('#recent').addEventListener('change', e => { const id = e.target.value; e.targ
 /* プレイヤーは 2 つまで (iframe 2 枚)。タブごとに別の動画なら別のプレイヤーで持ち、タブの切り替えは表示・非表示だけにする:
  * 読み直さない (cue しない) ので、最後に見ていたコマ・位置・状態がそのまま残り、再生前のサムネイル表示に戻らない。隠した側は一時停止する。
  * 同じ動画なら同じプレイヤーを使い、何もしない。player / playerOK は表示中のプレイヤーを指す */
-const ytEls = [yt, (() => { const e = yt.cloneNode(false); e.id = 'yt2'; e.removeAttribute('src'); e.style.visibility = 'hidden'; yt.after(e); return e; })()];
+const ytEls = [yt, (() => { const e = yt.cloneNode(false); e.id = 'yt2'; e.title = 'YouTube player 2'; e.removeAttribute('src'); e.style.visibility = 'hidden'; yt.after(e); return e; })()];
 const SL = [{ p: null, ok: false, vid: null, want: null }, { p: null, ok: false, vid: null, want: null }]; let slot = 0;
 function useSlot(i) {
   if (i !== slot) { const o = SL[slot]; if (o.ok) try { if (o.p.getPlayerState() === 1) o.p.pauseVideo(); } catch (e) {} }
@@ -1512,7 +1512,7 @@ setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
   // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: De-grade first がオンなら、一時停止したフレームで推定し直す (同じきっかけ)
-  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0)) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
+  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0) || !vidFits()) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
   const t = P().getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   const key = video.id + '@' + t, tk = dg ? 'dg' : 'grade';
@@ -1796,7 +1796,14 @@ function grThumbs(show, src) {
 }
 $('#grAutoBtn').addEventListener('click', () => { state.dgFirst = !state.dgFirst; GRS.err = ''; DGA.ui = ''; DGA.done.grade = ''; grUI(); update(); }); // オンに戻したら、止まっているフレームを推定し直す
 $('#grCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
+// 表示中のプレイヤー (iframe / <video>) が動画の枠いっぱいか。ずれている間 (小さい・作り途中) は自動推定で読まない
+function vidFits() {
+  const e = isLocal() ? lv : ytEls[slot]; if (!e) return false;
+  const a = e.getBoundingClientRect(), b = stage.getBoundingClientRect();
+  return Math.abs(a.left - b.left) < 2 && Math.abs(a.top - b.top) < 2 && Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2;
+}
 function setTab(t) {
+  if (!$('#resetAsk').hidden) $('#resetNo').click(); // Reset の確認を出したままタブを替えたら閉じる
   const dg = t === 'dg', old = curTab();
   if (old !== t && video) { const at = posNow(); video.start = at; if (tabVid[old]) tabVid[old] = vref(video, at); } // 戻ったときに同じ位置から。同じ動画ならプレイヤーは読み直さない (下)
   document.body.classList.toggle('tab-dg', dg);
