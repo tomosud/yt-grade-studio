@@ -295,6 +295,9 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 .bigp .wbhead small { color: var(--dim); font-size: 10px; }
 .bigp .sliders { width: 420px; grid-template-columns: auto 1fr 52px; gap: 8px 10px; }
 .bigp .sliders output { font-size: 12px; }
+.sliders .hov { color: #fff; } .sliders label.hov { text-decoration: underline; text-decoration-color: var(--acc); text-underline-offset: 2px; }
+.bigp .sliders .tgt { animation: tgtFlash 1s ease-out; border-radius: 3px; }
+@keyframes tgtFlash { 0%, 35% { background: #ff8a3c55; box-shadow: 0 0 0 2px var(--acc); } 100% { background: transparent; box-shadow: 0 0 0 2px transparent; } }
 .bigp canvas { width: 420px; height: 300px; background: #111214; border: 1px solid var(--line); cursor: crosshair; touch-action: none; }
 .bigp .ctabs { display: flex; gap: 2px; } .bigp .ctabs button { padding: 1px 8px; } .bigp .ctabs button.on { background: var(--acc); color: #111; }
 

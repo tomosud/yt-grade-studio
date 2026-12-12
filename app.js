@@ -411,7 +411,7 @@ function sampReset() { sampSet([0, 0, 1, 1]); sampChanged(); }
 function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
   for (const [k, label, min, max, step] of defs) {
     const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
-    l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
+    l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step; l.dataset.k = i.dataset.k = o.dataset.k = k;
     const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
     const show = () => { o.textContent = (+i.value).toFixed(dec); o.classList.toggle('clip', AMT.clip.has(k)); };
     const big = () => { if (typeof BIG !== 'undefined' && BIG.sl[k]) BIG.sl[k](); };
@@ -509,7 +509,9 @@ function wbOpen(rec) {
   el.querySelector('.wbhead b').textContent = `${rec.rname} · ${rec.label}`; el.title = rec.uname;
   wbDraw(); el.hidden = false;
   const s = rec.cv.getBoundingClientRect(), p = el.getBoundingClientRect(), c = WB.cv.getBoundingClientRect();
-  const left = s.left + s.width / 2 - (c.left - p.left) - c.width / 2, top = s.top + s.height / 2 - (c.top - p.top) - c.height / 2;
+  const at = typeof ptrIn === 'function' && ptrIn(s), fx = at ? (PTR.x - s.left) / s.width : 0.5, fy = at ? (PTR.y - s.top) / s.height : 0.5; // 小さい円の上のカーソルの点 = 大きい円の同じ点
+  const ax = at ? PTR.x : s.left + s.width / 2, ay = at ? PTR.y : s.top + s.height / 2;
+  const left = ax - (c.left - p.left) - fx * c.width, top = ay - (c.top - p.top) - fy * c.height;
   el.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, left)) + 'px';
   el.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, top)) + 'px';
 }
@@ -620,40 +622,76 @@ function bigBuild() {
   el.addEventListener('pointerleave', () => { if (!BIG.drag) bigClose(); });
 }
 function bigClose() { clearTimeout(BIG.timer); if (BIG.el && !BIG.drag) { BIG.el.hidden = true; BIG.key = ''; BIG.sl = {}; } }
+/* 拡大の基準: 拡大する直前にカーソルの下にあったつまみが、拡大した後もカーソルの真下に来るように面を置く (カーソルは動かせないので面の方を動かす)。
+ * スライダー = カーソルに最も近い行 (ラベル・バー・値の組)。バーの上なら同じ割合の点、ラベルや値の上ならつまみ (今の値) の点をカーソルの下へ。
+ * カーブ・ホイール = 小さい面の上の同じ割合の点。画面の端からはみ出す分は寄せる (そのときはずれるので、行の強調で補う)。
+ * 置くのは開いたときの 1 回だけ (中で動いても面は動かさない)。基準の行は少しの間強調する */
+const PTR = { x: -1, y: -1 };
+addEventListener('pointermove', e => { PTR.x = e.clientX; PTR.y = e.clientY; }, true);
+const ptrIn = r => PTR.x >= r.left && PTR.x <= r.right && PTR.y >= r.top && PTR.y <= r.bottom;
+function sliderAt(roots) { // カーソルに最も近いスライダーの行 { k, f (バーの上の割合、バーの外なら null) }
+  let best = null;
+  for (const root of roots) for (const i of root.querySelectorAll('input[type=range][data-k]')) {
+    const rs = [...root.querySelectorAll(`[data-k="${i.dataset.k}"]`)].map(e => e.getBoundingClientRect()).filter(r => r.width && r.height); if (!rs.length) continue;
+    const L = Math.min(...rs.map(r => r.left)), R = Math.max(...rs.map(r => r.right)), T = Math.min(...rs.map(r => r.top)), B = Math.max(...rs.map(r => r.bottom));
+    const dx = PTR.x < L ? L - PTR.x : PTR.x > R ? PTR.x - R : 0, dy = PTR.y < T ? T - PTR.y : PTR.y > B ? PTR.y - B : 0, d = Math.hypot(dx, dy * 2); // 縦のずれを重く (行を選ぶ)
+    const b = i.getBoundingClientRect(), on = PTR.x >= b.left && PTR.x <= b.right;
+    if (!best || d < best.d) best = { d, k: i.dataset.k, f: on ? clamp01((PTR.x - b.left) / b.width) : null };
+  }
+  return best;
+}
+function bigPlaceAt(t, fx, fy) { // 面の中の要素 t の (fx, fy) の点がカーソルの下に来るように置く (端では内側に寄せる)
+  const el = BIG.el; el.hidden = false; const p = el.getBoundingClientRect(), r = t.getBoundingClientRect();
+  el.style.left = clamp(PTR.x - (r.left - p.left) - fx * r.width, 2, Math.max(2, innerWidth - p.width - 2)) + 'px';
+  el.style.top = clamp(PTR.y - (r.top - p.top) - fy * r.height, 2, Math.max(2, innerHeight - p.height - 2)) + 'px';
+}
+function bigFlash(els) { for (const e of els) { e.classList.remove('tgt'); void e.offsetWidth; e.classList.add('tgt'); } } // 基準にしたつまみを少しの間強調
+function rowHover(root, on) { // 小さい表示: カーソルに最も近い行のラベルと値を明るく
+  for (const e of root.querySelectorAll('.hov')) e.classList.remove('hov');
+  if (!on) return; const t = sliderAt([root]); if (t) for (const e of root.querySelectorAll(`[data-k="${t.k}"]`)) e.classList.add('hov');
+}
 function bigPlace(anchor) { // 小さい表示の左上に合わせて重ねる (画面の端では内側に寄せる)
   const el = BIG.el, a = anchor.getBoundingClientRect(); el.hidden = false; const p = el.getBoundingClientRect();
   el.style.left = Math.max(8, Math.min(innerWidth - p.width - 8, a.left - 12)) + 'px';
   el.style.top = Math.max(8, Math.min(innerHeight - p.height - 8, a.top - 34)) + 'px';
 }
-function bigSliders(key, title, groups, anchor) { // groups: [[defs, tgt, def]]
+function bigSliders(key, title, groups, anchor, roots = [anchor]) { // groups: [[defs, tgt, def]]。roots: 基準のつまみを探す小さい表示
   if (!BIG.el) bigBuild(); if (BIG.key === key && !BIG.el.hidden) return;
+  const hit = roots.some(r => ptrIn(r.getBoundingClientRect())) ? sliderAt(roots) : null;
   const el = BIG.el; BIG.key = key; BIG.sl = {}; BIG.ccv = null;
   el.innerHTML = `<div class="wbhead"><b>${title}</b><small>double-click: reset · move away: close</small></div>`;
   const box = document.createElement('div'); box.className = 'sliders'; el.append(box);
   for (const [defs, tgt, def] of groups) for (const [k, label, min, max, step] of defs) {
     const l = document.createElement('label'), i = document.createElement('input'), o = document.createElement('output');
-    l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step;
+    l.textContent = label; i.type = 'range'; i.min = min; i.max = max; i.step = step; l.dataset.k = i.dataset.k = o.dataset.k = k;
     const dec = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 3, show = () => { o.textContent = (+i.value).toFixed(dec); };
     const set = v => { tgt()[k] = v; if (ctrls[k]) ctrls[k].set(v); i.value = v; show(); update(); };
     i.addEventListener('input', () => set(+i.value));
     i.addEventListener('dblclick', () => set(def()[k])); l.addEventListener('dblclick', () => set(def()[k])); l.title = 'Double-click to reset';
     i.value = tgt()[k]; show(); box.append(l, i, o); BIG.sl[k] = () => { i.value = tgt()[k]; show(); };
   }
-  bigPlace(anchor);
+  const bi = hit && box.querySelector(`input[data-k="${hit.k}"]`);
+  if (!bi) return bigPlace(anchor);
+  const w = bi.getBoundingClientRect().width || 1, v = (+bi.value - +bi.min) / ((+bi.max - +bi.min) || 1);
+  bigPlaceAt(bi, hit.f ?? (7 + v * (w - 14)) / w, 0.5); // バーの外 (ラベル・値) なら、つまみ (今の値) をカーソルの下へ
+  bigFlash(box.querySelectorAll(`[data-k="${hit.k}"]`));
 }
 function bigCurve(anchor) {
   if (!BIG.el) bigBuild(); if (BIG.key === 'curve' && !BIG.el.hidden) return;
   const el = BIG.el; BIG.key = 'curve'; BIG.sl = {};
   el.innerHTML = '<div class="wbhead"><b>Curves</b><span class="ctabs">' + ['m', 'r', 'g', 'b'].map(c => `<button data-c="${c}">${c === 'm' ? 'Y' : c.toUpperCase()}</button>`).join('') + '</span><button class="creset">Reset</button></div>'
-    + '<canvas></canvas><small style="color:var(--dim);font-size:10px">click: add a point · drag: move · double-click: remove · move away: close</small>';
+    + '<canvas title="click: add a point · drag: move · double-click: remove · move away: close"></canvas>'; // 説明は title に (カーブを面のいちばん下にして、画面の下端でもカーソルの下に来るように)
   const cv = el.querySelector('canvas'), k = Math.min(2, devicePixelRatio || 1); cv.width = Math.round(420 * k); cv.height = Math.round(300 * k); BIG.ccv = cv; curveBind(cv);
   el.querySelector('.ctabs').addEventListener('click', e => { const c = e.target.dataset.c; if (c) curveSetCh(c); });
   el.querySelector('.creset').addEventListener('click', curveReset);
-  bigPlace(anchor); curveSetCh(curveCh);
+  { const a = anchor.getBoundingClientRect(); if (ptrIn(a)) bigPlaceAt(cv, (PTR.x - a.left) / a.width, (PTR.y - a.top) / a.height); else bigPlace(anchor); } // カーブの同じ点をカーソルの下へ
+  curveSetCh(curveCh);
 }
 const bigHover = (trigger, open) => {
+  const rows = !!trigger.querySelector('input[type=range][data-k]');
   trigger.addEventListener('pointerenter', e => { if (e.pointerType !== 'mouse' || e.buttons) return; clearTimeout(BIG.timer); BIG.timer = setTimeout(open, 220); });
-  trigger.addEventListener('pointerleave', () => clearTimeout(BIG.timer));
+  trigger.addEventListener('pointermove', e => { if (rows && e.pointerType === 'mouse') rowHover(trigger, true); });
+  trigger.addEventListener('pointerleave', () => { clearTimeout(BIG.timer); if (rows) rowHover(trigger, false); });
   trigger.addEventListener('pointerdown', () => clearTimeout(BIG.timer)); // 小さい方を直に動かし始めたら、途中で重ねない
 };
 addEventListener('keydown', e => { if (e.key === 'Escape') { BIG.drag = false; bigClose(); } });
@@ -662,7 +700,7 @@ addEventListener('pointerdown', e => { if (BIG.el && !BIG.el.hidden && !BIG.el.c
 $('#wheelsCol').addEventListener('scroll', () => { BIG.drag = false; bigClose(); });
 {
   const rangesWb = [[REG, () => state.ue, () => UEG.DEF()], [PRIM, () => state.ue, () => UEG.DEF()]];
-  for (const id of ['#regRange', '#prim']) bigHover($(id), () => bigSliders('rwb', 'Ranges · White balance', rangesWb, $('#regRange')));
+  for (const id of ['#regRange', '#prim']) bigHover($(id), () => bigSliders('rwb', 'Ranges · White balance', rangesWb, $('#regRange'), [$('#regRange'), $('#prim')]));
   bigHover(curveCv, () => bigCurve(curveCv));
   bigHover($('#amtRow'), () => bigSliders('amt', 'Grade amount (0 = all default · 1 = as set)', [[AMTDEF, () => state, () => DEF()]], $('#amtRow')));
   bigHover($('#dgAmtRow'), () => bigSliders('dgAmt', 'De-grade amount (0 = none · 1 = as estimated)', [[DGAMTDEF, () => state, () => DEF()]], $('#dgAmtRow')));
