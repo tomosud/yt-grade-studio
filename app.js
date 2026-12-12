@@ -1247,7 +1247,7 @@ function resetUI() {
 for (const name in LOOKS) $('#look').add(new Option(name));
 $('#look').addEventListener('change', e => { // ルックはグレードの設定だけを置き換える (逆グレードなどは残す)。前のグレードは toast の Undo で戻せる
   const l = LOOKS[e.target.value]; if (!l) return;
-  const changed = !gradeIsDef(), undo = gradeUndoable(`Look "${e.target.value}" applied.`); setGrade({ ...gradeOf(DEF()), ...l }); lookIdx = e.target.selectedIndex; if (changed) undo();
+  const changed = !gradeIsDef(), undo = gradeUndoable(`Look "${e.target.value}" applied.`); setGrade({ ...gradeOf(DEF()), ...l }); lookIdx = e.target.selectedIndex; activeKeep = null; renderKeeps(); if (changed) undo(); // Keep の選択の印は外す (今のグレードはその Keep ではない)
 });
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
@@ -1257,7 +1257,7 @@ $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (
 {
   const pop = $('#resetAsk'), btn = $('#reset');
   const close = () => { pop.hidden = true; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', key, true); };
-  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); $('#look').selectedIndex = lookIdx = 0; setGrade(gradeOf(DEF())); undo(); };
+  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); $('#look').selectedIndex = lookIdx = 0; setGrade(gradeOf(DEF())); activeKeep = null; renderKeeps(); undo(); };
   const outside = e => { if (!pop.contains(e.target) && e.target !== btn) close(); };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); } };
   btn.addEventListener('click', () => {
@@ -1940,8 +1940,12 @@ async function dgToGrade() {
     if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
     for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
     const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
-    state.ue = r.P; state.amt = 1; state.amtBase = null; nt.on = true; state.dgFirst = true; TT.sent = ttGrade(); syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
-    toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
+    // Grade の設定は「送ったルックだけ」にする: ホイール・ホワイトバランス・範囲 = 当てはめた値、カーブ = 対角線、全体の強さ = 1.00 (裏の元の値も消す)。
+    // 前のグレードに手が入っていたら、数秒の Undo で戻せるようにする (Keep に入れたものは消えない)
+    const g = { ...gradeOf(DEF()), ue: r.P }, had = !gradeIsDef() && JSON.stringify(gradeOf(state)) !== JSON.stringify(g);
+    const undo = had ? gradeUndoable(`Look sent: the previous grade (wheels, curves, amount) was replaced — fit error ${r.mae.toFixed(1)} / 255.`) : null;
+    nt.on = true; state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); $('#look').selectedIndex = lookIdx = 0; activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    if (undo) undo(); else toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
 $('#dgToGrade').addEventListener('click', dgToGrade);

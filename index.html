@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612122236">
+<link rel="stylesheet" href="style.css?v=202612122240">
 </head>
 <body class="tab-dg">
 <header>
@@ -125,7 +125,7 @@
         <label class="chk" title="Show the de-graded (neutral) picture on the video. In this tab the video shows only the de-grade; the wheels and curves are applied in the Grade tab on top of it (when “De-grade the video first” is on there)."><input type="checkbox" id="dgOn">Apply to the video</label>
       </div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
-      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels."><b>Send the look to ② Grade →</b></button></div>
+      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels. Sending replaces the whole grade in ② Grade: anything that is not part of the look (curves, amount) goes back to default; if ② had changes of its own, Undo brings them back for a few seconds."><b>Send the look to ② Grade →</b></button></div>
     </div>
   </aside>
 
@@ -235,8 +235,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612122236"></script>
-<script src="uegrade.js?v=202612122236"></script>
-<script src="app.js?v=202612122236"></script>
+<script src="colorlab.js?v=202612122240"></script>
+<script src="uegrade.js?v=202612122240"></script>
+<script src="app.js?v=202612122240"></script>
 </body>
 </html>
