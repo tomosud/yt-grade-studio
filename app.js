@@ -945,25 +945,63 @@ function parseYT(s) {
 let player = null, playerOK = false, apiReady = false, stepT = null, stepAt = 0;
 window.onYouTubeIframeAPIReady = () => { apiReady = true; attachPlayer(0); attachPlayer(1); };
 { const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; s.async = true; document.head.append(s); }
-// 最近読み込んだ動画 (20 件) を IndexedDB に覚えておき、URL 欄の横で選べるようにする
-const RECENT_MAX = 20;
+/* URL 欄の横の「Recent」: 上に固定の参照用の動画 (REELS。履歴とは別で、消去や上限の対象にしない)、その下に最近読み込んだ動画 (RECENT_MAX 件、IndexedDB)。
+ * 固定の動画を足すときは REELS に 1 行足す (id が空の行は出さない)。REELS[0] は、何も読み込まれていないときに最初に読む動画 */
+const REELS = [
+  { id: 'JvvNQRHczp8', title: 'Cinematic Color Grades: Reference Reel', len: '11:10' },
+  { id: '', title: 'Everyday Cinematic Looks: Reference Reel of Common Grades', len: '16:52' }, // 公開されたら id を入れる
+].filter(r => /^[\w-]{11}$/.test(r.id));
+const isReel = id => REELS.some(r => r.id === id);
+const RECENT_MAX = 12;
 let recent = [];
+const thumb = id => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+function recentRow(r, del) { // 1 行: サムネイル・題名 (・×)
+  const b = document.createElement('div'); b.className = 'rrow' + (video && !video.local && video.id === r.id ? ' cur' : ''); b.title = (r.title || 'youtu.be/' + r.id) + (r.len ? ' (' + r.len + ')' : '') + ' — click to load in this tab';
+  const im = new Image(); im.loading = 'lazy'; im.alt = ''; im.src = thumb(r.id); im.onerror = () => { im.style.visibility = 'hidden'; }; im.onload = () => { if (im.naturalWidth <= 120) im.style.visibility = 'hidden'; }; // 読めなければ枠だけ (無い動画は 120×90 の灰色の画像が返る)
+  const i = document.createElement('i'); i.append(im); if (r.len) { const l = document.createElement('small'); l.textContent = r.len; i.append(l); }
+  const t = document.createElement('span'); t.textContent = r.title || 'youtu.be/' + r.id; b.append(i, t);
+  b.addEventListener('click', () => { recentShow(false); loadVideo({ id: r.id, start: 0 }); saveHash(); saveSession(); });
+  if (del) { const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '×'; x.title = 'Remove from the history'; x.addEventListener('click', e => { e.stopPropagation(); del(); }); b.append(x); }
+  return b;
+}
 function renderRecent() {
-  const s = $('#recent'); s.replaceChildren(new Option(`Recent (${recent.length})`, ''));
-  for (const r of recent) s.add(new Option(r.title || 'youtu.be/' + r.id, r.id));
-  s.disabled = !recent.length;
+  const hist = recent.filter(r => !isReel(r.id)), pop = $('#recentPop'), h = (txt, tip) => { const e = document.createElement('div'); e.className = 'rhead'; e.title = tip; e.textContent = txt; return e; };
+  $('#recent').textContent = `Recent (${hist.length}) ▾`;
+  const parts = [];
+  if (REELS.length) parts.push(h('Reference reels', 'Reference videos of graded shots: always listed here, not part of the history'), ...REELS.map(r => recentRow(r)));
+  const rh = h('Recent', `Videos you loaded, newest first (last ${RECENT_MAX}, stored in this browser)`), clr = document.createElement('button');
+  clr.type = 'button'; clr.textContent = 'Clear history'; clr.title = 'Remove all videos from the history (the reference reels, the videos in the tabs and your grade stay). You can undo it for a few seconds'; clr.disabled = !hist.length;
+  clr.addEventListener('click', e => { e.stopPropagation(); recentClear(); }); rh.append(clr); parts.push(rh);
+  if (hist.length) for (const r of hist) parts.push(recentRow(r, () => recentDel(r.id)));
+  else { const e = document.createElement('div'); e.className = 'rnone'; e.textContent = 'No videos yet'; parts.push(e); }
+  pop.replaceChildren(...parts);
 }
 function saveRecent() { renderRecent(); if (idbReadOK) idb.set('recent', recent).catch(e => console.warn('IndexedDB write failed', e)); }
 function pushRecent(id) {
+  if (isReel(id)) { renderRecent(); return; } // 固定の動画は履歴に入れない
   const old = recent.find(r => r.id === id);
   recent = [{ id, title: old ? old.title : '' }, ...recent.filter(r => r.id !== id)].slice(0, RECENT_MAX); saveRecent();
 }
+function recentUndo(prev, msg) { toastUndo(msg, () => { recent = [...recent, ...prev.filter(p => !recent.some(r => r.id === p.id))].slice(0, RECENT_MAX); saveRecent(); }); } // 消したあとに読んだ動画は残す
+function recentClear() { const prev = recent; if (!prev.length) return; recent = []; saveRecent(); recentUndo(prev, 'History cleared.'); }
+function recentDel(id) { const prev = recent; recent = recent.filter(r => r.id !== id); saveRecent(); recentUndo(prev, 'Removed from the history.'); }
+const titleAsked = new Set();
+function recentTitles() { // 題名の無い行は YouTube の oEmbed から補う (1 本につき 1 回)
+  for (const r of recent) if (!r.title && !titleAsked.has(r.id)) {
+    titleAsked.add(r.id);
+    fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + r.id)).then(q => q.ok ? q.json() : null)
+      .then(j => { const q = recent.find(x => x.id === r.id); if (j && j.title && q && !q.title) { q.title = String(j.title).slice(0, 120); saveRecent(); } }).catch(() => {});
+  }
+}
+function recentShow(on) { $('#recentPop').hidden = !on; $('#recent').classList.toggle('open', on); if (on) { renderRecent(); recentTitles(); } }
+$('#recent').addEventListener('click', () => recentShow($('#recentPop').hidden));
+addEventListener('pointerdown', e => { if (!$('#recentPop').hidden && !e.target.closest('#recentWrap')) recentShow(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#recentPop').hidden) recentShow(false); });
 function noteTitle() { // タイトルはプレイヤー API から取れた時点で補う
   if (isLocal()) return;
   const d = playerOK && player.getVideoData ? player.getVideoData() : null; if (!d || !d.video_id || !d.title) return;
   const r = recent.find(q => q.id === d.video_id); if (r && r.title !== d.title) { r.title = String(d.title).slice(0, 120); saveRecent(); }
 }
-$('#recent').addEventListener('change', e => { const id = e.target.value; e.target.selectedIndex = 0; if (id) loadVideo({ id, start: 0 }); });
 /* プレイヤーは 2 つまで (iframe 2 枚)。タブごとに別の動画なら別のプレイヤーで持ち、タブの切り替えは表示・非表示だけにする:
  * 読み直さない (cue しない) ので、最後に見ていたコマ・位置・状態がそのまま残り、再生前のサムネイル表示に戻らない。隠した側は一時停止する。
  * 同じ動画なら同じプレイヤーを使い、何もしない。player / playerOK は表示中のプレイヤーを指す */
@@ -985,6 +1023,7 @@ function attachPlayer(i) {
   try {
     s.p = new YT.Player(ytEls[i], { events: {
       onReady: () => { s.ok = true; if (i === slot) { player = s.p; playerOK = true; } noteTitle(); const v = s.want; if (v && v.id === s.vid && v.start % 1 && s.p.getPlayerState() !== 1) s.p.cueVideoById({ videoId: v.id, startSeconds: v.start }); }, // URL の start は整数秒: 秒の端数まで合わせる // URL の start は整数秒: 秒の端数まで合わせ直す
+      onError: e => { if (i !== slot) return; const c = e.data; toast(c === 101 || c === 150 ? 'This video cannot be played here: its owner does not allow embedding, or it does not exist. Pick another video' : c === 100 ? 'This video was not found (removed or private). Pick another video' : `YouTube could not play this video (error ${c}). Pick another video`); },
       onStateChange: e => { if (i !== slot) return; if (e.data === 1) stepT = null; noteTitle(); if (typeof dgAutoOnState === 'function') dgAutoOnState(e.data); },
     } });
     if (i === slot) player = s.p;
@@ -2202,7 +2241,7 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
   try {
     s = await idb.get('session');
     const r = await idb.get('recent');
-    if (Array.isArray(r)) recent = r.filter(q => q && /^[\w-]{11}$/.test(q.id)).slice(0, RECENT_MAX).map(q => ({ id: q.id, title: typeof q.title === 'string' ? q.title : '' }));
+    if (Array.isArray(r)) recent = r.filter(q => q && /^[\w-]{11}$/.test(q.id) && !isReel(q.id)).slice(0, RECENT_MAX).map(q => ({ id: q.id, title: typeof q.title === 'string' ? q.title : '' }));
     idbReadOK = true;
   } catch (e) { console.warn('IndexedDB read failed', e); }
   renderRecent();
@@ -2232,6 +2271,7 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     if (tabVid[curTab()]) loadVideo(tabVid[curTab()]);
     else if (s.video && /^[\w-]{11}$/.test(s.video.id)) { const keep = { ...tabVid }; loadVideo({ id: s.video.id, start: Math.max(0, +s.video.start || 0) }); Object.assign(tabVid, keep); }
   }
+  if (!video && !tabVid.dg && !tabVid.grade && REELS.length) loadVideo({ id: REELS[0].id, start: 0 }); // 何も読み込まれていない (初めて開いた): 参照用の 1 本目
   const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
   setTab(curTab());
   restored = true; saveSession();

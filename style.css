@@ -30,7 +30,26 @@ h1 span { color: var(--tx); font-weight: 400; }
   flex: 1; min-width: 140px; background: #111214; border: 1px solid var(--line);
   border-radius: 4px; padding: 5px 9px;
 }
-#recent { width: 150px; flex: 0 0 auto; }
+#recentWrap { position: relative; flex: 0 0 auto; }
+#recent { min-width: 104px; }
+#recent.open { border-color: var(--acc); }
+#recentPop { position: absolute; z-index: 50; top: calc(100% + 4px); right: 0; width: 360px; max-height: min(70vh, 620px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 24px #000a; padding: 4px; }
+#recentPop .rhead { display: flex; align-items: center; justify-content: space-between; color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 6px 3px; }
+#recentPop .rhead button { padding: 1px 7px; font-size: 11px; text-transform: none; letter-spacing: 0; }
+#recentPop .rhead button:disabled { opacity: .4; cursor: default; }
+#recentPop .rhead + .rhead, #recentPop .rrow + .rhead { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
+#recentPop .rrow { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 4px; cursor: pointer; }
+#recentPop .rrow:hover { background: var(--panel2); }
+#recentPop .rrow.cur { box-shadow: inset 2px 0 0 var(--acc); background: #2a2d3280; }
+#recentPop .rrow i { position: relative; flex: 0 0 64px; height: 36px; background: #111214; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+#recentPop .rrow img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#recentPop .rrow i small { position: absolute; right: 1px; bottom: 1px; background: #000c; font-size: 9px; font-style: normal; padding: 0 2px; border-radius: 2px; }
+#recentPop .rrow span { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.3; }
+#recentPop .rrow .x { flex: 0 0 auto; padding: 0 6px; background: none; border-color: transparent; color: var(--dim); visibility: hidden; }
+#recentPop .rrow:hover .x { visibility: visible; }
+#recentPop .rrow .x:hover { color: var(--tx); border-color: var(--line); }
+#recentPop .rnone { color: var(--dim); padding: 6px; }
 #url:focus { outline: 1px solid var(--acc); }
 .chk { display: flex; align-items: center; gap: 4px; color: var(--dim); }
 #splitPos { width: 80px; }

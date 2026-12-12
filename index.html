@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612122040">
+<link rel="stylesheet" href="style.css?v=202612122219">
 </head>
 <body class="tab-dg">
 <header>
@@ -15,9 +15,9 @@
   <form id="urlForm">
     <span id="vidFor" title="Each tab keeps its own video. A tab that has never loaded one shows the video of the other tab. Pick the same video from Recent to make them the same again."></span>
     <input id="url" placeholder="Paste a YouTube URL…" autocomplete="off" spellcheck="false">
-    <select id="recent" title="Recently loaded videos (last 20, stored in this browser)"></select>
+    <div id="recentWrap"><button type="button" id="recent" title="Reference reels and the videos you loaded recently (last 12, stored in this browser)">Recent ▾</button><div id="recentPop" hidden></div></div>
     <button type="submit" class="primary">Load</button>
-    <button type="button" id="openFile" title="Open a video file from this computer instead of YouTube (or drop it on the video). The file stays in your browser: nothing is uploaded. Only the last file is remembered.">File…</button>
+    <button type="button" id="openFile" title="Open a video file from this computer instead of YouTube (or drop it on the video). The file stays in your browser: nothing is uploaded. Each tab remembers its own file.">File…</button>
     <button type="button" id="lvResume" class="primary" hidden></button>
     <input type="file" id="vfile" accept="video/*,.mkv,.mov" hidden>
   </form>
@@ -234,8 +234,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612122040"></script>
-<script src="uegrade.js?v=202612122040"></script>
-<script src="app.js?v=202612122040"></script>
+<script src="colorlab.js?v=202612122219"></script>
+<script src="uegrade.js?v=202612122219"></script>
+<script src="app.js?v=202612122219"></script>
 </body>
 </html>
