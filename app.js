@@ -1015,12 +1015,26 @@ for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).
 });
 /* ---------- UE に貼る値 ---------- */
 function ueFill() {
-  const f = $('#ueFmt').value, P = state.ue;
-  $('#ueText').value = f.startsWith('d:') ? UEG.detailsText(P, f.slice(2)) : f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
-  $('#ueNote').textContent = (f === 'd:all' ? 'In the Details panel of a Post Process Volume: open Color Grading, open the Temperature / Global / Shadows / Midtones / Highlights groups but keep the wheels themselves folded, make the panel tall enough to show every row, then right-click the "Color Grading" heading → Paste All Properties in Category (or Shift + left click on it). UE only fills the rows that are on screen, and it does not tick the override checkboxes: tick them yourself (or use the New Post Process Volume format, which sets everything). Keep the Misc group folded so that it is not changed.'
-    : f.startsWith('d:') ? 'In the Details panel of a Post Process Volume: open this group (its rows must be on screen), then right-click the group name → Paste All Properties in Group (or Shift + left click on it). UE does not tick the override checkboxes: tick them yourself.'
-    : f === 't3d' ? 'Copy, click the level viewport in UE and use Edit → Paste (Ctrl+V): a new unbound Post Process Volume is created with every value and override set.' : f === 'settings' ? 'The Settings value of a Post Process Volume (T3D / Python import_text).' : 'One property per line, for reading or typing in by hand.')
-    + (curvesId() ? '' : ' Curves are not part of these values: export the LUT instead if you use them.');
+  const f = $('#ueFmt').value, P = state.ue, T = $('#ueText');
+  T.value = f === 'py' ? UEG.pyText(P) : f === 'pyreset' ? UEG.pyResetText() : f.startsWith('d:') ? UEG.detailsText(P, f.slice(2)) : f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
+  T.classList.toggle('wrap', f === 'py' || f === 'pyreset' || f === 'settings'); // 1 行の書式は折り返して全部見せる
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const ol = a => '<ol>' + a.map(t => '<li>' + esc(t) + '</li>').join('') + '</ol>';
+  const p = t => '<p>' + esc(t) + '</p>';
+  const N = {
+    py: ol(['One-time setup: enable Edit > Plugins > Python Editor Script Plugin and restart Unreal.',
+      'Select the Post Process Volume(s) to update. With nothing selected, the volume named PPV_YTGrade is used, or a new unbound one is created.',
+      'Open Window > Output Log, keep the input mode on Cmd, paste this line and press Enter.',
+      'It writes all 25 color grading values with their override checkboxes and resets the Misc color grading settings (including the Color Grading LUT). Pasting again replaces everything. Ctrl+Z undoes it.'])
+      + '<p class="warn">' + esc('Note: every wheel is overridden, so lower-priority volumes no longer affect these settings.') + '</p>',
+    pyreset: p('Paste into the Output Log (Cmd mode) the same way. It returns the color grading of the selected volume(s) (or PPV_YTGrade) to default and clears the override checkboxes. Nothing is created.'),
+    'd:all': p('In the Details panel of a Post Process Volume: open Color Grading, open the Temperature / Global / Shadows / Midtones / Highlights groups but keep the wheels themselves folded, make the panel tall enough to show every row, then right-click the "Color Grading" heading → Paste All Properties in Category (or Shift + left click on it). UE only fills the rows that are on screen, and it does not set the override checkboxes: tick them yourself (or use the Python format, which sets everything). Keep the Misc group folded so that it is not changed.'),
+    t3d: p('Copy, click the level viewport in UE and use Edit → Paste (Ctrl+V): a new unbound Post Process Volume is created with every value and override set. It adds a new volume every time: delete the old one yourself.'),
+    settings: p('The Settings value of a Post Process Volume (T3D / Python import_text).'),
+    list: p('One property per line, for reading or typing in by hand.'),
+  };
+  $('#ueNote').innerHTML = (N[f] || p('In the Details panel of a Post Process Volume: open this group (its rows must be on screen), then right-click the group name → Paste All Properties in Group (or Shift + left click on it). UE does not set the override checkboxes: tick them yourself.'))
+    + (curvesId() && f !== 'pyreset' ? '' : f === 'pyreset' ? '' : p('Curves are not part of these values: export the LUT instead if you use them.'));
 }
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
 $('#ueFmt').addEventListener('change', ueFill);
