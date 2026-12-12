@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121402">
+<link rel="stylesheet" href="style.css?v=202612121408">
 </head>
 <body class="tab-dg">
 <header>
@@ -36,6 +36,7 @@
     <div class="phead"><b>SOURCE</b><small>what the grade starts from</small></div>
     <div id="grAutoBar" class="on" title="De-grade the video first: show it neutral, then the lens and the grade. Uses the look analyzed in ① De-grade when it is the same video; otherwise each paused frame is analyzed here automatically. LUT export and UE values contain the grade only (wheels + curves), never the de-grade.">
       <div class="autohead"><b>DE-GRADE FIRST</b><span id="grAutoState">ON</span><button id="grAutoBtn">Turn off</button></div>
+      <div id="grFlow" class="flow"></div>
       <p id="grSrc"></p>
       <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
       <div id="grPrev" hidden>
@@ -132,7 +133,7 @@
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <img id="pinRef" alt="" hidden title="Double-click (or Esc): back to the video">
-      <div id="gradeOv" class="ov"></div>
+      <div id="gradeOvA" class="ov"></div><div id="gradeOv" class="ov"></div>
       <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA"></span><span id="swB"></span></div>
       <div id="samp" hidden><div id="sampBox" title="Sample area: only these pixels are used to estimate the de-grade. Drag inside to move, drag a handle to resize, double-click: whole frame"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><span class="sbtn"><button id="sampReset" title="Back to the whole frame">Reset</button><button id="sampDone" title="Stop editing (Esc)">Done</button></span></div></div>
       <div id="swCatch" hidden></div>
@@ -198,6 +199,8 @@
 <svg id="defs" width="0" height="0" aria-hidden="true" focusable="false">
   <filter id="grade0" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
   <filter id="grade1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
+  <filter id="gradeA0" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
+  <filter id="gradeA1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"></filter>
 </svg>
 <dialog id="shareDlg">
   <h3>Share link</h3>
@@ -223,8 +226,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121402"></script>
-<script src="uegrade.js?v=202612121402"></script>
-<script src="app.js?v=202612121402"></script>
+<script src="colorlab.js?v=202612121408"></script>
+<script src="uegrade.js?v=202612121408"></script>
+<script src="app.js?v=202612121408"></script>
 </body>
 </html>

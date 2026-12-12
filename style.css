@@ -64,13 +64,13 @@ dialog .chk { margin: 4px 0; }
   container-type: size;
 }
 #stage {
-  position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden;
+  position: relative; aspect-ratio: 16 / 9; background: #000; overflow: hidden; overflow: clip; /* clip: 中の要素へのスクロール (フォーカス・scrollIntoView) で動画がずれないように */
   width: min(100cqw, 100cqh * 16 / 9);
 }
 #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; }
 #yt { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
 .ov { position: absolute; pointer-events: none; }
-#gradeOv { top: 0; right: 0; bottom: 0; left: 0; }
+#gradeOv, #gradeOvA { top: 0; right: 0; bottom: 0; left: 0; }
 /* 比較の境界。線とノブだけがポインタを受け、ほかは動画の操作を素通しする */
 #swipe { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
 #swipe[hidden], #swCatch[hidden] { display: none; }
@@ -80,6 +80,8 @@ dialog .chk { margin: 4px 0; }
 #swKnob::before { content: ''; position: absolute; inset: -7px; } /* 掴める範囲を見た目より広く */
 /* 線の両側のラベル (Original / De-graded など)。普段は薄く、線・ノブに乗せたとき・ドラッグ中・Split をオンにした直後ははっきり */
 #swA, #swB { position: absolute; left: 0; top: 0; padding: 1px 6px; border-radius: 3px; font-size: 10px; line-height: 14px; font-weight: 600; color: #fff; white-space: nowrap; background: #000000a6; opacity: .45; transition: opacity .25s; pointer-events: none; }
+#swA .ldot, #swB .ldot { width: 9px; height: 9px; margin-right: 4px; vertical-align: -1px; }
+#swA.pick { pointer-events: auto; cursor: pointer; border: 1px dashed #fff8; } #swA.pick:hover { opacity: 1; border-color: #fff; }
 #swipe.loud #swA, #swipe.loud #swB, #swLine:hover ~ span, #swKnob:hover ~ span { opacity: 1; }
 #swCatch { position: absolute; inset: 0; z-index: 3; cursor: move; }
 /* De-grade のサンプル領域。外側を暗く (枠いっぱいのときは暗くしない)。編集中だけポインタを受ける */
@@ -228,6 +230,16 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #dgAutoBtn, #grAutoBtn { margin-left: auto; padding: 2px 8px; }
 #dgAutoMsg, #grSrc { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
 #grAutoBar.wait #grSrc { color: var(--acc); }
+/* 色の丸 (タブの丸と同じ作り)。黒い細い輪 + 薄い明るい輪 */
+.ldot { display: inline-block; flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px #0a0a0a, 0 0 0 2px #ffffff80; font-style: normal; }
+/* SOURCE の流れの図 */
+#grFlow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 6px 0 2px; }
+#grFlow > b { color: var(--dim); font-weight: 400; }
+#grFlow .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px 2px 4px; border: 1px solid #4a4e57; border-radius: 11px; font-size: 11px; line-height: 16px; background: #0004; white-space: nowrap; }
+#grFlow .chip.dg { cursor: pointer; border-color: #4caf72; } #grFlow .chip.dg:hover { background: #4caf7222; }
+#grFlow .chip.waiting { border-style: dashed; border-color: var(--acc); color: var(--acc); opacity: .8; }
+#grFlow .chip.off { border-style: dashed; color: var(--dim); text-decoration: line-through; }
+#grFlow .chip.lens { color: var(--dim); padding-left: 7px; }
 #dgCapBtn, #grCapBtn { margin-top: 6px; }
 #grPrev { margin-top: 6px; }
 #grPrev[hidden] { display: none; }

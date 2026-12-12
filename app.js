@@ -76,7 +76,12 @@ const neutralForeign = () => curTab() === 'grade' && !!tabVid.dg && !!video && t
 const ctrls = {};
 const yt = $('#yt'), stage = $('#stage'), filters = [$('#grade0'), $('#grade1')];
 let flip = 0;
-const gradeOv = $('#gradeOv');
+const gradeOv = $('#gradeOv'), gradeOvA = $('#gradeOvA'), filtersA = [$('#gradeA0'), $('#gradeA1')];
+// 今の映像に掛けている逆グレード: De-grade タブは ① の結果 (Apply to the video がオンのとき)、Grade タブは grNeutral。固定した参照写真には掛けない
+const vidNeutral = () => PIN.it ? null : curTab() === 'grade' ? grNeutral() : neutralParams();
+// Split の元の側: 'orig' = 元の映像、'dg' = 逆グレードしただけの絵 (Grade タブで逆グレードが掛かっているときだけ選べる。保存はしない)
+let splitA = 'orig';
+const splitADg = () => splitA === 'dg' && curTab() === 'grade' && !!vidNeutral();
 const BACKDROP = /Chrome\//.test(navigator.userAgent) && CSS.supports('backdrop-filter', 'url(#a)');
 
 /* ---------- math ---------- */
@@ -132,20 +137,23 @@ function gaShow() { const e = $('#grApprox'); if (e) e.textContent = GA.key ? `V
 UEG.ready.then(() => { ueReady = true; update(); }, e => { console.error(e); toast('Could not load the UE tone map table: the grade is not applied'); });
 
 /* ---------- filter graph ---------- */
-function buildFilter(splitInFilter) {
+// onlyDg: 逆グレードの段だけ (Split の元の側を「De-graded」にするときに、その側に掛ける)
+function buildFilter(splitInFilter, onlyDg) {
   const S = state; let cur = 'SourceGraphic', n = 0, h = '';
   const add = (tag, attrs, inner = '') => { const r = 's' + (++n); h += `<${tag} ${attrs} result="${r}">${inner}</${tag}>`; return r; };
   const arith = (a, b, k2, k3, k4 = 0) => add('feComposite', `in="${a}" in2="${b}" operator="arithmetic" k1="0" k2="${k2}" k3="${k3}" k4="${k4}"`);
 
   // Chromium は feComponentTransfer の表の出力を 8bit に切り捨てるので、半階調ぶん足して四捨五入にする (CPU 側の計算 = LUT 書き出しと合わせるため。実測で確認)
   const HALF = 0.5 / 255, up = t => t.split(' ').map(v => Math.min(1, +v + HALF).toFixed(4)).join(' ');
-  const np = PIN.it ? null : curTab() === 'grade' ? grNeutral() : neutralParams(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない
+  const np = vidNeutral(); // 固定した参照写真は中立な素材なので、逆グレードの段は掛けない
   if (np) { // 逆グレード: カーブ → 行列 → カーブ。ユーザーのグレードはこの後に掛かる
     const tv = k => k.map(v => Math.min(1, +v + HALF).toFixed(4)).join(' '), tf = c => ['R', 'G', 'B'].map((n, i) => `<feFunc${n} type="table" tableValues="${tv(c[i])}"/>`).join('');
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c1));
     cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${np.m[i * 3]} ${np.m[i * 3 + 1]} ${np.m[i * 3 + 2]} 0 ${np.b[i]}`).join(' ')} 0 0 0 1 0"`);
     cur = add('feComponentTransfer', `in="${cur}"`, tf(np.c2));
   }
+  if (onlyDg) return h;
+  const dgOut = cur; // Split の元の側を De-graded にするとき、SVG の中で切り分ける版はこれを元の側に使う
   const GR = curTab() === 'grade'; // De-grade タブの映像は逆グレードの結果だけ (レンズ・ホイール・カーブは Grade タブで掛かる)
   // レンズ: 色を変える前の絵に掛ける (逆グレードの後、ホイールの前)。固定した参照写真には掛けない (色だけを見る)
   const LENS = GR && !PIN.it;
@@ -170,7 +178,7 @@ function buildFilter(splitInFilter) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}"><polygon points="${poly}" fill="#fff"/></svg>`;
     const f = add('feImage', `x="0" y="0" width="${w}" height="${hgt}" preserveAspectRatio="none" href="data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}"`);
     const m = add('feComposite', `in="${cur}" in2="${f}" operator="in"`);
-    h += `<feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="${m}"/></feMerge>`;
+    h += `<feMerge><feMergeNode in="${splitADg() ? dgOut : 'SourceGraphic'}"/><feMergeNode in="${m}"/></feMerge>`;
   }
   return h;
 }
@@ -189,7 +197,11 @@ function render() {
     // 上に重ねた透明レイヤーの backdrop-filter として掛ける
     gradeOv.style.backdropFilter = ref;
     const W = Math.max(1, stage.clientWidth), H = Math.max(1, stage.clientHeight); // 斜めの境界: 処理後の側だけを切り抜く (割合で持つので Theater / Fullscreen でもずれない)
-    gradeOv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : '';
+    const poly = sg => `polygon(${splitPoly(W, H, sg).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})`;
+    gradeOv.style.clipPath = split && !off ? poly(1) : '';
+    // Split の元の側を De-graded にするとき: もう 1 枚の重ねレイヤーで、元の側にだけ逆グレードの段を掛ける
+    const aDg = split && !off && splitADg(), fa = filtersA[flip]; fa.innerHTML = aDg ? buildFilter(false, true) : ''; filtersA[flip ^ 1].innerHTML = '';
+    gradeOvA.style.backdropFilter = aDg ? `url(#${fa.id})` : 'none'; gradeOvA.style.clipPath = aDg ? poly(-1) : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
   splitDraw(split && !off); sampDraw(); tabTint(); resetUI();
@@ -198,8 +210,8 @@ function render() {
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
 /* ---------- 比較 (Split) の境界: ノブ = 移動、線 = ノブを中心に回転 (Fusion の A/B ワイプと同じ操作) ---------- */
 // 処理後の側の多角形 (w x h px の枠を、ノブを通る線で切った片側)。法線 (cos, sin) の向きの側が処理後 (角度 0 = 縦の線で右側)
-function splitPoly(w, h) {
-  const a = splitAng * Math.PI / 180, nx = Math.cos(a), ny = Math.sin(a);
+function splitPoly(w, h, sg = 1) { // sg = -1: 反対側 (元の側)
+  const a = splitAng * Math.PI / 180, nx = Math.cos(a) * sg, ny = Math.sin(a) * sg;
   const kx = splitPos * w, ky = splitY * h, side = q => (q[0] - kx) * nx + (q[1] - ky) * ny;
   const box = [[0, 0], [w, 0], [w, h], [0, h]], out = [];
   for (let i = 0; i < 4; i++) { // 1 本の線で多角形を切る (Sutherland–Hodgman)
@@ -231,20 +243,32 @@ function splitDraw(on) {
     return null;
   };
   const put = (el, r) => { el.style.visibility = r ? '' : 'hidden'; if (r) el.style.transform = `translate(${(r[0] + r[2]) / 2}px, ${(r[1] + r[3]) / 2}px) translate(-50%, -50%)`; };
-  const setT = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const setT = (el, l, pre = '', post = '') => { // 色の丸 (流れの図・タブと同じ色) + 文字
+    const k = pre + l.t + post + l.d.map(d => TT.grad[d] || '').join('|'); if (el.dataset.k === k) return; el.dataset.k = k;
+    el.innerHTML = pre + l.d.map(d => `<i class="ldot" style="background:${TT.grad[d] || '#777'}"></i>`).join('') + l.t.replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;') + post;
+  };
   const A = $('#swA'), B = $('#swB'); setT(A, ta); setT(B, tb);
+  A.classList.toggle('pick', !!ta.pick); A.title = !ta.pick ? '' : splitADg() ? 'This side: the de-graded picture, before the grade. Click: show the original video here' : 'This side: the original video. Click: show the de-graded picture (before the grade) here, to see the grade alone';
   let ra = fit(A, -1), rb = fit(B, 1);
-  if (!ra) { setT(A, (arrow(-1) + ' ' + ta)); ra = fit(A, 1, rb); }
-  if (!rb) { setT(B, (tb + ' ' + arrow(1))); rb = fit(B, -1, ra); }
+  if (!ra) { setT(A, ta, arrow(-1) + ' '); ra = fit(A, 1, rb); }
+  if (!rb) { setT(B, tb, '', ' ' + arrow(1)); rb = fit(B, -1, ra); }
   put(A, ra); put(B, rb);
   $('#splitPos').value = splitPos;
 }
 // 線の両側の絵が何か。De-grade タブ: 逆グレードだけ (Apply to the video がオンのとき)。Grade タブ: 逆グレード (オンで、参照画像でないとき) とレンズ・ホイール・カーブ
+// { t: 文字, d: 添える色の丸 (TT.grad のキー), pick: 元の側をクリックで Original / De-graded に切り替えられる }
 function splitLabels() {
-  if (curTab() === 'dg') return ['Original', neutralParams() ? 'De-graded' : 'Unchanged (de-grade not applied)'];
-  const dgd = !PIN.it && !!grNeutral(), gr = !gradeNeutral() || (!PIN.it && (state.bloom > 0 || Math.abs(state.sharpen || 0) > 1e-3)); // 固定した参照画像には逆グレードもレンズも掛けない
-  return ['Original', dgd && gr ? 'De-graded + graded' : dgd ? 'De-graded' : gr ? 'Graded' : 'Unchanged'];
+  const O = { t: 'Original', d: ['orig'] };
+  if (curTab() === 'dg') return [O, neutralParams() ? { t: 'De-graded', d: ['dg'] } : { t: 'Unchanged (de-grade not applied)', d: ['orig'] }];
+  const dgd = !!vidNeutral(), gr = !gradeNeutral() || lensOn(); // 固定した参照画像には逆グレードもレンズも掛けない
+  const a = dgd && splitA === 'dg' ? { t: 'De-graded', d: ['dg'], pick: true } : { ...O, pick: dgd };
+  return [a, dgd && gr ? { t: 'De-graded + graded', d: ['dg', 'grade'] } : dgd ? { t: 'De-graded', d: ['dg'] } : gr ? { t: 'Graded', d: ['grade'] } : { t: 'Unchanged', d: ['orig'] }];
 }
+const lensOn = () => !PIN.it && (state.bloom > 0 || Math.abs(state.sharpen || 0) > 1e-3); // Grade タブでレンズが掛かっている
+$('#swA').addEventListener('pointerdown', e => { // 元の側のラベル: Original ⇔ De-graded (グレード前の中立の絵)
+  if (e.button !== 0 || !e.currentTarget.classList.contains('pick')) return; e.preventDefault(); e.stopPropagation();
+  splitA = splitA === 'dg' ? 'orig' : 'dg'; swLoud(1500); update();
+});
 // ラベルは普段は控えめ。Split をオンにした直後・ドラッグ中はしばらくはっきり出す (線やノブに乗せたときは CSS の :hover)
 let swLoudT = 0;
 function swLoud(ms) { $('#swipe').classList.add('loud'); clearTimeout(swLoudT); if (ms) swLoudT = setTimeout(() => $('#swipe').classList.remove('loud'), ms); }
@@ -1503,20 +1527,27 @@ function gradeSide() {
  * 丸の中は左 (暗) → 右 (明) のグラデーション。各明るさのグレーをその LUT に通した色かぶりを、LUT の図の背景と同じ計算 (lutCast、2.5 倍) で求め、
  * 図より明るいグレーに足す (小さくても色が分かるように)。ルックが無い / グレードが既定なら、ただのグレーのグラデーション。
  * 今いるタブは今までどおりオレンジの塗りで示す。sent = Send したときのグレード (比べて title に「Send から変えたか」を出す。保存はしない) */
-const TT = { key: '', timer: 0, sent: '' }, ttGrade = () => JSON.stringify([state.ue, state.curves]), ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent]); };
+// grad: 同じ作りのグラデーション (CSS)。orig = 無彩色、look = ① のルック、dg = 今の映像に掛けている逆グレードの変換 (#lutInv と同じ向き)、grade = 今のグレード。
+// 流れの図 (SOURCE) と Split のラベルの丸もこれを使う
+const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves]), ttKey = () => { const nt = state.neutral; return JSON.stringify([nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
+function swGrad(fn) { // グレーの暗 → 明をその変換に通した色かぶり (LUT の図と同じ lutCast、2.5 倍) を、明るめのグレーに足した横のグラデーション
+  const f = fn || (c => c), stops = [];
+  for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
+  return `linear-gradient(90deg, ${stops.join(', ')})`;
+}
 const lutSw = (d, v) => d.map(q => 0.1 + 0.55 * v + q); // 丸の地のグレー (図の背景 lutBg より明るい)
 function tabTint() {
   const key = ttKey(); if (key === TT.key || TT.timer) return;
   TT.timer = setTimeout(() => { // ドラッグ中は間引く
     TT.timer = 0; const nt = state.neutral; TT.key = ttKey();
     const np = nt && nt.p ? neutralEff(nt) : null, fns = { dg: np ? CL.cmcInverseFn(np) : null, grade: gradeNeutral() ? null : gradeColorFn() };
+    const vn = vidNeutral(); TT.grad = { orig: swGrad(null), look: swGrad(fns.dg), dg: swGrad(vn ? c => CL.cmcApply(vn, c) : null), grade: swGrad(fns.grade) };
     for (const [t, fn] of Object.entries(fns)) {
-      const f = fn || (c => c), stops = [];
-      for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
-      const sw = $(`#tabs [data-tab=${t}] .tsw`); sw.style.background = `linear-gradient(90deg, ${stops.join(', ')})`;
+      const sw = $(`#tabs [data-tab=${t}] .tsw`); sw.style.background = t === 'dg' ? TT.grad.look : TT.grad.grade;
       sw.title = t === 'dg' ? (fn ? 'Look extracted in ① De-grade' : 'No look extracted yet')
         : !fn ? 'No grade yet' : !TT.sent ? 'Current grade' : TT.sent === ttGrade() ? 'Current grade — same as the look sent from ①' : 'Current grade — changed since Send';
     }
+    flowDraw(); update(); // 流れの図と Split のラベルの丸も同じ色に
   }, 120); // 待つ間に変わった値も、描くときに読むので取りこぼさない
 }
 function tabUI() {
@@ -1528,6 +1559,21 @@ function tabUI() {
   sampDraw();
 }
 // Grade タブの「逆グレードしてからグレード」の状態: 何が掛かっているか / 次に何をすればよいか
+/* SOURCE の流れの図: 今 Grade タブの映像に掛かっている段を、色の丸 (タブの丸と同じ作り) つきのチップを矢印でつないで示す。
+ * 逆グレードがオン: Original → De-grade → (Lens) → Grade。推定待ちなら De-grade は破線・薄く。オフ / 固定した参照写真: Original → (Lens) → Grade。
+ * De-grade のチップを押すと、Turn off / Turn on と同じ切り替え */
+function flowDraw() {
+  const el = $('#grFlow'); if (!el) return;
+  const on = state.dgFirst && !PIN.it, has = !!vidNeutral(), G = { orig: '#777', grade: '#777', ...TT.grad };
+  const chip = (cls, dot, name, tip) => `<span class="chip ${cls}" title="${tip}">${dot ? `<i class="ldot" style="background:${dot}"></i>` : ''}${name}</span>`;
+  const parts = [chip('', G.orig, PIN.it ? 'Pinned image' : 'Original', PIN.it ? 'The pinned reference image (neutral material)' : 'The video as it is')];
+  if (on) parts.push(chip('dg' + (has ? '' : ' waiting'), has ? G.dg : '', has ? 'De-grade' : 'De-grade (waiting)', (has ? 'De-grade: removes the look of the video (same color as the de-grade LUT). ' : 'De-grade: no estimate yet — the video is shown as it is until it is estimated. ') + 'Click: turn off'));
+  else if (!PIN.it && video) parts.push(chip('dg off', '', 'De-grade off', 'De-grade first is off. Click: turn on'));
+  if (lensOn()) parts.push(chip('lens', '', 'Lens', 'Sharpen / soften and bloom (LENS)'));
+  parts.push(chip('', G.grade, 'Grade', 'The wheels, white balance and curves (the color in the ② Grade tab)'));
+  const h = parts.join('<b>→</b>'); if (el.innerHTML !== h) el.innerHTML = h;
+}
+$('#grFlow').addEventListener('click', e => { if (e.target.closest('.chip.dg')) $('#grAutoBtn').click(); });
 function grUI() {
   const src = grSource(), on = state.dgFirst, cap = !!capStream, g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
   const auto = on && !!video && !PIN.it && src !== 'dg'; // 一時停止のたびに推定し直す状態
@@ -1537,15 +1583,15 @@ function grUI() {
   $('#grCapBtn').hidden = !auto || cap || !$('#capGate').hidden;
   const M = { ml: 'ML model', stat: 'statistical', none: 'no estimator' };
   const msg = !video ? 'Load a video. Its de-grade is estimated automatically, then the lens and the wheels act on the neutral picture.'
-    : !on ? 'Off: the lens and the wheels act on the video as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
-    : PIN.it ? 'Pinned reference image: it is neutral material, so it is not de-graded (and the lens is not applied).'
+    : !on ? 'Off: the video is graded as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
+    : PIN.it ? 'Pinned reference image: neutral material, so it is not de-graded (and the lens is not applied).'
     : GRS.msg ? GRS.msg
-    : src === 'dg' ? 'De-graded with the look analyzed in ① De-grade (same video: re-analyze it there), then the lens and the wheels are applied.'
+    : src === 'dg' ? 'De-grade: the look analyzed in ① De-grade (same video: re-analyze it there).'
     : (GRS.err ? GRS.err + ' ' : '') + (src === 'gr'
-      ? `De-graded with an estimate made here for this video (${M[g.method] || g.method}), then the lens and the wheels are applied. ` + (cap ? 'Pausing on another frame (frame step and the time slider too) estimates it again.' : 'To estimate again when you pause, allow tab capture.')
+      ? `De-grade: estimated here for this video (${M[g.method] || g.method}). ` + (cap ? 'Pausing on another frame (frame step and the time slider too) estimates it again.' : 'To estimate again when you pause, allow tab capture.')
       : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
       : 'Press Start on the video (it asks to share this tab), then pause: the paused frame is analyzed automatically. Until then the video is shown as it is.');
-  const e = $('#grSrc'); e.textContent = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src);
+  const e = $('#grSrc'); e.textContent = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src); flowDraw();
   grThumbs(on && !!video && !PIN.it, src);
 }
 // SOURCE の小さいサムネイル: 推定に使ったフレーム (Original) と、それを逆グレードした絵 (De-graded)。推定が替わったときだけ描き直す
