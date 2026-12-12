@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121225">
+<link rel="stylesheet" href="style.css?v=202612121301">
 </head>
 <body class="tab-dg">
 <header>
@@ -76,6 +76,11 @@
         <button id="dgImg" title="Analyze a still image file (for example a screenshot) instead of the video frame">Image…</button><input type="file" id="dgFile" accept="image/*" hidden>
         <button id="dgClear" title="Remove the de-grade">Clear</button>
       </div>
+      <div class="dgrow">
+        <button id="sampEdit" title="Choose the part of the video used for the estimate (avoid subtitles, logos, black bars, a presenter's frame). The de-grade still applies to the whole picture">Sample area…</button>
+        <button id="sampFull" title="Use the whole frame again">Whole frame</button>
+        <span id="sampInfo"></span>
+      </div>
       <div class="dgprev">
         <figure><canvas id="dgBefore" width="352" height="198"></canvas><figcaption>Original</figcaption></figure>
         <figure><canvas id="dgAfter" width="352" height="198"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
@@ -122,6 +127,7 @@
       <img id="pinRef" alt="" hidden title="Double-click (or Esc): back to the video">
       <div id="gradeOv" class="ov"></div>
       <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA" title="A: original">A</span><span id="swB" title="B: processed">B</span></div>
+      <div id="samp" hidden><div id="sampBox" title="Sample area: only these pixels are used to estimate the de-grade. Drag inside to move, drag a handle to resize, double-click: whole frame"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><span class="sbtn"><button id="sampReset" title="Back to the whole frame">Reset</button><button id="sampDone" title="Stop editing (Esc)">Done</button></span></div></div>
       <div id="swCatch" hidden></div>
       <div id="empty">
         <p>Paste a YouTube URL above and press Load</p>
@@ -205,8 +211,8 @@
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121225"></script>
-<script src="uegrade.js?v=202612121225"></script>
-<script src="app.js?v=202612121225"></script>
+<script src="colorlab.js?v=202612121301"></script>
+<script src="uegrade.js?v=202612121301"></script>
+<script src="app.js?v=202612121301"></script>
 </body>
 </html>

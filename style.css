@@ -80,6 +80,21 @@ dialog .chk { margin: 4px 0; }
 #swKnob::before { content: ''; position: absolute; inset: -7px; } /* 掴める範囲を見た目より広く */
 #swA, #swB { position: absolute; left: 0; top: 0; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; opacity: .8; pointer-events: none; }
 #swCatch { position: absolute; inset: 0; z-index: 3; cursor: move; }
+/* De-grade のサンプル領域。外側を暗く (枠いっぱいのときは暗くしない)。編集中だけポインタを受ける */
+#samp { position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none; }
+#samp[hidden] { display: none; }
+#sampBox { position: absolute; box-sizing: border-box; border: 1px solid #ffffffb3; box-shadow: 0 0 0 200vmax #0000008c; }
+#samp.full #sampBox { box-shadow: none; }
+#samp.edit #sampBox { pointer-events: auto; cursor: move; border: 1px dashed #ffb347; }
+#sampBox i, #sampBox .sbtn { display: none; }
+#samp.edit #sampBox i { display: block; position: absolute; width: 10px; height: 10px; box-sizing: border-box; background: #ffb347; border: 1px solid #000; }
+#sampBox i[data-h=nw] { left: 1px; top: 1px; cursor: nwse-resize; }   #sampBox i[data-h=se] { right: 1px; bottom: 1px; cursor: nwse-resize; }
+#sampBox i[data-h=ne] { right: 1px; top: 1px; cursor: nesw-resize; }  #sampBox i[data-h=sw] { left: 1px; bottom: 1px; cursor: nesw-resize; }
+#sampBox i[data-h=n] { left: calc(50% - 5px); top: 1px; cursor: ns-resize; } #sampBox i[data-h=s] { left: calc(50% - 5px); bottom: 1px; cursor: ns-resize; }
+#sampBox i[data-h=w] { top: calc(50% - 5px); left: 1px; cursor: ew-resize; } #sampBox i[data-h=e] { top: calc(50% - 5px); right: 1px; cursor: ew-resize; }
+#samp.edit #sampBox .sbtn { display: flex; gap: 4px; position: absolute; top: 16px; right: 16px; }
+#sampBox .sbtn button { padding: 2px 8px; font-size: 12px; background: #000c; }
+#sampInfo { font-size: 12px; color: var(--dim); }
 #empty {
   position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px;
   align-items: center; justify-content: center; text-align: center; padding: 20px;

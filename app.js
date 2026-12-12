@@ -192,7 +192,7 @@ function render() {
     gradeOv.style.clipPath = split && !off ? `polygon(${splitPoly(W, H).map(q => (q[0] / W * 100).toFixed(3) + '% ' + (q[1] / H * 100).toFixed(3) + '%').join(', ')})` : '';
   } else yt.style.filter = $('#pinRef').style.filter = ref;
   filters[flip ^ 1].innerHTML = '';
-  splitDraw(split && !off);
+  splitDraw(split && !off); sampDraw();
   saveHash(); saveSession();
 }
 new ResizeObserver(() => { if (split) update(); }).observe(stage);
@@ -220,9 +220,10 @@ function splitDraw(on) {
   $('#splitPos').value = splitPos;
 }
 {
-  const SW = { mode: '', a0: 0, p0: 0 }, cat = $('#swCatch'), rel = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, r]; };
+  const SW = { mode: '', a0: 0, p0: 0, last: 0 }, cat = $('#swCatch'), rel = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, r]; };
   const start = (e, mode) => { // ドラッグ中だけ全面の受け皿を出し、YouTube のプレイヤーにポインタを取られないようにする
     if (e.button !== 0) return; e.preventDefault(); e.stopPropagation();
+    const now = performance.now(); if (mode === 'move' && now - SW.last < 400) { SW.last = 0; splitPos = 0.5; splitY = 0.75; splitAng = 0; update(); saveSession(); return; } SW.last = mode === 'move' ? now : 0; // ノブのダブルクリック: 既定に戻す (受け皿がポインタを取るので dblclick は届かない)
     SW.mode = mode; cat.hidden = false; cat.style.cursor = mode === 'move' ? 'move' : getComputedStyle($('#swLine')).cursor; cat.setPointerCapture(e.pointerId);
     const [px, py, r] = rel(e); SW.a0 = splitAng; SW.p0 = Math.atan2((py - splitY) * r.height, (px - splitPos) * r.width) * 180 / Math.PI;
   };
@@ -240,7 +241,61 @@ function splitDraw(on) {
   });
   const end = () => { if (!SW.mode) return; SW.mode = ''; cat.hidden = true; saveSession(); };
   cat.addEventListener('pointerup', end); cat.addEventListener('lostpointercapture', end);
-  $('#swKnob').addEventListener('dblclick', () => { splitPos = 0.5; splitY = 0.75; splitAng = 0; update(); saveSession(); }); // 既定 (横は中央・高さ 3/4・縦線) に戻す。中央は YouTube の再生ボタンなので避ける
+  // ノブのダブルクリックは pointerdown の中で見る: 既定 (横は中央・高さ 3/4・縦線) に戻す。中央は YouTube の再生ボタンなので避ける
+}
+/* ---------- De-grade: サンプル領域 (逆グレードの推定に使う矩形)。動画ごとに枠に対する割合 [x, y, w, h] で持つ。既定 = 枠いっぱい ----------
+ * 推定した逆グレード自体は画面全体に掛かる。領域は「どこを見て推定するか」だけを決める (字幕・ロゴ・黒帯・解説者の枠を避ける)
+ * 操作の優先: 編集中 (Sample area… を押したあと) は矩形が Split のノブ・線より上。編集していないときは矩形はポインタを受けず、Split と動画の操作が効く。
+ * 開始ボタン (タブ共有) はいつも矩形より上 */
+const SAMP = { map: {}, edit: false, min: 0.08 }; // min: 枠に対する最小の幅・高さ
+const sampFull = r => r[0] <= 0.001 && r[1] <= 0.001 && r[2] >= 0.999 && r[3] >= 0.999;
+const sampGet = () => (video && SAMP.map[video.id]) || [0, 0, 1, 1];
+function sampSet(r) {
+  if (!video) return;
+  delete SAMP.map[video.id];
+  if (!sampFull(r)) { SAMP.map[video.id] = r.map(v => +v.toFixed(4)); const ks = Object.keys(SAMP.map); if (ks.length > 40) delete SAMP.map[ks[0]]; }
+  sampDraw();
+}
+function sampDraw() {
+  const dg = curTab() === 'dg', r = sampGet(), full = sampFull(r); if (!dg || !video) SAMP.edit = false;
+  const el = $('#samp'); el.hidden = !(dg && video && !rawView && (SAMP.edit || !full)); // 読み取りの間 (rawView) は隠す: 枠や暗い覆いをフレームに写さない
+  el.classList.toggle('edit', SAMP.edit); el.classList.toggle('full', full);
+  const b = $('#sampBox'); b.style.left = r[0] * 100 + '%'; b.style.top = r[1] * 100 + '%'; b.style.width = r[2] * 100 + '%'; b.style.height = r[3] * 100 + '%';
+  const e = $('#sampEdit'); e.textContent = SAMP.edit ? 'Done' : 'Sample area…'; e.classList.toggle('primary', SAMP.edit); e.disabled = !video;
+  $('#sampFull').disabled = full;
+  $('#sampInfo').textContent = full ? 'Analyzed area: whole frame' : `Analyzed area: ${Math.round(r[2] * 100)}% × ${Math.round(r[3] * 100)}% of the frame`;
+}
+function sampChanged() { // 領域を変えたら、一時停止中のフレームを解析し直す (AUTO ANALYZE がオンのとき。ドラッグは離したときに 1 回)
+  saveSession();
+  if (curTab() === 'dg' && $('#dgAuto').checked && capStream && playerOK && player.getPlayerState() === 2 && !DG.busy) dgRun(false);
+}
+function sampReset() { sampSet([0, 0, 1, 1]); sampChanged(); }
+{
+  const SP = { mode: '', r0: null, p0: null, last: 0 }, cat = $('#swCatch'), rel = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; };
+  $('#sampBox').addEventListener('pointerdown', e => { // 内側 = 移動、四隅と四辺のハンドル = 大きさ。ドラッグ中は Split と同じ全面の受け皿を使う
+    if (e.button !== 0 || !SAMP.edit || e.target.closest('button')) return; e.preventDefault(); e.stopPropagation();
+    const now = performance.now(); if (now - SP.last < 400) { SP.last = 0; sampReset(); return; } SP.last = now; // ダブルクリック = 枠いっぱいに戻す (受け皿がポインタを取るので dblclick は届かない)
+    SP.mode = e.target.dataset.h || 'move'; SP.r0 = sampGet().slice(); SP.p0 = rel(e);
+    cat.hidden = false; cat.style.cursor = getComputedStyle(e.target).cursor; cat.setPointerCapture(e.pointerId);
+  });
+  cat.addEventListener('pointermove', e => {
+    if (!SP.mode) return; const [px, py] = rel(e), dx = px - SP.p0[0], dy = py - SP.p0[1], m = SAMP.min; let [x, y, w, h] = SP.r0;
+    if (SP.mode === 'move') { x = clamp(x + dx, 0, 1 - w); y = clamp(y + dy, 0, 1 - h); }
+    else { // 枠の外には出さない。反対側の辺は動かさない
+      const k = SP.mode;
+      if (k.includes('w')) { const x1 = x + w; x = clamp(x + dx, 0, x1 - m); w = x1 - x; }
+      if (k.includes('e')) w = clamp(w + dx, m, 1 - x);
+      if (k.includes('n')) { const y1 = y + h; y = clamp(y + dy, 0, y1 - m); h = y1 - y; }
+      if (k.includes('s')) h = clamp(h + dy, m, 1 - y);
+    }
+    sampSet([x, y, w, h]);
+  });
+  const end = () => { if (!SP.mode) return; SP.mode = ''; cat.hidden = true; sampChanged(); };
+  cat.addEventListener('pointerup', end); cat.addEventListener('lostpointercapture', end);
+  $('#sampReset').addEventListener('click', sampReset); $('#sampFull').addEventListener('click', sampReset);
+  $('#sampDone').addEventListener('click', () => { SAMP.edit = false; sampDraw(); });
+  $('#sampEdit').addEventListener('click', () => { SAMP.edit = !SAMP.edit; sampDraw(); });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && SAMP.edit) { SAMP.edit = false; sampDraw(); } });
 }
 
 /* ---------- sliders ---------- */
@@ -532,7 +587,7 @@ function saveSession(now) {
     idb.set('session', {
       video: video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? { id: video.id, start: Math.floor(t ?? video.start ?? 0) } : tabVid[curTab()] },
-      state, split, splitPos, splitY, splitAng, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
+      state, split, splitPos, splitY, splitAng, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
       fps: $('#fps').value, scopeMode: $('#scopeMode').value, hash: location.hash, keepVideo: $('#keepVideo').checked, autoAn: $('#dgAuto').checked,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
@@ -971,8 +1026,12 @@ async function grabRawFrame() {
     const r = stage.getBoundingClientRect(), kx = vw / innerWidth, ky = vh / innerHeight;
     sx = r.left * kx; sy = r.top * ky; sw = r.width * kx; sh = r.height * ky;
   }
-  const c = document.createElement('canvas'); c.width = 448; c.height = 252;
-  c.getContext('2d', { willReadFrequently: true }).drawImage(capVideo, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  // サンプル領域だけを切り出す。枠と暗い覆いは rawView の間は隠れているが、念のため線の太さ (2px) ぶん内側に寄せる
+  const R = sampGet(), full = sampFull(R), sr = stage.getBoundingClientRect(), ix = full ? 0 : 2 / Math.max(1, sr.width), iy = full ? 0 : 2 / Math.max(1, sr.height);
+  const rx = R[0] + ix, ry = R[1] + iy, rw = Math.max(0.01, R[2] - 2 * ix), rh = Math.max(0.01, R[3] - 2 * iy), A = (rw * sr.width) / Math.max(1, rh * sr.height);
+  const c = document.createElement('canvas'); c.width = Math.max(16, Math.round(Math.sqrt(448 * 252 * A))); c.height = Math.max(16, Math.round(448 * 252 / c.width)); // 画素数は枠いっぱいのときと同じくらい
+  c.getContext('2d', { willReadFrequently: true }).drawImage(capVideo, sx + rx * sw, sy + ry * sh, rw * sw, rh * sh, 0, 0, c.width, c.height);
+  c._full = full; // 領域を決めたときは黒帯の自動除去をしない (指定した領域をそのまま使う)
   rawView = false; render();
   return c;
 }
@@ -987,14 +1046,15 @@ function trimBars(c) { // 上下左右の黒帯 (レターボックス) を外�
   return [l + (l ? 2 : 0), t + (t ? 2 : 0), r - (r < W ? 2 : 0), b - (b < H ? 2 : 0)];
 }
 function dgMakeFrame(c) {
-  const [l, t, r, b] = trimBars(c), S = 224;
+  const [l, t, r, b] = c._full === false ? [0, 0, c.width, c.height] : trimBars(c), S = 224;
   const m = document.createElement('canvas'); m.width = m.height = S; // モデルの入力 (224x224 に縮める)
   const mx = m.getContext('2d', { willReadFrequently: true }); mx.drawImage(c, l, t, r - l, b - t, 0, 0, S, S);
   const d = mx.getImageData(0, 0, S, S).data, px = new Float32Array(S * S * 3), chw = new Float32Array(S * S * 3);
   let lum = 0;
   for (let i = 0; i < S * S; i++) for (let k = 0; k < 3; k++) { const v = d[i * 4 + k] / 255; px[i * 3 + k] = v; chw[k * S * S + i] = v; lum += v; }
-  const thumb = document.createElement('canvas'); thumb.width = 352; thumb.height = 198;
-  thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, 352, 198);
+  const thumb = document.createElement('canvas'), k = Math.min(352 / (r - l), 198 / (b - t)); // 左のプレビュー: 解析に使った絵 (領域) を縦横比のまま
+  thumb.width = Math.max(1, Math.min(352, Math.round((r - l) * k))); thumb.height = Math.max(1, Math.min(198, Math.round((b - t) * k)));
+  thumb.getContext('2d', { willReadFrequently: true }).drawImage(c, l, t, r - l, b - t, 0, 0, thumb.width, thumb.height);
   return { px, chw, thumb, mean: lum / (S * S * 3) };
 }
 // フレームから逆グレードを推定する。推定器と強さは ① De-grade のパネルの設定を使う (Grade タブの推定も同じ)
@@ -1102,8 +1162,9 @@ function dgSync() { // パネルを state.neutral に合わせる
   bx.clearRect(0, 0, 352, 198); ax.clearRect(0, 0, 352, 198); lutDraw($('#lutLook'), has ? CL.cmcInverseFn(np) : null); lutDraw($('#lutInv'), has ? c => CL.cmcApply(np, c) : null);
   if (!has) { $('#dgStatus').textContent = 'Load a video, pause on a representative frame and press Analyze frame.'; return; }
   if (!f) { $('#dgStatus').textContent = 'De-grade restored from the saved state. Press Analyze frame to estimate it again.'; return; }
-  bx.drawImage(f.thumb, 0, 0);
-  const im = f.thumb.getContext('2d').getImageData(0, 0, 352, 198), d = im.data;
+  const tw = f.thumb.width, th = f.thumb.height, ox = (352 - tw) >> 1, oy = (198 - th) >> 1; // 領域の縦横比のまま中央に
+  bx.drawImage(f.thumb, ox, oy);
+  const im = f.thumb.getContext('2d').getImageData(0, 0, tw, th), d = im.data;
   const look = CL.lutFromFn(CL.cmcInverseFn(np), 16), back = [0, 0, 0]; let err = 0;
   for (let i = 0; i < d.length; i += 4) { // 推定した素の絵と、ルック LUT (UE と同じ 16^3) で元に戻したときの誤差
     const c = CL.cmcApply(np, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]);
@@ -1111,7 +1172,7 @@ function dgSync() { // パネルを state.neutral に合わせる
     err += Math.abs(back[0] * 255 - d[i]) + Math.abs(back[1] * 255 - d[i + 1]) + Math.abs(back[2] * 255 - d[i + 2]);
     d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255;
   }
-  ax.putImageData(im, 0, 0);
+  ax.putImageData(im, ox, oy);
   const wbTxt = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
   $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
@@ -1342,6 +1403,7 @@ function tabUI() {
   $('#vidFor').textContent = (t === 'dg' ? 'Video for ① De-grade' : 'Video for ② Grade') + (diff ? ` (${t === 'dg' ? 'Grade' : 'De-grade'} has another)` : ' (same in both tabs)') + ':';
   $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · hover: enlarge · hold click: original';
   if (t === 'grade') grUI();
+  sampDraw();
 }
 // Grade タブの「逆グレードしてからグレード」の状態: 何が掛かっているか / 次に何をすればよいか
 function grUI() {
@@ -1393,6 +1455,9 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
     if (typeof s.keepVideo === 'boolean') $('#keepVideo').checked = s.keepVideo;
     if (typeof s.autoAn === 'boolean') $('#dgAuto').checked = s.autoAn;
     dgAutoUI();
+  }
+  if (s && s.samp && typeof s.samp === 'object') for (const [k, r] of Object.entries(s.samp)) { // サンプル領域 (動画ごと)
+    if (/^[\w-]{11}$/.test(k) && Array.isArray(r) && r.length === 4 && r.every(Number.isFinite)) { const x = clamp01(r[0]), y = clamp01(r[1]); SAMP.map[k] = [x, y, clamp(r[2], SAMP.min, 1 - x), clamp(r[3], SAMP.min, 1 - y)]; }
   }
   const p = new URLSearchParams(location.hash.slice(1));
   { const fl = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash); document.body.classList.toggle('tab-dg', (fl ? linkTab(p) : s && s.tab ? s.tab : 'dg') === 'dg'); } // 動画を読む前にタブを決める
