@@ -350,4 +350,3 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 .amtRow { grid-template-columns: 116px 1fr 40px; margin: 6px 0 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: #ffffff08; }
 .amtRow label { color: #fff; font-size: 11px; letter-spacing: .04em; }
 .amtRow.chg { border-color: var(--acc); } .amtRow.chg output { color: var(--acc); }
-#ueAmt { color: var(--acc); }

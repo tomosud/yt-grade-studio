@@ -14,12 +14,12 @@ const UEG = window.UEG;
 const DEF = () => ({
   ue: UEG.DEF(),
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
-  amt: 1, // グレード全体の強さ (0 = グレードなし、1 = そのまま、2 = 効きを倍)。ホイール・カーブの元の値は変えず、実効の値 (ueEff / curvesEff) を作って使う
+  amt: 1, amtBase: null, // グレード全体の強さ (0 = 既定、1 = 元の設定) と、1 未満のときの元の設定 { ue, curves } (amtSync)
   // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
   neutral: null,
   // Grade タブ: 動画を逆グレードしてからグレードする (既定オン)。gnt = ① と違う動画のとき、Grade タブで推定したその動画の逆グレード ({ vid, …neutral と同じ形 })
   dgFirst: true, gnt: null,
-  dgAmt: 1, // 逆グレード全体の強さ (0 = なし、1 = 推定どおり、2 = 倍に外挿)。グレードの設定ではない (Reset・Keep では変えない)
+  dgAmt: 1, // 逆グレード全体の強さ (0 = なし、1 = 推定どおり)。グレードの設定ではない (Reset・Keep では変えない)
 });
 
 const PRIM = [ // state.ue の値 (UE の White Balance)
@@ -33,7 +33,7 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
 ];
 // 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)。
 // 全体の強さ state.dgAmt (① の DE-GRADE AMOUNT) を ① と Grade タブの逆グレード (neutral / gnt) の両方に掛ける。noWb (WB を測るとき) は強さ 1 で
-const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 2) : 1; };
+const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 1) : 1; };
 const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? nt.s ?? 1, color: nt.color ?? nt.s ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
 const neutralParams = () => (state.neutral && state.neutral.on && !neutralForeign()) ? neutralEff(state.neutral) : null;
 // Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
@@ -108,24 +108,37 @@ function spline(pts) { // 単調 3 次補間 (Fritsch–Carlson)
   };
 }
 const lin2 = p => p.length === 2 && p[0][0] === 0 && p[0][1] === 0 && p[1][0] === 1 && p[1][1] === 1;
-/* グレード全体の強さ (state.amt = k)。画面・LUT・UE に貼る値のすべてが同じ「実効の値」を使う (画面 = UE に貼った結果、を崩さない)。
- * 掛け算で効く値 (Saturation / Contrast / Gamma / Gain の RGB と W): v^k (既定 1 に対する対数の補間)。Offset: v*k。
- * Temp: 6500K からの差をミレッド (1e6/K) で k 倍。Tint: *k。範囲の境目 (Shadows max など) は変えない。カーブ: 対角線との差を k 倍。
- * k = 0 で恒等、k = 1 で元の値そのもの。UE の範囲 (uegrade.js の validate と同じ) を超えたら収め、AMT.clamped を立てる */
-const AMT = { key: '', P: null, clamped: false };
-const amtK = () => { const k = state.amt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 2) : 1; };
-function ueEff() {
-  const k = amtK(), P = state.ue; if (k === 1) { AMT.clamped = false; return P; }
-  const key = k + JSON.stringify(P); if (key === AMT.key) return AMT.P;
-  const o = JSON.parse(JSON.stringify(P)); let cl = false;
-  const lim = (v, lo, hi) => { if (v < lo - 1e-9 || v > hi + 1e-9) { cl = true; return Math.min(hi, Math.max(lo, v)); } return v; };
-  for (const r of UEG.RANGES) for (const w of UEG.ROWS) o[r][w] = P[r][w].map(v => lim(w === 'off' ? v * k : v > 0 ? v ** k : 1 + (v - 1) * k, -8, 8));
-  const m0 = 1e6 / 6500, m = m0 + (1e6 / P.temp - m0) * k; o.temp = lim(m > 0 ? 1e6 / m : 15000, 1500, 15000); o.tint = lim(P.tint * k, -1, 1);
-  AMT.key = key; AMT.P = o; AMT.clamped = cl; return o;
+/* グレード全体の強さ (state.amt = k、0..1)。つまみを動かすと、ホイール・スライダー・カーブの値そのものが既定へ向かって動く (表示 = 実効の値)。
+ * 元の設定 (k = 1 の値) は state.amtBase に預け、k = 1 に戻すとそのまま戻す (計算し直さないので丸めで失わない)。
+ * 掛け算で効く値 (Saturation / Contrast / Gamma / Gain の RGB と W): v^k (0 以下は 1 + (v-1)k)。Offset: v*k。
+ * Temp: 6500K からの差をミレッド (1e6/K) で k 倍。Tint: *k。範囲の境目 (Shadows max など): 既定との差を k 倍。カーブ: 対角線との差を k 倍。
+ * k < 1 のままホイールなどを手で動かしたら、見えている値を新しい元の設定として確定し、強さを 1.00 に戻す (amtSync) */
+const AMT = { k: 1, cur: '', dg: undefined };
+const amtK = () => { const k = state.amt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 1) : 1; };
+const ueEff = () => state.ue, curvesEff = () => state.curves; // 表示 = 実効の値 (LUT・UE values・画面はこれを使う)
+function gradeScale(B, k) { // 元の設定 B = { ue, curves } を強さ k で既定へ寄せた値
+  const P = B.ue, o = JSON.parse(JSON.stringify(P)), D = UEG.DEF();
+  for (const r of UEG.RANGES) for (const w of UEG.ROWS) o[r][w] = P[r][w].map(v => w === 'off' ? v * k : v > 0 ? v ** k : 1 + (v - 1) * k);
+  for (const q of ['shMax', 'hiMin', 'hiMax']) o[q] = D[q] + (P[q] - D[q]) * k;
+  const m0 = 1e6 / 6500, m = m0 + (1e6 / P.temp - m0) * k; o.temp = Math.min(15000, Math.max(1500, m > 0 ? 1e6 / m : 15000)); o.tint = P.tint * k;
+  const c = {}; for (const ch in B.curves) c[ch] = B.curves[ch].map(([x, y]) => [x, clamp01(x + (y - x) * k)]);
+  return { ue: o, curves: c };
 }
-function curvesEff() {
-  const k = amtK(); if (k === 1) return state.curves;
-  const o = {}; for (const c in state.curves) o[c] = state.curves[c].map(([x, y]) => [x, clamp01(x + (y - x) * k)]); return o;
+function amtSync() { // 描くたびに呼ぶ。値を書き換えたら true
+  const k = amtK(), cur = () => JSON.stringify([state.ue, state.curves]), cp = v => JSON.parse(JSON.stringify(v));
+  let B = state.amtBase;
+  if (!B) {
+    if (k >= 1) { AMT.k = 1; AMT.cur = ''; return false; }
+    B = state.amtBase = { ue: cp(state.ue), curves: cp(state.curves) }; // 1 から下げた (または古いデータ: 値は元の設定のまま、強さだけ入っている)
+  } else if (!(cur() === AMT.cur && k !== AMT.k)) { // つまみを動かしたのではない
+    const want = k >= 1 ? JSON.stringify([B.ue, B.curves]) : JSON.stringify(Object.values(gradeScale(B, k)));
+    if (cur() === want) { if (k >= 1) state.amtBase = null; AMT.k = k; AMT.cur = cur(); return false; } // 読み込んだ状態 (元の設定と強さが合っている)
+    state.amtBase = null; state.amt = 1; AMT.k = 1; AMT.cur = ''; ctrls.amt.set(1); saveHash(); saveSession(); // 手で動かした: 見えている値を元の設定として確定
+    toast('Grade amount back to 1.00: the values you see are now the grade.'); return true;
+  }
+  if (k >= 1) { state.ue = cp(B.ue); state.curves = cp(B.curves); state.amtBase = null; AMT.k = 1; AMT.cur = ''; }
+  else { const e = gradeScale(B, k); state.ue = e.ue; state.curves = e.curves; AMT.k = k; AMT.cur = cur(); }
+  return true;
 }
 const curvesId = () => { const C = curvesEff(); return ['m', 'r', 'g', 'b'].every(c => C[c].every(([x, y]) => Math.abs(x - y) < 1e-9) || lin2(C[c])); };
 function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 点の表にする (強さを掛けた実効のカーブ)
@@ -198,6 +211,7 @@ let raf = 0;
 function update() { if (!raf) raf = requestAnimationFrame(render); }
 function render() {
   raf = 0; if (typeof gradeSide === 'function') gradeSide();
+  if (amtSync()) { for (const k in ctrls) ctrls[k].set(ctrls[k].get()); for (const k in wheelDraw) wheelDraw[k](); drawCurve(); } // 強さで値が動いたら、ホイール・スライダー・カーブを合わせる
   const S = state;
   // フィルタの中身を書き換えただけでは再描画されないため、2 つの <filter> を交互に切り替える
   flip ^= 1;
@@ -382,10 +396,10 @@ function mkSliders(root, defs, tgt = () => state, def = () => DEF()) {
     ctrls[k] = { set: v => { i.value = v; show(); if (typeof BIG !== 'undefined' && BIG.sl[k]) BIG.sl[k](); }, get: () => tgt()[k] };
   }
 }
-const AMTDEF = [['amt', 'GRADE AMOUNT', 0, 2, 0.01]];
-mkSliders($('#amtRow'), AMTDEF); $('#amtRow input').setAttribute('list', 'amtTicks');
-const DGAMTDEF = [['dgAmt', 'DE-GRADE AMOUNT', 0, 2, 0.01]]; // ① の対のつまみ (同じ部品・同じ置き方)
-mkSliders($('#dgAmtRow'), DGAMTDEF); $('#dgAmtRow input').setAttribute('list', 'amtTicks');
+const AMTDEF = [['amt', 'GRADE AMOUNT', 0, 1, 0.01]];
+mkSliders($('#amtRow'), AMTDEF);
+const DGAMTDEF = [['dgAmt', 'DE-GRADE AMOUNT', 0, 1, 0.01]]; // ① の対のつまみ (同じ部品・同じ置き方)
+mkSliders($('#dgAmtRow'), DGAMTDEF);
 mkSliders($('#prim'), PRIM, () => state.ue, () => UEG.DEF());
 mkSliders($('#regRange'), REG, () => state.ue, () => UEG.DEF());
 
@@ -622,8 +636,8 @@ $('#wheelsCol').addEventListener('scroll', () => { BIG.drag = false; bigClose();
   const rangesWb = [[REG, () => state.ue, () => UEG.DEF()], [PRIM, () => state.ue, () => UEG.DEF()]];
   for (const id of ['#regRange', '#prim']) bigHover($(id), () => bigSliders('rwb', 'Ranges · White balance', rangesWb, $('#regRange')));
   bigHover(curveCv, () => bigCurve(curveCv));
-  bigHover($('#amtRow'), () => bigSliders('amt', 'Grade amount (0 = none · 1 = as set · 2 = twice)', [[AMTDEF, () => state, () => DEF()]], $('#amtRow')));
-  bigHover($('#dgAmtRow'), () => bigSliders('dgAmt', 'De-grade amount (0 = none · 1 = as estimated · 2 = twice)', [[DGAMTDEF, () => state, () => DEF()]], $('#dgAmtRow')));
+  bigHover($('#amtRow'), () => bigSliders('amt', 'Grade amount (0 = all default · 1 = as set)', [[AMTDEF, () => state, () => DEF()]], $('#amtRow')));
+  bigHover($('#dgAmtRow'), () => bigSliders('dgAmt', 'De-grade amount (0 = none · 1 = as estimated)', [[DGAMTDEF, () => state, () => DEF()]], $('#dgAmtRow')));
 }
 
 /* ---------- state I/O ---------- */
@@ -635,6 +649,7 @@ function syncUI() {
 }
 function applyState(o) {
   const d = DEF(), num = v => typeof v === 'number' && Number.isFinite(v);
+  const crvParse = src => { const C = DEF().curves; for (const c in C) { const a = src && src[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) C[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } return C; };
   const ntParse = q => { // 逆グレードの値を確かめて読む (state.neutral と state.gnt で共通)
     const pp = q && CL.cmcValidate(q.p); if (!pp) return null;
     const s0 = num(q.s) ? clamp01(q.s) : 1, gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
@@ -644,13 +659,14 @@ function applyState(o) {
   if (o && typeof o === 'object') for (const k in d) {
     if (!(k in o)) continue;
     if (k === 'ue') d.ue = UEG.validate(o.ue);
-    else if (k === 'curves') { for (const c in d.curves) { const a = o.curves && o.curves[c]; if (Array.isArray(a) && a.length >= 2 && a.length <= 32 && a.every(p => Array.isArray(p) && p.length === 2 && p.every(num))) d.curves[c] = a.map(p => [clamp01(p[0]), clamp01(p[1])]).sort((p, q) => p[0] - q[0]); } }
+    else if (k === 'curves') d.curves = crvParse(o.curves);
+    else if (k === 'amtBase') { const q = o.amtBase; d.amtBase = q && typeof q === 'object' && q.ue ? { ue: UEG.validate(q.ue), curves: crvParse(q.curves) } : null; }
     else if (k === 'neutral') { const v = ntParse(o.neutral); if (v) d.neutral = v; }
     else if (k === 'gnt') { const q = o.gnt, v = q && typeof q.vid === 'string' && /^[\w-]{11}$/.test(q.vid) ? ntParse(q) : null; if (v) d.gnt = { ...v, vid: q.vid }; }
     else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;
     else if (num(o[k])) d[k] = o[k];
   }
-  d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 2); d.dgAmt = clamp(num(d.dgAmt) ? d.dgAmt : 1, 0, 2);
+  d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 1); d.dgAmt = clamp(num(d.dgAmt) ? d.dgAmt : 1, 0, 1); // 以前の 0..2 の値は 1 に丸める
   // 以前の版 (独自のホイール) で作ったグレードは値の意味が違うので引き継げない
   if (o && typeof o === 'object' && !('ue' in o) && ['wheels', 'regions', 'exposure', 'contrast', 'sat', 'hue', 'temp', 'tint', 'filmic'].some(k => k in o)) setTimeout(() => toast('This grade was made with the old color wheels: its color values were reset (curves, effects and the de-grade are kept)'), 300);
   state = d; syncUI(); update();
@@ -1118,7 +1134,7 @@ function toastUndo(msg, undo) {
 }
 /* グレードの設定 = ホイール (UE の値。ホワイトバランスと Shadows max / Highlights min・max を含む)・カーブ・レンズ。
  * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
-const GRADE_KEYS = ['ue', 'curves', 'amt']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
+const GRADE_KEYS = ['ue', 'curves', 'amt', 'amtBase']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
 const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
 // 保存物 (Keep・Save した JSON。古い形式は state 丸ごと) からグレードの設定だけを取り出す。無い項目は既定。① の解析結果などは読まない
 const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => s && typeof s === 'object' && q in s).map(q => [q, s[q]])) });
@@ -1128,13 +1144,11 @@ function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }
 let lookIdx = 0; // ルックの選択欄で最後に選ばれていた項目 (change の時点では選択はもう新しい方なので、別に覚える)
 function gradeUndoable(msg) { const g = gradeOf(state), li = lookIdx; return () => toastUndo(msg, () => { setGrade(g); $('#look').selectedIndex = lookIdx = li; }); }
 function amtUI() {
-  const k = amtK(), chg = Math.abs(k - 1) > 1e-9; ueEff(); $('#amtRow').classList.toggle('chg', chg);
-  const n = $('#grLutNote'); if (n) n.textContent = chg ? `wheels + curves × amount ${k.toFixed(2)} (no de-grade)` : 'wheels + curves only (no de-grade)';
+  const k = amtK(), chg = Math.abs(k - 1) > 1e-9; $('#amtRow').classList.toggle('chg', chg);
   const kd = dgAmtK(), dchg = Math.abs(kd - 1) > 1e-9; $('#dgAmtRow').classList.toggle('chg', dchg);
   $('#dgLookNote').textContent = dchg ? `neutral → this look × amount ${kd.toFixed(2)}` : 'neutral → this look';
   $('#dgInvNote').textContent = dchg ? `original → neutral × amount ${kd.toFixed(2)}` : 'original → neutral';
   if (AMT.dg !== state.dgAmt) { AMT.dg = state.dgAmt; if (typeof dgSync === 'function') setTimeout(dgSync); } // ① の LUT とプレビューを描き直す
-  const u = $('#ueAmt'); if (u) { u.hidden = !chg; u.textContent = chg ? `Grade amount ${k.toFixed(2)} applied: these are the scaled values (the wheels show the values as set).${AMT.clamped ? ' Some values reached the Unreal Engine limit and were clamped.' : ''}` : ''; }
 }
 function resetUI() {
   const b = $('#reset'), d = gradeIsDef(); if (b.disabled === d) return;
@@ -1792,7 +1806,7 @@ async function dgToGrade() {
     if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
     for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
     const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
-    state.ue = r.P; state.amt = 1; nt.on = true; state.dgFirst = true; TT.sent = ttGrade(); syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
+    state.ue = r.P; state.amt = 1; state.amtBase = null; nt.on = true; state.dgFirst = true; TT.sent = ttGrade(); syncUI(); setTab('grade'); saveHash(); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
     toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }

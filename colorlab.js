@@ -158,16 +158,9 @@
   /* o = { tone: 0..1, color: 0..1, wb: [gR,gG,gB] (線形光のゲイン) | null, wbS: 0..1 }。返すのは 33 ノットの CMC。
    * 入力側のカーブ: 色味 1 のとき c1(U(v))、U は T^-1 (トーン 0 = 色味だけ) と恒等 (トーン 1 = 元の D そのまま) の間。
    * 色味 0 のときは T そのもの (トーンだけ)。色味の強さでその 2 つを混ぜ、行列と出力カーブは恒等に寄せる */
-  /* 全体の強さ k (o.amt、0..2)。k <= 1: トーン・色味・WB の強さそれぞれに k を掛ける (実効 = 全体 × 個別)。
-   * k > 1: 個別の強さで組んだ変換を、恒等からの差で k 倍に外挿する (cmcExtrap)。k = 0 で恒等、k = 1 で今までと同じ */
-  function cmcExtrap(p, k) {
-    const K = p.c1[0].length - 1, id = cmcIdentity(K), I = [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    const cv = c => { const o = c.map((v, i) => clamp01(i / K + (v - i / K) * k)); for (let i = 1; i <= K; i++) o[i] = Math.max(o[i], o[i - 1]); return o; };
-    return { c1: p.c1.map(cv), m: p.m.map((v, i) => I[i] + (v - I[i]) * k), b: p.b.map(v => v * k), c2: p.c2.map(cv) };
-  }
+  // 全体の強さ k (o.amt、0..1): トーン・色味・WB の強さそれぞれに k を掛ける (実効 = 全体 × 個別)。k = 0 で恒等、k = 1 で今までと同じ
   function cmcCompose(p, o = {}) {
-    const ka = Math.max(0, Math.min(2, o.amt ?? 1));
-    if (ka > 1) return cmcExtrap(cmcCompose(p, { ...o, amt: 1 }), ka);
+    const ka = Math.max(0, Math.min(1, o.amt ?? 1));
     const st = clamp01(o.tone ?? 1) * ka, sc = clamp01(o.color ?? 1) * ka, sw = o.wb ? clamp01(o.wbS ?? 1) * ka : 0, K2 = 32;
     const T = cmcTone(p), C = cmcBlend({ c1: p.c1, m: p.m, b: p.b, c2: p.c2 }, sc);
     const g = sw > 0 ? o.wb.map(v => Math.pow(Math.max(0.25, Math.min(4, v)), sw)) : [1, 1, 1];
@@ -259,6 +252,6 @@
   }
 
   const api = { clamp01, lutFromFn, lutSample, lutFn, lutToStripPng, lutToCube,
-    cmcIdentity, pwl, pwlInv, cmcApply, cmcInverseFn, cmcBlend, cmcMean, cmcFromParams, cmcValidate, estimateStat, cmcTone, cmcCompose, cmcExtrap, wbGains };
+    cmcIdentity, pwl, pwlInv, cmcApply, cmcInverseFn, cmcBlend, cmcMean, cmcFromParams, cmcValidate, estimateStat, cmcTone, cmcCompose, wbGains };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ColorLab = api;
 })(typeof self !== 'undefined' ? self : globalThis);

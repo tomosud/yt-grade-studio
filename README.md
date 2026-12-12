@@ -11,7 +11,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | --- | --- |
 | カラーホイール | Unreal Engine の Post Process Color Grading と同じ値・同じ式。Global / Shadows / Midtones / Highlights × Saturation / Contrast / Gamma / Gain / Offset (各 R G B W)、Shadows max / Highlights min / max |
 | ホワイトバランス | UE の Temp / Tint (色温度からの色順応) |
-| グレードの強さ | Grade タブの SOURCE のすぐ下の **GRADE AMOUNT** (0〜2、既定 1.00、ダブルクリックで 1.00、マウスを載せると拡大)。0 = グレードなし、1 = 設定どおり、2 = 効きを倍。ホイール・カーブの値は書き換えず、強さを掛けた「実効の値」を作り、画面・LUT・UE values のすべてがそれを使う (画面 = UE に貼った結果のまま)。式: Saturation / Contrast / Gamma / Gain は v^k、Offset は v×k、Temp は 6500K からの差をミレッドで k 倍、Tint は ×k、範囲の境目 (Shadows max など) は変えない、カーブは対角線との差を k 倍。UE の範囲を超えた値は収める (UE values のダイアログに一言出る)。逆グレードの強さは変えない。Reset・Keep・Save / Open・共有 URL に入る (古いデータは 1.00)。De-grade の Send the look は 1.00 に戻す |
+| グレードの強さ | Grade タブの SOURCE のすぐ下の **GRADE AMOUNT** (0〜1、既定 1.00、ダブルクリックで 1.00、マウスを載せると拡大)。つまみを動かすと、ホイール・スライダー・カーブの値そのものが既定へ向かって動く (0 = すべて既定、1 = 元の設定。表示 = 画面・LUT・UE values の値)。式: Saturation / Contrast / Gamma / Gain は v^k、Offset は v×k、Temp は 6500K からの差をミレッドで k 倍、Tint は ×k、範囲の境目 (Shadows max・Highlights min / max) は既定との差を k 倍、カーブは対角線との差を k 倍。元の設定は裏で覚えていて、1.00 に戻すと丸めなしでそのまま戻る。1 未満のままホイールやカーブを手で動かすと、見えている値を新しい元の設定として確定し、強さを 1.00 に戻す (toast で知らせる)。Reset・Keep・Save / Open・共有 URL・Undo には元の設定と強さの両方が入る。De-grade の Send the look は 1.00 にする。以前の 1 を超える値は 1 に丸める |
 | UE へのコピー | ホイールの値を UE に貼れるテキストで取り出す (**UE values**: Post Process Volume ごと / Settings 構造体 / プロパティの一覧) |
 | カーブ | Y / R / G / B のスプライン カーブ (マウスを載せると拡大して調整できる) |
 | ルック | ティール & オレンジ、シネマティック、ブリーチバイパス、ノワール ほか。選ぶとグレードの設定 (ホイール・ホワイトバランス・カーブ) だけを置き換える (逆グレードは残る)。前のグレードは数秒出る **Undo** で戻せる |
@@ -23,7 +23,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | 保存 | 動画 URL・再生位置・グレード・表示状態をブラウザの IndexedDB に自動保存し、リロード時に復元 |
 | LUT 書き出し | 現在のグレードを Unreal Engine 用カラー LUT (256×16、16bit PNG) として保存。UE 側は Texture Group を `ColorLookupTable` にする (sRGB オフ・ミップなしは自動で設定される)。逆グレードとレンズ (ソフト / ブルーム) は含まれない |
 | 逆グレード (De-grade) | 再生中の映像 (または静止画) から「色をいじる前の素の状態」を推定し、映像に掛けて確認できる。さらに **素 → 元のルック** の LUT を UE 用 PNG / `.cube` で書き出せる (下記) |
-| 逆グレードの強さ | ① De-grade タブの AUTO ANALYZE のすぐ下の **DE-GRADE AMOUNT** (0〜2、既定 1.00)。Grade タブの GRADE AMOUNT と同じ部品・同じ置き方 (そのタブの 1 つ目の箱のすぐ下)。0 = 元の絵、1 = 推定どおり、2 = 推定した変化を倍に (行き過ぎ)。1 以下では Tone / Color / WB strength のそれぞれに掛かる (実効 = 全体 × 個別。0.5 は Tone・Color 0.5 と同じ)。1 を超えると、個別の強さで組んだ変換を恒等からの差で外挿する (カーブは対角線との差 ×k を 0〜1 に収めて単調に、行列は単位行列との差 ×k、オフセット ×k)。ルックの LUT・逆グレードの LUT・Send で当てはめるホイール・Grade タブの De-grade first (① の解析でも Grade タブで推定したものでも) に効く。Grade の強さとは別の値で、Reset・Keep では変わらない。共有 URL・セッションに入る (古いデータは 1.00) |
+| 逆グレードの強さ | ① De-grade タブの AUTO ANALYZE のすぐ下の **DE-GRADE AMOUNT** (0〜1、既定 1.00)。Grade タブの GRADE AMOUNT と同じ部品・同じ置き方 (そのタブの 1 つ目の箱のすぐ下)。0 = 元の絵、1 = 推定どおり。Tone / Color / WB strength のそれぞれに掛かる (実効 = 全体 × 個別。0.5 は Tone・Color 0.5 と同じ)。ルックの LUT・逆グレードの LUT・Send で当てはめるホイール・Grade タブの De-grade first (① の解析でも Grade タブで推定したものでも) に効く。Grade の強さとは別の値で、Reset・Keep では変わらない。共有 URL・セッションに入る (古いデータは 1.00、1 を超える値は 1) |
 | Keep | ② Grade タブだけにある。グレードの設定 (ホイール・カーブ。Reset と同じ範囲) をサムネイル (画面全体がグレード後の絵。Split の比較元の側や線などは入れない) 付きで IndexedDB に保存 (最大 1000 件) し、クリックでグレードだけを戻す (toast に名前が出るだけで、Undo は付けない)。① の解析結果・逆グレードとそのオン / オフは変えない (処理は ① → ② の一方通行。① の結果を書き換えられるのは ① の操作だけで、① の結果を持ち越す手段は共有 URL とセッションの復元の 2 つ)。古い Keep (設定を丸ごと保存していたもの) もグレードの部分だけを使う。Keep を押しても動画は替わらない (今見ている動画にグレードを当てるだけ)。名前変更・削除に対応 |
 | URL 履歴 | 直近 20 件の動画をタイトル付きで記憶し、URL 欄の横から選択 |
 | 表示 | 拡大表示 (`T` キー、パネルを隠して映像を最大化)、全画面 |
