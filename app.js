@@ -783,12 +783,30 @@ $('#lvResume').addEventListener('click', async () => {
     await openLocal(await r.handle.getFile(), r.handle);
   } catch (e) { console.warn(e); toast('The file could not be found (moved or deleted?). Open it again'); LOCAL.rec = null; idb.set('localVideo', null).catch(() => {}); lvResumeUI(); }
 });
-// 動画の枠へのドラッグ & ドロップ。ハンドルは drop の処理の中で (await の前に) 取る
-$('#viewer').addEventListener('dragover', e => { if ([...e.dataTransfer.items].some(i => i.kind === 'file')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
-$('#viewer').addEventListener('drop', async e => {
-  const it = [...e.dataTransfer.items].find(i => i.kind === 'file'); if (!it) return; e.preventDefault();
-  const hp = it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null), f = it.getAsFile();
-  const h = await hp; await openLocal(f, h && h.kind === 'file' ? h : null);
+/* 動画の枠へのドラッグ & ドロップ。
+ * 動画の絵の大半は YouTube の iframe (別オリジン) で、その上のドラッグのイベントはこのページに届かない。そこで、ファイルを持ってウィンドウに
+ * 入ってきたら動画の枠全体 (iframe・Split・共有の案内より上) を受け口 (#dropZone) で覆い、そこで受ける。
+ * 動画ファイル → 読み込む。画像 → REFERENCES に足す。ほかの所に落としても、ブラウザがファイルを開いてページが切り替わらないよう既定の動きを止める */
+const DZ = { el: $('#dropZone'), timer: 0 };
+const dzFiles = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+function dzShow(on) { clearTimeout(DZ.timer); DZ.el.hidden = !on; if (on) DZ.timer = setTimeout(() => dzShow(false), 400); } // dragover が途切れたら (外へ出た・Esc) 消す
+addEventListener('dragenter', e => { if (dzFiles(e)) dzShow(true); });
+addEventListener('dragover', e => { if (!dzFiles(e)) return; e.preventDefault(); dzShow(true); if (!DZ.el.contains(e.target)) e.dataTransfer.dropEffect = 'none'; });
+addEventListener('drop', e => { if (!dzFiles(e)) return; e.preventDefault(); dzShow(false); });
+addEventListener('keydown', e => { if (e.key === 'Escape' && !DZ.el.hidden) dzShow(false); });
+DZ.el.addEventListener('dragover', e => { if (!dzFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+DZ.el.addEventListener('drop', async e => {
+  if (!dzFiles(e)) return; e.preventDefault(); e.stopPropagation(); dzShow(false);
+  const items = [...e.dataTransfer.items].filter(i => i.kind === 'file'), files = items.map(i => i.getAsFile()).filter(Boolean);
+  const isVid = f => /^video\//.test(f.type) || /\.(mp4|m4v|mov|webm|mkv|ogv)$/i.test(f.name), isImg = f => /^image\//.test(f.type);
+  const vi = files.findIndex(isVid);
+  if (vi >= 0) { // ハンドルは await の前に取る (前回のファイルとして覚えておくため)
+    const it = items[vi], hp = it.getAsFileSystemHandle ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null);
+    const h = await hp; return openLocal(files[vi], h && h.kind === 'file' ? h : null);
+  }
+  const imgs = files.filter(isImg);
+  if (imgs.length) return refsAddFiles(imgs);
+  toast('That is not a video file (or an image for the references)');
 });
 // 起動時: 前回のファイルの記録があれば、許可が残っていれば黙って開き直す。無ければボタンを出す
 async function localBoot() {
@@ -1769,8 +1787,9 @@ function refsZoomPaint(L = refsLut()) {
   z.classList.toggle('raw', raw);
 }
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
-$('#refFile').addEventListener('change', async e => { // 自分の画像を足す。長辺 1600 までに縮めた JPEG を IndexedDB に残す
-  const files = [...e.target.files]; e.target.value = ''; refsLoad(); let n = 0;
+$('#refFile').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; refsAddFiles(files); });
+async function refsAddFiles(files) { // 自分の画像を足す (選んだ・動画の枠に落とした)。長辺 1600 までに縮めた JPEG を IndexedDB に残す
+  refsLoad(); let n = 0;
   for (const f of files) {
     try {
       const bmp = await createImageBitmap(f), k = Math.min(1, 1600 / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas');
@@ -1780,7 +1799,7 @@ $('#refFile').addEventListener('change', async e => { // 自分の画像を足�
     } catch (err) { console.error(err); toast('Could not add ' + f.name); }
   }
   if (n) toast(n + ' image' + (n > 1 ? 's' : '') + ' added to the references (stored in this browser)');
-});
+}
 const gradeNeutral = () => !ueReady || (UEG.isIdentity(state.ue) && curvesId());
 // 参照写真に掛ける LUT。De-grade タブ: 取り出したルック (素 → 元の見た目)。Grade タブ: 今のグレード (ホイール + カーブ)。どちらも素の写真に掛けて見る
 function refsLut() {
