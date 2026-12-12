@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612122240">
+<link rel="stylesheet" href="style.css?v=202612122245">
 </head>
 <body class="tab-dg">
 <header>
@@ -27,6 +27,7 @@
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
   <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
   <button id="fs">Fullscreen</button>
+  <button id="undo" class="gonly hbtn" title="Undo the last change to the grade (Ctrl+Z): a drag, a typed value, Send, a Keep, Reset or Open is one step each. The history lasts until the page is reloaded" disabled>↶</button><button id="redo" class="gonly hbtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>↷</button>
   <button id="reset" class="gonly">Reset</button>
   <button id="share">Share</button>
   <button id="export" class="gonly" title="Save the grade (wheels, white balance, curves) as JSON">Save</button>
@@ -235,8 +236,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612122240"></script>
-<script src="uegrade.js?v=202612122240"></script>
-<script src="app.js?v=202612122240"></script>
+<script src="colorlab.js?v=202612122245"></script>
+<script src="uegrade.js?v=202612122245"></script>
+<script src="app.js?v=202612122245"></script>
 </body>
 </html>

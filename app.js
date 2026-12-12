@@ -785,6 +785,7 @@ function saveSession(now) {
 }
 let hashTimer = 0;
 function saveHash() {
+  if (typeof hSoon === 'function') hSoon(); // グレードが変わったかもしれない: 落ち着いたら Undo の履歴に積む
   clearTimeout(hashTimer);
   hashTimer = setTimeout(() => {
     const p = new URLSearchParams();
@@ -1232,7 +1233,7 @@ const gradeIsDef = () => JSON.stringify(gradeOf(state)) === JSON.stringify(grade
 function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }); saveHash(); saveSession(); }
 // 置き換える前のグレードとルックの選択を覚えて、Undo の toast を出す
 let lookIdx = 0; // ルックの選択欄で最後に選ばれていた項目 (change の時点では選択はもう新しい方なので、別に覚える)
-function gradeUndoable(msg) { const g = gradeOf(state), li = lookIdx; return () => toastUndo(msg, () => { setGrade(g); $('#look').selectedIndex = lookIdx = li; }); }
+function gradeUndoable(msg) { return () => toastUndo(msg, () => hUndo()); } // toast の Undo = 全体の Undo (Ctrl+Z) の 1 手戻し
 function amtUI() {
   const k = amtK(), chg = Math.abs(k - 1) > 1e-9; $('#amtRow').classList.toggle('chg', chg);
   const kd = dgAmtK(), dchg = Math.abs(kd - 1) > 1e-9; $('#dgAmtRow').classList.toggle('chg', dchg);
@@ -1651,6 +1652,36 @@ keepBar.addEventListener('pointerleave', () => pvEnd());
 addEventListener('keydown', () => pvEnd(), true);
 addEventListener('pointerdown', e => { if (!e.target.closest || !e.target.closest('#keeps')) pvEnd(); }, true);
 addEventListener('blur', () => pvEnd());
+/* グレードの設定 (ホイール・WB・範囲・カーブ・GRADE AMOUNT と元の値 = gradeOf) の Undo / Redo。② Grade のタブに 1 本。
+ * 1 手 = 操作が落ち着いた時点で、前に積んだときと値が違えば積む: マウスを離したとき / 入力の確定 (change) / Send・Keep・Reset・Open・ルックの後。
+ * ドラッグの途中の値は積まない (押している間は待つ)。試し見 (PV) の間は積まない。上限 H_MAX 手 (古いものから捨てる)。
+ * 消えるのは: ページを開き直したとき (再読み込み・共有リンクを開く)、同じページで共有リンクに替えたとき (hashchange)。
+ * タブ切り替え・動画の入れ替え・再生・① の解析では消えない。Undo の後に新しく調整すると Redo の先は捨てる */
+const H = { u: [], r: [], cur: null, tim: 0, down: false }, H_MAX = 100;
+const hSnap = () => ({ g: JSON.stringify(gradeOf(state)), li: lookIdx, k: activeKeep });
+function hUI() { const pend = !!H.cur && !PV.on && JSON.stringify(gradeOf(state)) !== H.cur.g; $('#undo').disabled = !H.u.length && !pend; $('#redo').disabled = !H.r.length || pend; }
+function hReset() { clearTimeout(H.tim); H.u = []; H.r = []; H.cur = hSnap(); hUI(); }
+function hCommit() {
+  clearTimeout(H.tim); if (!H.cur || PV.on) return;
+  const s = hSnap(); if (s.g !== H.cur.g) { H.u.push(H.cur); if (H.u.length > H_MAX) H.u.shift(); H.r = []; }
+  H.cur = s; hUI();
+}
+function hSoon() { clearTimeout(H.tim); H.tim = setTimeout(() => (H.down ? hSoon() : hCommit()), 400); if (H.cur) hUI(); }
+function hApply(s) { H.cur = s; setGrade(JSON.parse(s.g)); $('#look').selectedIndex = lookIdx = s.li; activeKeep = s.k; renderKeeps(); hUI(); }
+function hUndo() { pvEnd(); hCommit(); if (!H.u.length) return; H.r.push(H.cur); hApply(H.u.pop()); toast(`Undo (${H.u.length} more)`); }
+function hRedo() { pvEnd(); hCommit(); if (!H.r.length) return; H.u.push(H.cur); hApply(H.r.pop()); toast(`Redo (${H.r.length} more)`); }
+addEventListener('pointerdown', () => { H.down = true; }, true);
+addEventListener('pointerup', () => { H.down = false; hSoon(); }, true);
+addEventListener('pointercancel', () => { H.down = false; hSoon(); }, true);
+document.addEventListener('change', () => hSoon(), true);
+$('#undo').addEventListener('click', hUndo); $('#redo').addEventListener('click', hRedo);
+addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k !== 'z' && k !== 'y') return;
+  if (e.target.closest && e.target.closest('input:not([type=range]):not([type=checkbox]), textarea, select, [contenteditable], dialog[open]')) return; // 入力欄ではその欄の Undo
+  if (curTab() !== 'grade') return;
+  e.preventDefault(); if (k === 'y' || e.shiftKey) hRedo(); else hUndo();
+});
 idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => console.warn('IndexedDB keeps read failed', e));
 
 /* ---------- de-grade: 元の映像から素の状態を推定し、素 → 元のルックの LUT を作る ---------- */
@@ -2311,10 +2342,10 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
   if (!video && !tabVid.dg && !tabVid.grade && REELS.length) loadVideo({ id: REELS[0].id, start: 0 }); // 何も読み込まれていない (初めて開いた): 参照用の 1 本目
   const fromLink = (p.has('v') || p.has('g') || p.has('tab')) && !(s && s.hash === location.hash);
   setTab(curTab());
-  restored = true; saveSession();
+  restored = true; saveSession(); hReset(); // Undo の履歴は開いたときから (前のセッションの分は持たない)
   localBoot();
 })();
-addEventListener('hashchange', () => loadHash());
+addEventListener('hashchange', () => { loadHash(); hReset(); }); // 共有リンクに替えた: 履歴はそこから
 setInterval(saveSession, 5000); // 再生位置を定期保存
 addEventListener('pagehide', () => saveSession(true));
 $('#fps').addEventListener('change', () => saveSession());

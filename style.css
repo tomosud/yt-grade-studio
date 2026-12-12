@@ -17,6 +17,8 @@ button, select {
 button:hover, select:hover { border-color: #5a5e68; }
 button.primary { background: var(--acc); border-color: var(--acc); color: #1a1205; font-weight: 600; }
 button.on { background: var(--acc); border-color: var(--acc); color: #1a1205; }
+.hbtn { padding: 4px 7px; }
+.hbtn:disabled { opacity: .35; cursor: default; }
 
 header {
   display: flex; gap: 8px; align-items: center; padding: 8px 12px;
