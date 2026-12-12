@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121915">
+<link rel="stylesheet" href="style.css?v=202612121921">
 </head>
 <body class="tab-dg">
 <header>
@@ -167,7 +167,8 @@
       <option value="59.94">59.94 fps</option><option value="60">60 fps</option>
     </select>
     <output id="tc">--:--.--</output>
-    <small class="hint">Match this to the video frame rate for frame stepping</small>
+    <canvas id="seek" hidden title="Click or drag: move to that position · hover: preview"></canvas>
+    <small class="hint" id="fpsHint">Match this to the video frame rate for frame stepping</small>
   </div>
   <div id="keepWrap" class="gonly">
     <div id="keepCtl">
@@ -230,8 +231,8 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121915"></script>
-<script src="uegrade.js?v=202612121915"></script>
-<script src="app.js?v=202612121915"></script>
+<script src="colorlab.js?v=202612121921"></script>
+<script src="uegrade.js?v=202612121921"></script>
+<script src="app.js?v=202612121921"></script>
 </body>
 </html>

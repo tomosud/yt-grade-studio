@@ -952,8 +952,117 @@ $('#playBtn').addEventListener('click', togglePlay);
 setInterval(() => {
   const t = curTime(); if (t == null) return;
   const fps = +$('#fps').value, m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.floor((t % 1) * fps + 1e-6);
-  $('#tc').textContent = `${m}:${String(s).padStart(2, '0')}.${String(f).padStart(2, '0')}`;
+  $('#tc').textContent = `${m}:${String(s).padStart(2, '0')}.${String(f).padStart(2, '0')}` + (isLocal() && Number.isFinite(lv.duration) ? ' / ' + fmtT(lv.duration, fps) : '');
 }, 200);
+/* ---------- ローカルの動画のシークバーとサムネイル ----------
+ * 参考: RamPlayer_web のタイムライン。帯を幅に応じた枠 (20〜30 個、4K 級は 10〜16 個) に分け、各枠の真ん中の時刻のコマを 96x54 で作って
+ * その枠の幅いっぱいに敷く (少し暗く)。マウスを載せると 180x102 のプレビューと時刻を浮かべ、まず近い作り置きを、続けてその時刻のコマを出す。
+ * 作るのは裏で 1 枚ずつ (間を空けて)、別のファイルを開いたら作り直し。ドラッグ中は作らない。
+ * RamPlayer_web は Mediabunny (WebCodecs) で復号するが、ここは依存を増やさないため、見えない別の <video> を動かして canvas に描く */
+const SEEK = { cv: $('#seek'), drag: false, url: '', dur: 0, tv: null, thumbs: new Map(), hov: null, hovT: -1, gen: 0, busy: false, prev: null, want: -1 };
+const SEEK_TW = 96, SEEK_TH = 54, SEEK_HOV_MAX = 40;
+const fmtT = (t, fps) => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t % 60), f = Math.floor((t % 1) * fps + 1e-6); return `${m}:${String(s).padStart(2, '0')}.${String(f).padStart(2, '0')}`; };
+function seekSlots() {
+  const w = SEEK.cv.clientWidth || 1, px = (lv.videoWidth || 0) * (lv.videoHeight || 0);
+  return px >= 8e6 ? Math.max(10, Math.min(16, Math.floor(w / 72))) : px >= 3.5e6 ? Math.max(14, Math.min(22, Math.floor(w / 56))) : Math.max(20, Math.min(30, Math.floor(w / 44)));
+}
+function seekReset() { // 別のファイルを開いた: 作り置きを捨てて作り直す
+  SEEK.gen++; SEEK.thumbs.clear(); SEEK.hov = null; SEEK.url = LOCAL.url; SEEK.dur = lv.duration;
+  if (!SEEK.tv) { SEEK.tv = document.createElement('video'); SEEK.tv.muted = true; SEEK.tv.preload = 'auto'; SEEK.tv.playsInline = true; }
+  SEEK.tv.src = LOCAL.url; SEEK.tv.onloadedmetadata = () => fixDur(SEEK.tv); seekWork();
+}
+function seekGrab(t) { // 見えない <video> を t へ動かし、そのコマを 1 枚の canvas に (w x h)
+  const v = SEEK.tv, gen = SEEK.gen;
+  return new Promise(res => {
+    let done = false; const fin = ok => { if (done) return; done = true; v.removeEventListener('seeked', on); clearTimeout(to); res(ok && gen === SEEK.gen); };
+    const on = () => fin(true), to = setTimeout(() => fin(false), 4000);
+    v.addEventListener('seeked', on); v.currentTime = Math.max(0, Math.min(t, (v.duration || t) - 0.001));
+  }).then(ok => {
+    if (!ok || !v.videoWidth) return null;
+    const c = document.createElement('canvas'), k = Math.min(1, 180 / v.videoWidth); c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); return c;
+  });
+}
+async function seekWork() { // 裏で 1 枚ずつ。プレビューが待っている時刻を先に、次に帯の枠を順に
+  if (SEEK.busy) return; SEEK.busy = true; const gen = SEEK.gen;
+  try {
+    while (gen === SEEK.gen && isLocal() && SEEK.url === LOCAL.url) {
+      if (SEEK.tv.readyState < 1 || SEEK.tv._fixing || !Number.isFinite(SEEK.tv.duration)) { await sleep(150); continue; }
+      if (SEEK.drag) { await sleep(150); continue; }
+      const dur = SEEK.tv.duration; if (!Number.isFinite(dur) || dur <= 0) break;
+      let job = null;
+      if (SEEK.want >= 0) { job = { t: SEEK.want, hov: true }; SEEK.want = -1; }
+      else { const n = seekSlots(); for (let i = 0; i < n; i++) { const key = n + ':' + i; if (!SEEK.thumbs.has(key)) { job = { t: (i + 0.5) * dur / n, key }; break; } } }
+      if (!job) break;
+      const c = await seekGrab(job.t); if (gen !== SEEK.gen) return;
+      if (c) { if (job.hov) { SEEK.hov = { t: job.t, c }; seekPrevDraw(); } else { SEEK.thumbs.set(job.key, c); seekEvict(); } }
+      else if (!job.hov) SEEK.thumbs.set(job.key, null); // 読めない時刻は飛ばす
+      await sleep(lv.paused ? 30 : 200); // 再生中は間を広く
+    }
+  } finally { SEEK.busy = false; }
+}
+function seekEvict() { // 幅が変わって枠の数が変わったら、古い数の作り置きを捨てる (メモリの上限: 枠の数ぶん + プレビュー 1 枚)
+  const n = seekSlots() + ':'; if (SEEK.thumbs.size > 30) for (const k of [...SEEK.thumbs.keys()]) if (!k.startsWith(n)) SEEK.thumbs.delete(k);
+}
+function seekDraw() {
+  const cv = SEEK.cv, on = isLocal() && LP.ok && Number.isFinite(lv.duration) && lv.duration > 0;
+  if (cv.hidden === on) { cv.hidden = !on; $('#fpsHint').hidden = on; }
+  if (!on) return;
+  const dpr = Math.min(2, devicePixelRatio || 1), W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#050608'; g.fillRect(0, 0, W, H);
+  const n = seekSlots(), dur = lv.duration;
+  if (!SEEK.busy && SEEK.tv && SEEK.url === LOCAL.url) for (let i = 0; i < n; i++) if (!SEEK.thumbs.has(n + ':' + i)) { seekWork(); break; } // 幅が変わって枠が増えた・タブから戻った
+  g.globalAlpha = 0.74;
+  for (let i = 0; i < n; i++) {
+    const c = SEEK.thumbs.get(n + ':' + i); if (!c) continue;
+    const x0 = Math.floor(i * W / n), x1 = Math.floor((i + 1) * W / n), sh = c.width * H / (x1 - x0); // 枠の形に合わせて真ん中を切り出す
+    const ch = Math.min(c.height, sh); g.drawImage(c, 0, (c.height - ch) / 2, c.width, ch, x0, 0, x1 - x0, H);
+  }
+  g.globalAlpha = 1; g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(0, 0, W, H);
+  const x = Math.round(lv.currentTime / dur * W);
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, H - 4, W, 4); g.fillStyle = '#f08a24'; g.fillRect(0, H - 4, x, 4); // 再生した所
+  g.fillStyle = '#fff'; g.fillRect(x - 1, 0, 2, H); g.beginPath(); g.arc(x, 4, 3.5, 0, TAU); g.fill(); // 今の位置
+  if (SEEK.hovT >= 0) { const hx = Math.round(SEEK.hovT / dur * W); g.fillStyle = '#ffffff70'; g.fillRect(hx, 0, 1, H); }
+}
+(function seekLoop() { seekDraw(); requestAnimationFrame(seekLoop); })();
+// 長さが書かれていないファイル (MediaRecorder で録った webm など) は duration が Infinity: 一度末尾へ動かすと長さが分かるので、分かったら元の位置へ戻す
+function fixDur(v) {
+  if (v.duration !== Infinity || v._fixing) return; v._fixing = true; const back = v.currentTime;
+  const on = () => { if (!Number.isFinite(v.duration)) return; v.removeEventListener('durationchange', on); v._fixing = false; v.currentTime = back; if (v === lv) { SEEK.dur = lv.duration; update(); } };
+  v.addEventListener('durationchange', on); v.currentTime = 1e101;
+}
+lv.addEventListener('loadedmetadata', () => { fixDur(lv); if (LOCAL.url && SEEK.url !== LOCAL.url) seekReset(); });
+const seekTime = e => { const r = SEEK.cv.getBoundingClientRect(); return clamp01((e.clientX - r.left) / r.width) * (lv.duration || 0); };
+function seekTo(t) { stepT = null; LP.seekTo(t); }
+SEEK.cv.addEventListener('pointerdown', e => {
+  if (!isLocal() || !LP.ok) return; SEEK.cv.setPointerCapture(e.pointerId); SEEK.drag = true; seekTo(seekTime(e)); seekPrevShow(e);
+});
+SEEK.cv.addEventListener('pointermove', e => {
+  if (!isLocal() || !LP.ok) return;
+  if (SEEK.drag && SEEK.cv.hasPointerCapture(e.pointerId)) seekTo(seekTime(e)); // ドラッグ中も絵が追う
+  seekPrevShow(e);
+});
+const seekEnd = () => { SEEK.drag = false; DGA.seen = -1; }; // 離したら、絵が落ち着いてから自動解析が 1 回走る (一時停止中)
+SEEK.cv.addEventListener('pointerup', seekEnd); SEEK.cv.addEventListener('lostpointercapture', seekEnd);
+SEEK.cv.addEventListener('pointerleave', () => { if (!SEEK.drag) seekPrevHide(); });
+SEEK.cv.addEventListener('lostpointercapture', () => { if (!SEEK.cv.matches(':hover')) seekPrevHide(); });
+function seekPrevShow(e) {
+  if (!SEEK.prev) { const d = document.createElement('div'); d.id = 'seekPrev'; d.innerHTML = '<canvas width="360" height="204"></canvas><span></span>'; document.body.append(d); SEEK.prev = d; }
+  const t = seekTime(e), d = SEEK.prev; SEEK.hovT = t; d.hidden = false;
+  d.querySelector('span').textContent = fmtT(t, +$('#fps').value);
+  const r = SEEK.cv.getBoundingClientRect(), w = 190; d.style.left = Math.max(8, Math.min(innerWidth - w - 8, e.clientX - w / 2)) + 'px'; d.style.top = (r.top - 132) + 'px';
+  if (!SEEK.hov || Math.abs(SEEK.hov.t - t) > 0.5 / (+$('#fps').value || 30) * 2) { SEEK.want = t; seekWork(); }
+  seekPrevDraw();
+}
+function seekPrevDraw() { // その時刻のコマがまだ無ければ、帯の近い作り置きを先に出す
+  const d = SEEK.prev; if (!d || d.hidden) return; const t = SEEK.hovT, g = d.querySelector('canvas').getContext('2d');
+  let c = SEEK.hov && Math.abs(SEEK.hov.t - t) < 0.25 ? SEEK.hov.c : null;
+  if (!c) { const n = seekSlots(), i = Math.min(n - 1, Math.floor(t / (lv.duration || 1) * n)); c = SEEK.thumbs.get(n + ':' + i) || (SEEK.hov && SEEK.hov.c); }
+  g.fillStyle = '#000'; g.fillRect(0, 0, 360, 204); if (!c) return;
+  const k = Math.min(360 / c.width, 204 / c.height), w = c.width * k, h = c.height * k; g.drawImage(c, (360 - w) / 2, (204 - h) / 2, w, h);
+}
+function seekPrevHide() { SEEK.hovT = -1; SEEK.want = -1; if (SEEK.prev) SEEK.prev.hidden = true; }
 $('#urlForm').addEventListener('submit', e => {
   e.preventDefault();
   const v = parseYT($('#url').value);
@@ -1598,7 +1707,7 @@ setInterval(() => {
   dgAutoUI();
   const dg = document.body.classList.contains('tab-dg'); if (!dg) tabUI(); // Grade タブ: 逆グレードの状態の表示を追う
   // De-grade: AUTO ANALYZE がオンなら一時停止のたびに解析。Grade: De-grade first がオンなら、一時停止したフレームで推定し直す (同じきっかけ)
-  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0) || !vidFits() || PIN.it) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
+  if (!(dg ? $('#dgAuto').checked : grAuto()) || !pOK() || !canRead() || P().getPlayerState() !== 2 || performance.now() < (DGA.hold || 0) || !vidFits() || PIN.it || SEEK.drag) { DGA.seen = -1; return; } // hold: タブを切り替えた直後は、表示が落ち着くまで読まない
   const t = P().getCurrentTime();
   if (t !== DGA.seen) { DGA.seen = t; DGA.stable = 0; return; }
   const key = video.id + '@' + t, tk = dg ? 'dg' : 'grade';
