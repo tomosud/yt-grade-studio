@@ -214,17 +214,46 @@ function splitDraw(on) {
   const W = stage.clientWidth, H = stage.clientHeight, x = splitPos * W, y = splitY * H, L = Math.hypot(W, H) * 2;
   const line = $('#swLine'); line.style.height = L + 'px'; line.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) rotate(${splitAng}deg)`;
   $('#swKnob').style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-  const a = splitAng * Math.PI / 180, nx = Math.cos(a), ny = Math.sin(a), d = 20; // A = 元 (法線の逆側)、B = 処理後
-  $('#swA').style.transform = `translate(${x - nx * d}px, ${y - ny * d}px) translate(-50%, -50%)`;
-  $('#swB').style.transform = `translate(${x + nx * d}px, ${y + ny * d}px) translate(-50%, -50%)`;
+  // 線の両側のラベル: 法線の逆側 = 元の絵、法線の側 = 処理後 (タブと、実際に掛かっているものに合わせた言葉)。
+  // 文字は水平のまま、ノブから法線の向きにラベルの大きさぶん離して置く。枠からはみ出すときは線に沿ってずらして枠の中に収める
+  // 自分の側に入らない (ノブが枠の端に近い) ときは、反対側にもう一方と重ならないように置き、自分の側を指す矢印を付ける
+  const a = splitAng * Math.PI / 180, nx = Math.cos(a), ny = Math.sin(a), [ta, tb] = splitLabels(), m = 4, S = [0, 1, -1, 2, -2, 3, -3, 4, -4, 6, -6, 8, -8, 11, -11, 15, -15];
+  const arrow = sg => '→↘↓↙←↖↑↗'[((Math.round(Math.atan2(sg * ny, sg * nx) / (Math.PI / 4)) % 8) + 8) % 8];
+  const fit = (el, sg, avoid) => { // 線の sg の側で、枠に収まり avoid と重ならない位置。無ければ null
+    const w = el.offsetWidth, h = el.offsetHeight, d = 12 + Math.abs(nx) * w / 2 + Math.abs(ny) * h / 2;
+    for (const s of S) {
+      const px = x + sg * nx * d - ny * s * 14, py = y + sg * ny * d + nx * s * 14;
+      if (px < w / 2 + m || px > W - w / 2 - m || py < h / 2 + m || py > H - h / 2 - m) continue;
+      const r = [px - w / 2, py - h / 2, px + w / 2, py + h / 2];
+      if (avoid && r[0] < avoid[2] + 3 && r[2] > avoid[0] - 3 && r[1] < avoid[3] + 3 && r[3] > avoid[1] - 3) continue;
+      return r;
+    }
+    return null;
+  };
+  const put = (el, r) => { el.style.visibility = r ? '' : 'hidden'; if (r) el.style.transform = `translate(${(r[0] + r[2]) / 2}px, ${(r[1] + r[3]) / 2}px) translate(-50%, -50%)`; };
+  const setT = (el, t) => { if (el.textContent !== t) el.textContent = t; };
+  const A = $('#swA'), B = $('#swB'); setT(A, ta); setT(B, tb);
+  let ra = fit(A, -1), rb = fit(B, 1);
+  if (!ra) { setT(A, (arrow(-1) + ' ' + ta)); ra = fit(A, 1, rb); }
+  if (!rb) { setT(B, (tb + ' ' + arrow(1))); rb = fit(B, -1, ra); }
+  put(A, ra); put(B, rb);
   $('#splitPos').value = splitPos;
 }
+// 線の両側の絵が何か。De-grade タブ: 逆グレードだけ (Apply to the video がオンのとき)。Grade タブ: 逆グレード (オンで、参照画像でないとき) とレンズ・ホイール・カーブ
+function splitLabels() {
+  if (curTab() === 'dg') return ['Original', neutralParams() ? 'De-graded' : 'Unchanged (de-grade not applied)'];
+  const dgd = !PIN.it && !!grNeutral(), gr = !gradeNeutral() || (!PIN.it && (state.bloom > 0 || Math.abs(state.sharpen || 0) > 1e-3)); // 固定した参照画像には逆グレードもレンズも掛けない
+  return ['Original', dgd && gr ? 'De-graded + graded' : dgd ? 'De-graded' : gr ? 'Graded' : 'Unchanged'];
+}
+// ラベルは普段は控えめ。Split をオンにした直後・ドラッグ中はしばらくはっきり出す (線やノブに乗せたときは CSS の :hover)
+let swLoudT = 0;
+function swLoud(ms) { $('#swipe').classList.add('loud'); clearTimeout(swLoudT); if (ms) swLoudT = setTimeout(() => $('#swipe').classList.remove('loud'), ms); }
 {
   const SW = { mode: '', a0: 0, p0: 0, last: 0 }, cat = $('#swCatch'), rel = e => { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, r]; };
   const start = (e, mode) => { // ドラッグ中だけ全面の受け皿を出し、YouTube のプレイヤーにポインタを取られないようにする
     if (e.button !== 0) return; e.preventDefault(); e.stopPropagation();
     const now = performance.now(); if (mode === 'move' && now - SW.last < 400) { SW.last = 0; splitPos = 0.5; splitY = 0.75; splitAng = 0; update(); saveSession(); return; } SW.last = mode === 'move' ? now : 0; // ノブのダブルクリック: 既定に戻す (受け皿がポインタを取るので dblclick は届かない)
-    SW.mode = mode; cat.hidden = false; cat.style.cursor = mode === 'move' ? 'move' : getComputedStyle($('#swLine')).cursor; cat.setPointerCapture(e.pointerId);
+    SW.mode = mode; swLoud(0); cat.hidden = false; cat.style.cursor = mode === 'move' ? 'move' : getComputedStyle($('#swLine')).cursor; cat.setPointerCapture(e.pointerId);
     const [px, py, r] = rel(e); SW.a0 = splitAng; SW.p0 = Math.atan2((py - splitY) * r.height, (px - splitPos) * r.width) * 180 / Math.PI;
   };
   $('#swKnob').addEventListener('pointerdown', e => start(e, 'move'));
@@ -239,7 +268,7 @@ function splitDraw(on) {
     }
     update();
   });
-  const end = () => { if (!SW.mode) return; SW.mode = ''; cat.hidden = true; saveSession(); };
+  const end = () => { if (!SW.mode) return; SW.mode = ''; cat.hidden = true; swLoud(1500); saveSession(); };
   cat.addEventListener('pointerup', end); cat.addEventListener('lostpointercapture', end);
   // ノブのダブルクリックは pointerdown の中で見る: 既定 (横は中央・高さ 3/4・縦線) に戻す。中央は YouTube の再生ボタンなので避ける
 }
@@ -719,7 +748,7 @@ for (const name in LOOKS) $('#look').add(new Option(name));
 $('#look').addEventListener('change', e => { const l = LOOKS[e.target.value]; if (l) applyState({ ...l, neutral: state.neutral, gnt: state.gnt, dgFirst: state.dgFirst }); }); // ルックを替えても逆グレードは残す
 function setBypass(b) { bypass = b; $('#bypass').classList.toggle('on', b); update(); }
 $('#bypass').addEventListener('click', () => setBypass(!bypass));
-$('#split').addEventListener('change', e => { split = e.target.checked; update(); });
+$('#split').addEventListener('change', e => { split = e.target.checked; if (split) swLoud(2500); update(); });
 $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; if (!split) { split = $('#split').checked = true; } update(); });
 $('#reset').addEventListener('click', () => { $('#look').selectedIndex = 0; applyState({}); });
 $('#fs').addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen().catch(() => toast('Could not enter fullscreen')); });

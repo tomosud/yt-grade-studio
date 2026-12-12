@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612121343">
+<link rel="stylesheet" href="style.css?v=202612121348">
 </head>
 <body class="tab-dg">
 <header>
@@ -20,7 +20,7 @@
   </form>
   <select id="look" class="gonly" title="Look (preset)"></select>
   <button id="bypass" title="Temporarily disable the grade (B)">Bypass</button>
-  <label class="chk" title="Compare: A = original, B = processed. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways."><input type="checkbox" id="split">Split
+  <label class="chk" title="Compare the original and the processed picture: labels by the line say which side is which. On the video, drag the knob to move the border anywhere, drag the line to rotate it around the knob (Shift: 15° steps), double-click the knob to reset. The slider moves the knob sideways."><input type="checkbox" id="split">Split
     <input type="range" id="splitPos" min="0" max="1" step="0.005" value="0.5"></label>
   <button id="big" title="Hide the panels and enlarge the video (T)">Theater</button>
   <button id="fs">Fullscreen</button>
@@ -133,7 +133,7 @@
         referrerpolicy="strict-origin-when-cross-origin"></iframe>
       <img id="pinRef" alt="" hidden title="Double-click (or Esc): back to the video">
       <div id="gradeOv" class="ov"></div>
-      <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA" title="A: original">A</span><span id="swB" title="B: processed">B</span></div>
+      <div id="swipe" hidden><div id="swLine" title="Drag to rotate around the knob (Shift: 15° steps)"></div><div id="swKnob" title="Drag to move · double-click: back to the default (vertical, lower middle)"></div><span id="swA"></span><span id="swB"></span></div>
       <div id="samp" hidden><div id="sampBox" title="Sample area: only these pixels are used to estimate the de-grade. Drag inside to move, drag a handle to resize, double-click: whole frame"><i data-h="nw"></i><i data-h="n"></i><i data-h="ne"></i><i data-h="e"></i><i data-h="se"></i><i data-h="s"></i><i data-h="sw"></i><i data-h="w"></i><span class="sbtn"><button id="sampReset" title="Back to the whole frame">Reset</button><button id="sampDone" title="Stop editing (Esc)">Done</button></span></div></div>
       <div id="swCatch" hidden></div>
       <div id="empty">
@@ -218,8 +218,8 @@
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="cap"></div></div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612121343"></script>
-<script src="uegrade.js?v=202612121343"></script>
-<script src="app.js?v=202612121343"></script>
+<script src="colorlab.js?v=202612121348"></script>
+<script src="uegrade.js?v=202612121348"></script>
+<script src="app.js?v=202612121348"></script>
 </body>
 </html>
