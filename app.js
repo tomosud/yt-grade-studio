@@ -994,8 +994,13 @@ let ptrEl = null;
 addEventListener('pointermove', e => { ptrEl = e.target; }, { passive: true });
 addEventListener('paste', e => {
   const cd = e.clipboardData; if (!cd) return;
-  const files = [...cd.files].filter(isImgFile); if (!files.length) return;
-  const a = document.activeElement, typing = a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]');
+  const files = [...cd.files].filter(isImgFile), a = document.activeElement;
+  if (!files.length) { // Keep の文字列 (Export… → Copy as text) なら Keep の読み込み (選ぶ画面が出るので、勝手には足さない)。入力欄に貼るとき・ダイアログの中は普通の貼り付け
+    const tx = cd.getData('text/plain'); if (!tx || !/YTGK\d+\./.test(tx) || document.querySelector('dialog[open]') || (a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]'))) return;
+    e.preventDefault(); if (curTab() !== 'grade') return toast('That is Keeps text: open ② Adjust and paste it there (Keeps are in ② Adjust)');
+    pasteKeepsText(tx); return;
+  }
+  const typing = a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]');
   if (typing && [...cd.types].includes('text/plain')) return;
   if (document.querySelector('dialog[open]')) return;
   e.preventDefault();
@@ -2053,8 +2058,8 @@ async function exportKeeps(list, fname) {
   } catch (e) { console.error(e); toast('Export failed'); }
 }
 // 選ぶ画面 (書き出しと読み込みで共通): 行 = { name, img (URL), note, on, dis }。go(選んだ行) で実行
-function kioOpen(title, hint, rows, goLabel, go) {
-  const dlg = $('#kioDlg'), list = $('#kioList'); $('#kioT').textContent = title; $('#kioHint').textContent = hint; list.replaceChildren();
+function kioOpen(title, hint, rows, goLabel, go, copy) { // copy(選んだ行, サムネイルも入れるか): 書き出しだけ。「Copy as text」(クリップボードへ 1 行の文字列)
+  const dlg = $('#kioDlg'), list = $('#kioList'); $('#kioCopy').hidden = $('#kioThumbL').hidden = !copy; $('#kioT').textContent = title; $('#kioHint').textContent = hint; list.replaceChildren();
   const cbs = rows.map(r => {
     const l = document.createElement('label'); l.className = 'kioRow' + (r.dis ? ' dis' : '');
     const c = document.createElement('input'); c.type = 'checkbox'; c.checked = !!r.on && !r.dis; c.disabled = !!r.dis;
@@ -2064,20 +2069,67 @@ function kioOpen(title, hint, rows, goLabel, go) {
     const t = document.createElement('small'); t.textContent = r.note || '';
     l.append(c, im, n, t); list.append(l); return c;
   });
-  const count = () => { const n = cbs.filter(c => c.checked).length; $('#kioGo').textContent = goLabel(n); $('#kioGo').disabled = !n; };
+  const count = () => { const n = cbs.filter(c => c.checked).length; $('#kioGo').textContent = goLabel(n); $('#kioGo').disabled = $('#kioCopy').disabled = !n; };
   list.onchange = count; $('#kioAll').onclick = () => { for (const c of cbs) if (!c.disabled) c.checked = true; count(); }; $('#kioNone').onclick = () => { for (const c of cbs) c.checked = false; count(); };
   $('#kioGo').onclick = () => { const sel = rows.filter((r, i) => cbs[i].checked); for (const r of sel) if (r.nameEl && r.it) r.it.name = cleanName(r.nameEl.value) || r.it.name; dlg.close(); go(sel); };
+  $('#kioCopy').onclick = () => { if (copy) copy(rows.filter((r, i) => cbs[i].checked), $('#kioThumb').checked); }; // 閉じない (コピーの後にファイルにもできる)
   $('#kioCancel').onclick = () => dlg.close(); count(); dlg.showModal();
 }
 $('#keepExp').addEventListener('click', () => {
   if (!keeps.length) return toast('No Keeps to export yet');
   const urls = keeps.map(k => k.thumb ? URL.createObjectURL(k.thumb) : '');
-  kioOpen('Export Keeps', 'Choose the Keeps to put in one file (grade parameters and a small thumbnail each; the built-in looks are not included).',
+  kioOpen('Export Keeps', 'Choose the Keeps to put in one file (grade parameters and a small thumbnail each), or copy them as one line of text to paste in a chat or a note (Copy as text). The built-in looks are not included.',
     keeps.map((k, i) => ({ k, name: k.name, img: urls[i], on: true })), n => `Export ${n}`,
-    sel => { exportKeeps(sel.map(r => r.k), sel.length === keeps.length ? `keeps-all-${new Date().toISOString().slice(0, 10)}.json` : `keeps-${sel.length}-${new Date().toISOString().slice(0, 10)}.json`); });
+    sel => { exportKeeps(sel.map(r => r.k), sel.length === keeps.length ? `keeps-all-${new Date().toISOString().slice(0, 10)}.json` : `keeps-${sel.length}-${new Date().toISOString().slice(0, 10)}.json`); },
+    (sel, th) => copyKeeps(sel.map(r => r.k), th));
   $('#kioDlg').addEventListener('close', () => urls.forEach(u => u && URL.revokeObjectURL(u)), { once: true });
 });
 $('#keepImp').addEventListener('click', () => $('#file').click());
+/* Keep を 1 行の文字列で受け渡す (クリップボード。チャットやメモに貼れる): "YTGK1." + base64url(deflate(JSON)。zlib なので壊れた文字列はチェックサムで分かる)。
+ * JSON はファイルと同じ形 (format / version / keeps: [{ name, created, grade, thumb }])。改行・空白・記号 (+ / =) を含まないので、貼り先で折り返されても読める (空白は読むときに捨てる)。
+ * サムネイルは既定で入れない (読み込みで見本の写真から作る: 古い形式の取り込みと同じ)。入れるときは 80x45 の JPEG (1 件 1.5KB ほど)。
+ * 読み込みはファイルと同じ (importKeepsObj: 同じ内容は飛ばす・名前が重なれば (2))。先頭の版の印が違う・壊れているときは何も変えずに知らせる */
+const KT = { pre: 'YTGK1.', re: /YTGK(\d+)\.([A-Za-z0-9_-]*)/, maxChars: 8e6 };
+const b64u = u8 => { let t = ''; for (let i = 0; i < u8.length; i += 0x8000) t += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(t).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const unb64u = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4)), c => c.charCodeAt(0));
+const zpipe = async (data, cs) => new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(cs)).arrayBuffer());
+async function smallThumb(b) { // 80x45 の JPEG (data URL)
+  const im = await createImageBitmap(b), c = document.createElement('canvas'); c.width = 80; c.height = 45; c.getContext('2d').drawImage(im, 0, 0, 80, 45); im.close && im.close();
+  return c.toDataURL('image/jpeg', 0.7);
+}
+async function keepsText(list, th) {
+  const out = { format: KF.format, version: KF.version, keeps: [] };
+  for (const k of list) { const q = { name: k.name, created: new Date(k.created || Date.now()).toISOString(), grade: gradeClean(keepGrade(k)) }; if (th && k.thumb) try { q.thumb = await smallThumb(k.thumb); } catch (e) {} out.keeps.push(q); }
+  return KT.pre + b64u(await zpipe(JSON.stringify(out), new CompressionStream('deflate')));
+}
+async function copyKeeps(list, th) {
+  if (!list.length) return;
+  try {
+    const t = await keepsText(list, th), what = `${list.length} Keep${list.length > 1 ? 's' : ''} as text (${t.length.toLocaleString()} characters${th ? ', with thumbnails' : ''})`;
+    let ok = false; try { await navigator.clipboard.writeText(t); ok = true; } catch (e) { ok = copyOld(t); } // 書き込みを断られたら古い書き方 (選んでコピー)
+    if (ok) return toast(`Copied ${what}. Paste it in Keeps → Paste`);
+    keepTextBox(`The browser did not allow writing to the clipboard: the text of ${what} is selected below — press Ctrl+C to copy it.`, t); // それも駄目なら、選んだ状態で見せて Ctrl+C
+  } catch (e) { console.error(e); toast('Could not make the Keeps text'); }
+}
+// 文字列から読む。Keep の文字列なら true (読めなくても知らせ済み)。Keep の文字列でなければ false (何も知らせない)
+async function pasteKeepsText(text) {
+  const t = String(text || '').replace(/\s+/g, ''), m = t.match(KT.re); if (!m) return false;
+  if (+m[1] !== 1) { toast(+m[1] > 1 ? 'That Keeps text was made by a newer version of YT Grade Studio: reload this page to update, then paste it again' : 'That Keeps text has an unknown version'); return true; }
+  if (t.length > KT.maxChars) { toast('That Keeps text is too long'); return true; }
+  let o; try { o = JSON.parse(new TextDecoder().decode(await zpipe(unb64u(m[2]), new DecompressionStream('deflate')))); } catch (e) { toast('That Keeps text is broken (cut off or changed): nothing was imported. Copy it again'); return true; }
+  importKeepsObj(o, 'the pasted text'); return true;
+}
+function copyOld(t) { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;left:-9999px;top:0'; ($('#kioDlg').open ? $('#kioDlg') : document.body).append(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} a.remove(); return ok; }
+// 貼る欄 (読む) と、見せる欄 (クリップボードに書けないとき: 選んだ状態で Ctrl+C) は同じダイアログ
+function keepPasteBox(msg) { $('#kpDlg').classList.remove('show'); $('#kpT').textContent = 'Paste Keeps as text'; $('#kpHint').textContent = msg || 'Paste the text made with Export… → Copy as text (it starts with YTGK1.) and press Read.'; $('#kpText').value = ''; $('#kpText').readOnly = false; $('#kpGo').hidden = false; $('#kpCancel').textContent = 'Cancel'; $('#kpDlg').showModal(); $('#kpText').focus(); }
+function keepTextBox(msg, t) { if ($('#kioDlg').open) $('#kioDlg').close(); $('#kpT').textContent = 'Keeps as text'; $('#kpHint').textContent = msg; $('#kpText').value = t; $('#kpText').readOnly = true; $('#kpGo').hidden = true; $('#kpCancel').textContent = 'Close'; $('#kpDlg').showModal(); $('#kpText').focus(); $('#kpText').select(); }
+$('#keepPaste').addEventListener('click', async () => {
+  let t = null; try { t = await navigator.clipboard.readText(); } catch (e) { t = null; } // 断られたら貼る欄を出す
+  if (t != null && await pasteKeepsText(t)) return;
+  keepPasteBox(t == null ? 'The browser did not allow reading the clipboard. Paste the Keeps text here (Ctrl+V) and press Read.' : 'The clipboard has no Keeps text. Paste the text made with Export… → Copy as text (it starts with YTGK1.) here and press Read.');
+});
+$('#kpGo').addEventListener('click', async () => { const t = $('#kpText').value; if (!KT.re.test(t.replace(/\s+/g, ''))) return toast('That is not Keeps text (it starts with YTGK1.)'); $('#kpDlg').close(); await pasteKeepsText(t); });
+$('#kpCancel').addEventListener('click', () => $('#kpDlg').close());
 $('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importKeepsFile(f); });
 { // Keep の欄に .json を落としても読み込む (動画の受け口より先に受ける)
   const w = $('#keepWrap'), isF = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -2086,9 +2138,13 @@ $('#file').addEventListener('change', e => { const f = e.target.files[0]; e.targ
   w.addEventListener('drop', e => { if (!isF(e)) return; e.preventDefault(); e.stopPropagation(); w.classList.remove('drop'); const f = [...e.dataTransfer.files].find(q => /\.json$/i.test(q.name) || q.type === 'application/json'); if (f) importKeepsFile(f); else toast('Drop a Keeps .json file here'); });
 }
 async function importKeepsFile(f) {
+  if (f.size > KF.maxBytes) return toast(`That file is too large (${(f.size / 1e6).toFixed(0)} MB): not a Keeps file`);
+  let o; try { o = JSON.parse(await f.text()); } catch (e) { return toast('Could not read that file: it is not valid JSON'); }
+  importKeepsObj(o, `"${f.name}"`);
+}
+// 読み込みの中身 (ファイルとクリップボードの文字列で共通)。from = 一覧の見出しに出す出どころ
+function importKeepsObj(o, from) {
   const bad = m => toast(m);
-  if (f.size > KF.maxBytes) return bad(`That file is too large (${(f.size / 1e6).toFixed(0)} MB): not a Keeps file`);
-  let o; try { o = JSON.parse(await f.text()); } catch (e) { return bad('Could not read that file: it is not valid JSON'); }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('That JSON is not a Keeps file');
   let items;
   if (o.format === KF.format) {
@@ -2111,7 +2167,7 @@ async function importKeepsFile(f) {
     return { it: { ...it, name: nm }, name: nm, img: it.thumb, note: nm !== it.name ? `new — "${it.name}" exists with another grade, added as "${nm}"` : 'new', on: true, edit: true };
   });
   const skip = rows.filter(r => r.dis).length;
-  kioOpen(`Import Keeps from "${f.name}"`, `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name. You can rename the new ones here.`,
+  kioOpen(`Import Keeps from ${from}`, `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name. You can rename the new ones here.`,
     rows, n => `Import ${n}`, sel => importKeeps(sel.map(r => r.it), skip + rows.filter(r => !r.dis).length - sel.length, skip));
 }
 async function importKeeps(list, notChosen, dup) {
