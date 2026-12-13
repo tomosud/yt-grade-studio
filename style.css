@@ -329,15 +329,28 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #grFlow .chip.waiting { border-style: dashed; border-color: var(--acc); color: var(--acc); opacity: .8; }
 #grFlow .chip.off { border-style: dashed; color: var(--dim); text-decoration: line-through; }
 #dgCapBtn, #grCapBtn { margin-top: 6px; }
-/* SOURCE: 小さいサムネイル 2 枚 (左) と 1〜2 行の説明 (右)。詳しい文は title */
-.srcrow { display: flex; gap: 6px; align-items: center; margin-top: 4px; }
+/* SOURCE: 流れ図のすぐ下に、サムネイル 2 枚 (左) と状態の札 (右: LIVE / 確定 / 弱め)。知らせの文は全幅で 1〜2 行。詳しい文は title */
+.srcrow { display: flex; gap: 8px; align-items: center; margin-top: 4px; }
+.srcrow[hidden] { display: none; }
+#grRow:not(:has(#grPrev:not([hidden]), .liveRow.act, .liveSt:not(:empty), .stTag:not([hidden]))) { display: none; } /* 何も出すものが無ければ行ごと詰める */
+.srcinfo { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.stTag { font-size: 10px; line-height: 14px; padding: 0 6px; border-radius: 7px; border: 1px solid #4a4e57; color: var(--dim); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.stTag.fix { border-color: #4caf7288; color: #cfd3da; } .stTag.fix::before { content: '✓ '; color: #4caf72; }
+.stTag.none { border-style: dashed; border-color: var(--acc); color: var(--acc); }
+.stTag.weak { border-color: #e0a04a88; color: #e0b070; }
+.stTag[hidden] { display: none; }
+/* 再生中の追従: LIVE の札 1 つ (追従しない理由があるときだけ短い文)。追従中は確定の札を隠す */
+.srcinfo .liveRow { margin: 0; }
+.srcinfo .liveRow.act ~ #grFix { display: none; }
+#grAutoBar.off .liveRow, #grAutoBar.pin .liveRow, #grAutoBar.novid .liveRow, #grAutoBar.wait .liveRow:not(.act), #dgAutoBar.wait .liveRow:not(.act) { display: none; } /* 理由は下の文と同じなので出さない */
+#grAutoBar.wait #grRow:not(:has(#grPrev:not([hidden]), .liveRow.act, .stTag:not([hidden]))) { display: none; }
 #grPrev { display: flex; gap: 3px; flex: 0 0 auto; }
 #grPrev[hidden] { display: none; }
 #grPrev figure { margin: 0; position: relative; }
-#grPrev canvas { width: 72px; height: 40.5px; display: block; background: #000; border: 1px solid var(--line); }
+#grPrev canvas { width: 88px; height: 49.5px; display: block; background: #000; border: 1px solid var(--line); }
 #grPrev figcaption { position: absolute; left: 2px; bottom: 1px; color: #ddd; font-size: 9px; line-height: 11px; text-shadow: 0 0 2px #000, 0 0 2px #000; pointer-events: none; }
 #grPrevCap { display: none; }
-#grAutoBar #grSrc { margin: 0; font-size: 10.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#grAutoBar #grSrc { margin: 4px 0 0; font-size: 10.5px; line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 #grApprox { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 2px 0 0; }
 /* スライダー: 2 組ずつ横に並べて低く (マウスを載せると大きい調整用の表示が出る) */
 .sliders.sl2 { grid-template-columns: auto 1fr 34px auto 1fr 34px; gap: 1px 6px; font-size: 11px; }
@@ -380,8 +393,11 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #capGate.err #capGo { font-size: 13px; padding: 6px 12px; }
 /* 再生中の追従 (Live) の切り替え: 帯の中の 1 行。追従している間は小さな点が光る */
 .liveRow { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 10.5px; color: var(--dim); }
+.liveRow:not(.act):has(.liveSt:empty) { display: none; } /* 止めている間 (理由も無い) は出さない */
+.liveRow.act .liveSt { display: none; }
+.liveRow.act::before { content: 'LIVE'; font-size: 9px; font-weight: 700; letter-spacing: .06em; line-height: 14px; padding: 0 5px; border-radius: 3px; color: #0b0c0e; background: #3ecf6e; animation: livePulse 1.6s ease-in-out infinite; }
 .liveRow input { margin: 0; }
-.liveRow .liveSt { margin-left: auto; font-size: 10px; }
+.liveRow .liveSt { font-size: 10px; }
 .liveRow.act .liveSt { color: #4caf72; }
 .liveRow.act .liveSt::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #4caf72; margin-right: 4px; vertical-align: 1px; animation: livePulse 1.6s ease-in-out infinite; }
 @keyframes livePulse { 50% { opacity: .35; } }

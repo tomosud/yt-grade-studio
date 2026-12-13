@@ -2335,6 +2335,7 @@ function dgFixTC() { // Tone / Color を 1.00 に: ① のつまみ (と ① の
   tabUI();
 }
 const EFF = { key: '' };
+const dgWeakShort = t => t.replace('WB strength', 'WB').replace('DE-GRADE AMOUNT', 'Amount'); // 弱めの札は短く (詳しくは title)
 function dgEffUI() { // ① の状態の文の下 (#dgNone) と、② の SOURCE の文の下 (#grNone)
   const e = { dg: dgEffect('dg'), grade: dgEffect('grade') }, key = JSON.stringify([e.dg, e.grade].map(x => x && [x.off.map(o => o.why), x.weak]));
   if (key === EFF.key) return; EFF.key = key;
@@ -2343,8 +2344,10 @@ function dgEffUI() { // ① の状態の文の下 (#dgNone) と、② の SOURCE
     if (x.off.length) {
       el.className = 'dgNone'; const s = document.createElement('b'); s.textContent = `De-grade is not applied: ${x.off.map(o => o.why).join(' · ')}.`; el.append(s, ' ');
       for (const o of x.off) { const b = document.createElement('button'); b.textContent = o.fix; b.onclick = o.act; el.append(b); }
-    } else { el.className = 'dgWeak'; el.textContent = `De-grade reduced: ${x.weak.join(' · ')} — marked controls reset on a double-click.`; }
+    } else { el.className = 'dgWeak'; el.textContent = x.weak.map(dgWeakShort).join(' · '); el.title = `De-grade reduced: ${x.weak.join(' · ')}. The marked controls reset on a double-click.`; }
   }
+  const w = $('#grWeak'); if (w) { const x = e.grade; w.hidden = !(x && !x.off.length); if (!w.hidden) { w.textContent = '◐ ' + x.weak.map(dgWeakShort).join(' · '); w.title = `De-grade reduced: ${x.weak.join(' · ')}. The marked controls reset on a double-click.`; } }
+  const gn = $('#grNone'); if (gn && gn.className === 'dgWeak') gn.hidden = true; // ② の弱めは #grWeak の小さい札に (知らせの文は出さない)
 }
 /* 既定から動いているつまみの印 (点 + オレンジの値): 「前に動かしたのを忘れていた」に気付けるように。小さい列・拡大表示の両方。
  * 印のあるつまみはダブルクリックで既定に戻る (title にも書く) */
@@ -2758,20 +2761,29 @@ function grUI() {
   const src = grSource(), on = state.dgFirst, cap = canRead(), g = state.gnt && video && state.gnt.vid === video.id ? state.gnt : null;
   const auto = on && !!video && !PIN.it; // 一時停止のたびに推定し直す状態
   $('#grAutoBar').className = !on ? 'off' : auto && !cap ? 'wait' : 'on';
-  $('#grAutoState').textContent = !on ? 'OFF' : PIN.it ? 'ON — pinned image is not de-graded' : src === 'dg' ? 'ON — ① De-grade until paused here' : !video ? 'ON' : cap ? 'ON' : 'ON — waiting for tab capture';
+  $('#grAutoState').textContent = on ? 'ON' : 'OFF';
   $('#grAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
   $('#grCapBtn').hidden = !auto || cap || !$('#capGate').hidden;
   const M = { ml: 'ML model', stat: 'statistical', none: 'no estimator' };
-  const msg = !video ? 'Load a video. Its de-grade is estimated automatically, then the wheels act on the neutral picture.'
+  // 画面には要ることだけ (オン/オフ・Split の比較は流れ図、今のコマに合っているかは札、注意はあるときだけ)。詳しい説明は title
+  const long = !video ? 'Load a video. Its de-grade is estimated automatically, then the wheels act on the neutral picture.'
     : !on ? 'Off: the video is graded as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
     : PIN.it ? 'Pinned reference image: neutral material, so it is not de-graded.'
-    : GRS.msg ? GRS.msg
     : src === 'dg' ? 'De-grade: the look analyzed in ① De-grade for now. ' + (cap ? 'Pausing here (frame step and the time slider too) estimates it for the paused frame.' : 'To estimate it for the paused frame here, allow tab capture.')
-    : (GRS.err ? GRS.err + ' ' : '') + (src === 'gr'
-      ? `De-grade: estimated here for this video (${M[g.method] || g.method}). ` + (cap ? 'Pausing on another frame (frame step and the time slider too) estimates it again.' : 'To estimate again when you pause, allow tab capture.')
-      : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
-      : 'Press Start on the video (it asks to share this tab), then pause: the paused frame is analyzed automatically. Until then the video is shown as it is.');
-  const e = $('#grSrc'); e.textContent = msg; e.title = msg; e.classList.toggle('warn', on && !!video && !PIN.it && !src); flowDraw();
+    : src === 'gr' ? `De-grade: estimated here for this video (${M[g.method] || g.method}) on the paused frame. Pausing on another frame (frame step and the time slider too) estimates it again.` + (cap ? '' : ' To estimate again when you pause, allow tab capture.')
+    : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
+    : 'Press Start on the video (it asks to share this tab), then pause: the paused frame is analyzed automatically. Until then the video is shown as it is.';
+  const short = !video ? 'Load a video: it is de-graded automatically.'
+    : !on ? 'Off: graded as it is.'
+    : PIN.it ? 'Pinned image: not de-graded (neutral material).'
+    : GRS.msg ? GRS.msg
+    : (GRS.err ? GRS.err + ' ' : '') + (src === 'dg' ? (cap ? '' : 'Allow tab capture to estimate here.') : src === 'gr' ? (cap ? '' : 'Allow tab capture to estimate again.')
+      : cap ? 'Pause the video to estimate it.' : 'Press Start, then pause: the paused frame is estimated.');
+  const e = $('#grSrc'); e.textContent = short; e.title = long; e.classList.toggle('warn', on && !!video && !PIN.it && !src);
+  $('#grAutoBar').classList.toggle('pin', !!PIN.it); $('#grAutoBar').classList.toggle('novid', !video);
+  $('#grRow').hidden = !auto; // サムネイルと札は、動画にデグレードを掛けているときだけ
+  const fx = $('#grFix'); fx.hidden = !src; fx.textContent = src === 'gr' ? 'Fixed' : src === 'dg' ? '① De-grade' : ''; fx.className = 'stTag fix'; fx.title = long; // 推定が無いときは流れ図の De-grade (waiting) と文で足りる
+  flowDraw();
   grThumbs(on && !!video && !PIN.it, src);
 }
 // SOURCE の小さいサムネイル: 推定に使ったフレーム (Original) と、それを逆グレードした絵 (De-graded)。推定が替わったときだけ描き直す
