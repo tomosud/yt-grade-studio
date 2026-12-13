@@ -256,6 +256,7 @@ function render() {
   if (typeof chgMarks === 'function') { chgMarks(); dgEffUI(); } // 既定から動いたつまみの印と、逆グレードが効いていないときの知らせ
   if (amtSync()) { for (const k in ctrls) ctrls[k].set(ctrls[k].get()); for (const k in wheelDraw) wheelDraw[k](); drawCurve(); } // 強さで値が動いたら、ホイール・スライダー・カーブを合わせる
   const off = applyFilter();
+  document.body.classList.toggle('rawview', rawView); // 読み取りの間: 動画の上に重なる拡大表示・帯の拡大・知らせを隠す (タブ共有の切り出しは重なったものごと写す。style.css)
   pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
@@ -1653,9 +1654,15 @@ function scopeMaskSplit(d, sw, sh, rx, ry, rw, rh) {
   }
   return keep / (sw * sh);
 }
+// 動画の枠 (stage) に、上に重なる表示 (参照画像の拡大・再生した区間の帯の拡大) が掛かっているか。タブ共有の切り出し (crop) はそれも写す
+function overStage() {
+  const r = stage.getBoundingClientRect();
+  return ['#refZoom', '#histZoom', '#histTip'].some(q => { const e = $(q); if (!e || e.hidden) return false; const b = e.getBoundingClientRect(); return b.width && b.right > r.left && b.left < r.right && b.bottom > r.top && b.top < r.bottom; });
+}
 function drawScope() {
   if (!capVideo || capVideo.readyState < 2 || document.hidden) return;
   if (rawView) return; // 一時停止の読み取りの間 (フィルタを外した画面) は測らない
+  if (!isLocal() && CAP.mode !== 'elem' && overStage()) return; // 画面を写す経路で、参照画像の拡大表示・帯の拡大が動画に重なっている: 重なったものを測らない (前の表示のまま)
   // 測るもの: 'local' = ローカルの動画を直接、'elem' = Element Capture (動画の部分だけ)、'screen' = 画面を写したもの (退避の経路・参照画像を固定中)
   const kind = PIN.it ? 'screen' : isLocal() ? (LP.ok && lv.readyState >= 2 && lv.videoWidth ? 'local' : '') : CAP.mode === 'elem' ? 'elem' : 'screen';
   if (!kind) return;
