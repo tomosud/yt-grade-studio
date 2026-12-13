@@ -83,8 +83,8 @@
   /* 値を減らす: 既定から動いた円盤 (範囲 × 段) を 1 つずつ既定に戻してみて、ずれ (ΔE の平均、当てはめ用の一部の色) の増えが tol 未満なら戻したままにする。
    * 動きの小さいものから試す。手で読んで直せる結果にするため (全部が少しずつ動いた値は直しにくい) */
   const SPARSE_X = FIT_X.filter((_, i) => i % 3 === 0);
-  function sparsify(P, T, tol = 0.15) {
-    const U = UEG(), D = U.DEF(), o = [0, 0, 0], ts = SPARSE_X.map(x => T(x));
+  function sparsify(P, T, tol = 0.15, base = null) { // base: 戻す先 (省くと既定)
+    const U = UEG(), D = base || U.DEF(), o = [0, 0, 0], ts = SPARSE_X.map(x => T(x));
     const err = Q => { const f = U.compile(Q); let s = 0; for (let i = 0; i < SPARSE_X.length; i++) s += dE(f(SPARSE_X[i], o), ts[i]); return s / SPARSE_X.length; };
     const Q = JSON.parse(JSON.stringify(P)); let e0 = err(Q);
     const cand = [];
@@ -101,10 +101,10 @@
     const res = {};
     // 重み: 彩度の低い色 (肌・空・グレーなど、ふつうの映像に多い色) を重くする。robust: 一度当てはめて、ホイールでは届かない色 (ずれの大きい色) を軽くしてやり直す
     const w = opt.weight === 'none' ? null : CHROMA_W; // 既定は彩度の重み
-    const fitW = async (smh, ww) => U.fit(FIT_X, ys, { smh, iters: opt.iters || 14, onProgress: opt.onProgress, w: ww || undefined });
+    const fitW = async (smh, ww) => U.fit(FIT_X, ys, { smh, iters: opt.iters || 14, onProgress: opt.onProgress, w: ww || undefined, P0: opt.P0 }); // opt.P0: 始めの値 (カーブ → ホイール: 今のホイール)
     const robust = async (smh, P0) => { if (opt.robust === false) return P0; const f = gradeFn(P0), o = [0, 0, 0], k = typeof opt.robust === 'number' ? opt.robust : 6;
       const ww = FIT_X.map((x, i) => (w ? w[i] : 1) / (1 + (dE(f(x, o), ys[i]) / k) ** 2)); return (await fitW(smh, ww)).P; };
-    const sp = P => opt.sparse === false ? P : sparsify(P, T, opt.sparseTol ?? 0.15);
+    const sp = P => opt.sparse === false ? P : sparsify(P, T, opt.sparseTol ?? 0.15, opt.P0 || null);
     const PA = sp(await robust(false, (await fitW(false, w)).P));
     res.A = { P: PA, dE: stats(gradeFn(PA), T), used: usedCount(PA) };
     if (res.A.dE.mean > (opt.goodEnough ?? 1)) {

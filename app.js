@@ -51,12 +51,12 @@ function grNeutral() {
   const s = grSource(); return s === 'dg' ? neutralEff(state.neutral) : s === 'gr' ? neutralEff(state.gnt) : null;
 }
 const u4 = (r, g, b, w = 1) => [r, g, b, w];
-const LOOKS = { // UE の値で書いたプリセット (WhiteTemp は下げると青く、上げると暖かくなる)
+const LOOKS = { // UE の値だけで書いたプリセット (カーブは使わない: UE に渡らないため。WhiteTemp は下げると青く、上げると暖かくなる)
   'Select a look…': null,
   'Teal & Orange': { ue: { g: { con: u4(1, 1, 1, 1.1), sat: u4(1, 1, 1, 1.1) }, s: { gain: u4(0.8, 1, 1.15) }, h: { gain: u4(1, 0.93, 0.8) } } },
   'Cinematic': { ue: { g: { con: u4(1, 1, 1, 1.12), sat: u4(1, 1, 1, 0.95) } } },
   'Bleach Bypass': { ue: { g: { sat: u4(1, 1, 1, 0.5), con: u4(1, 1, 1, 1.3) } } },
-  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8) } }, curves: { m: [[0, 0.08], [0.5, 0.5], [1, 0.94]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0.05], [1, 0.9]] } },
+  'Vintage': { ue: { temp: 7600, g: { sat: u4(1, 1, 1, 0.8), con: u4(1, 0.9888, 0.8115, 0.8835), gain: u4(0.9934, 1, 0.9308, 0.9318), off: u4(-0.0002, -0.0003, 0.0005, 0.0143) } } }, // 以前のカーブ (黒の持ち上げ・青の抑え) をホイールに当てはめた値 (ΔE 平均 2.2)
   'Noir (B&W)': { ue: { g: { sat: u4(1, 1, 1, 0), con: u4(1, 1, 1, 1.35) } } },
   'Day for Night': { ue: { temp: 4800, g: { gain: u4(1, 1, 1, 0.5), sat: u4(1, 1, 1, 0.6), con: u4(1, 1, 1, 1.15) } } },
   'Cyberpunk': { ue: { tint: 0.3, g: { sat: u4(1, 1, 1, 1.3), con: u4(1, 1, 1, 1.08) }, s: { gain: u4(0.85, 0.9, 1.2) }, h: { gain: u4(1.1, 0.9, 1.05) } } },
@@ -257,7 +257,7 @@ function render() {
   if (amtSync()) { for (const k in ctrls) ctrls[k].set(ctrls[k].get()); for (const k in wheelDraw) wheelDraw[k](); drawCurve(); } // 強さで値が動いたら、ホイール・スライダー・カーブを合わせる
   const off = applyFilter();
   document.body.classList.toggle('rawview', rawView); // 読み取りの間: 動画の上に重なる拡大表示・帯の拡大・知らせを隠す (タブ共有の切り出しは重なったものごと写す。style.css)
-  pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
+  pinHints(); curveNoteUI(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
 // フィルタを作り直して掛ける。共有が無い・Bypass・読み取りの間 (rawView) は外す。外したら true。
@@ -630,6 +630,33 @@ function curveBind(cv) {
 curveBind(curveCv);
 function curveSetCh(c) {
   curveCh = c; for (const b of document.querySelectorAll('#curveTabs button, .bigp .ctabs button')) b.classList.toggle('on', b.dataset.c === c); drawCurve();
+}
+/* カーブ → ホイール: 今のグレード (ホイール + カーブ) を目標に、今のホイールから当てはめ直してカーブを対角線に戻す (White Balance と範囲の境は今のまま)。
+ * カーブは UE values・Keep・共有リンクに渡らないので、持ち出す前にこれで値にする。Undo で戻る。返り値: 当てはめの結果 / null */
+async function curvesFit() {
+  if (curvesId()) { toast('No curves to fit: they are already straight'); return null; }
+  if (LFIT.busy) { toast('Still fitting: wait a moment'); return null; }
+  LFIT.busy = true; $('#curveFit').disabled = true; toast('Fitting the curves into the wheels…');
+  try {
+    await UEG.ready; const f = gradeColorFn(), r = await LutFit.fitLut(c => f(c), { P0: JSON.parse(JSON.stringify(ueEff())) });
+    setGrade({ ue: r.P, curves: DEF().curves, amt: 1, amtBase: null });
+    const big = r.dE.mean > 2 || r.dE.max > 12;
+    toastUndo(`Curves fitted into the wheels: color difference \u0394E avg ${r.dE.mean.toFixed(1)}, max ${r.dE.max.toFixed(0)}${big ? ' — part of the curve shape cannot be done with the wheels (small bends are smoothed out)' : ''}.`, () => hUndo());
+    return r;
+  } catch (e) { console.error(e); toast('Could not fit the curves'); return null; }
+  finally { LFIT.busy = false; curveNoteUI(); }
+}
+function curveNoteUI() { const c = !curvesId(); $('#curveNote').hidden = !c; $('#curveFit').disabled = !c || LFIT.busy; }
+$('#curveFit').addEventListener('click', curvesFit);
+// Keep・共有の前: カーブが残っていれば、ホイールに当てはめてから続けるかを聞く。true = 続けてよい (カーブ無し)
+function curvesAsk(what) {
+  if (curvesId()) return Promise.resolve(true);
+  const d = $('#crvAsk'); $('#crvAskT').textContent = `The curves are not passed to ${what}`;
+  return new Promise(res => {
+    const done = v => { d.close(); $('#crvAskFit').onclick = $('#crvAskNo').onclick = d.oncancel = null; res(v); };
+    $('#crvAskFit').onclick = async () => { d.close(); res(await curvesFit()); }; // 当てはめの結果 (失敗なら null)
+    $('#crvAskNo').onclick = () => done(false); d.oncancel = () => done(false); d.showModal();
+  });
 }
 function curveReset() { state.curves[curveCh] = [[0, 0], [1, 1]]; drawCurve(); update(); }
 $('#curveTabs').addEventListener('click', e => { const c = e.target.dataset.c; if (c) curveSetCh(c); });
@@ -1444,7 +1471,8 @@ function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本�
   return location.origin + location.pathname + (p.toString() ? '#' + p : '');
 }
 const refreshShare = () => { $('#shareUrl').value = shareURL(); };
-$('#share').addEventListener('click', () => {
+$('#share').addEventListener('click', async () => {
+  if (!(await curvesAsk('shared links'))) return;
   if (!video) toast('No video loaded: the link will contain the grade only');
   else if (video.local) toast(video.img ? 'Images are not shared: the link contains the grade only' : 'Local video files are not shared: the link contains the grade only');
   $('#shareBig').checked = document.body.classList.contains('big');
@@ -1503,17 +1531,18 @@ function ueFill() {
     py: ol(['One-time setup: enable Edit > Plugins > Python Editor Script Plugin and restart Unreal.',
       'Select the Post Process Volume(s) to update. With nothing selected, the volume named PPV_YTGrade is used, or a new unbound one is created.',
       'Open Window > Output Log, keep the input mode on Cmd, paste this line and press Enter.',
-      'It writes all 25 color grading values with their override checkboxes and resets the Misc color grading settings (including the Color Grading LUT). Pasting again replaces everything. Ctrl+Z undoes it.'])
+      'It writes the 25 color wheel values and Temperature Type with their override checkboxes. Nothing else is touched (Misc, Color Grading LUT, Film / tone curve stay as they are). Pasting again replaces the same 26 values. Ctrl+Z undoes it.'])
       + '<p class="warn">' + esc('Note: every wheel is overridden, so lower-priority volumes no longer affect these settings.') + '</p>',
-    pyreset: p('Paste into the Output Log (Cmd mode) the same way. It returns the color grading of the selected volume(s) (or PPV_YTGrade) to default and clears the override checkboxes. Nothing is created.'),
-    'd:all': p('In the Details panel of a Post Process Volume: open Color Grading, open the Temperature / Global / Shadows / Midtones / Highlights groups but keep the wheels themselves folded, make the panel tall enough to show every row, then right-click the "Color Grading" heading → Paste All Properties in Category (or Shift + left click on it). UE only fills the rows that are on screen, and it does not set the override checkboxes: tick them yourself (or use the Python format, which sets everything). Keep the Misc group folded so that it is not changed.'),
+    pyreset: p('Paste into the Output Log (Cmd mode) the same way. It returns the same 26 values of the selected volume(s) (or PPV_YTGrade) to default and clears their override checkboxes. Other settings are not touched. Nothing is created.'),
     t3d: p('Copy, click the level viewport in UE and use Edit → Paste (Ctrl+V): a new unbound Post Process Volume is created with every value and override set. It adds a new volume every time: delete the old one yourself.'),
     settings: p('The Settings value of a Post Process Volume (T3D / Python import_text).'),
     list: p('One property per line, for reading or typing in by hand.'),
   };
   $('#ueNote').innerHTML = (N[f] || p('In the Details panel of a Post Process Volume: open this group (its rows must be on screen), then right-click the group name → Paste All Properties in Group (or Shift + left click on it). UE does not set the override checkboxes: tick them yourself.'))
-    + (curvesId() && f !== 'pyreset' ? '' : f === 'pyreset' ? '' : p('Curves are not part of these values: export the LUT instead if you use them.'));
+  ;
+  $('#ueCrv').hidden = curvesId() || f === 'pyreset';
 }
+$('#ueCrvFit').addEventListener('click', async () => { if (await curvesFit()) ueFill(); });
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
 // sRGB (0..1) → CIE Lab → ΔE (1976)
 const labOf = c => { const l = c.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), X = (0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047, Y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2], Z = (0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883, f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; return [116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))]; };
@@ -1820,6 +1849,7 @@ async function builtinThumbsMake() {
   for (const b of BUILTIN) { try { const bl = await sampleThumb(b.grade); if (bl) b.url = URL.createObjectURL(bl); } catch (e) { console.warn(e); } }
   renderKeeps();
 }
+const keepCurves = k => { const C = keepGrade(k).curves; return !!C && ['m', 'r', 'g', 'b'].some(c => C[c] && !(C[c].every(([x, y]) => Math.abs(x - y) < 1e-9) || lin2(C[c]))); };
 function renderKeeps() {
   keepURLs.forEach(u => URL.revokeObjectURL(u)); keepURLs = [];
   if (KEEPNEW != null && !sameId(activeKeep, KEEPNEW)) KEEPNEW = null; // NEW の札は、別の Keep・ルックに替えるまで
@@ -1832,7 +1862,8 @@ function renderKeeps() {
     }
     d.title = `${k.name}${k.sent ? '\nKept automatically when the look was sent from ① Capture' : ''}${sameId(k.id, KEEPNEW) ? ' (the latest)' : ''}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
     if (sameId(k.id, KEEPNEW)) { d.classList.add('new'); const nb = document.createElement('em'); nb.className = 'newTag'; nb.textContent = 'NEW'; d.append(nb); }
-    const fi = fitClean(k.fit); if (fi) { const b = document.createElement('em'); b.className = 'fitTag ' + fi.q; b.textContent = 'LUT'; d.append(b); d.title = fitText(fi) + '\n' + d.title; }
+    if (keepCurves(k)) { const b = document.createElement('em'); b.className = 'fitTag poor'; b.textContent = 'CURVES'; d.append(b); d.title = 'This Keep has curves (made before curves stopped being kept): they are not passed to UE. Apply it and press Fit to wheels under CURVES, then Keep again\n' + d.title; }
+    else { const fi = fitClean(k.fit); if (fi) { const b = document.createElement('em'); b.className = 'fitTag ' + fi.q; b.textContent = 'LUT'; d.append(b); d.title = fitText(fi) + '\n' + d.title; } }
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
@@ -1889,13 +1920,14 @@ function rndTile() { // ボタンは常に "Random" の専用の見た目 (写�
 }
 async function addKeep() {
   if (keeps.length >= KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some to add more`);
+  const cf = await curvesAsk('Keeps'); if (!cf) return; const cfTxt = cf.dE ? ` (curves fitted into the wheels: \u0394E avg ${cf.dE.mean.toFixed(1)}, max ${cf.dE.max.toFixed(0)}; Ctrl+Z undoes the fit)` : '';
   try {
     const rec = {
       name: '', created: Date.now(), grade: gradeOf(state), // グレードの設定だけ (① の解析結果・逆グレード・オン/オフは入れない: ② → ① へ逆流させない)
       thumb: await makeThumb(), // 動画の情報は持たない (Keep はグレードの設定だけ)
     };
     rec.id = await idb.keeps.put(rec); rec.name = rndNow() ? `Random: ${RND.last.name}` : 'Keep ' + rec.id; await idb.keeps.put(rec); // 引いたルックのままなら、傾向の名前を初期値に
-    keeps.unshift(rec); activeKeep = rec.id; renderKeeps(); keepBar.scrollLeft = 0; toast(`Saved "${rec.name}"`);
+    keeps.unshift(rec); activeKeep = rec.id; renderKeeps(); keepBar.scrollLeft = 0; toast(`Saved "${rec.name}"${cfTxt}`);
   } catch (e) { console.error(e); toast(KEEP_DB[IDBK] || 'Could not save the keep'); }
 }
 $('#keepAdd').addEventListener('click', addKeep);

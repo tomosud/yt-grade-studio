@@ -211,11 +211,12 @@
   async function fit(xs, ys, opt = {}) {
     await ready;
     const N = xs.length, A = new Float64Array(N * 3), B0 = new Float64Array(N * 3), T = new Float64Array(N * 3), s = [0, 0, 0], a = [0, 0, 0], o = [0, 0, 0];
-    for (let i = 0; i < N; i++) { toScene(xs[i], s); pre(s, sRGB_2_AP1, a); post(a, o); for (let c = 0; c < 3; c++) { A[i * 3 + c] = a[c]; B0[i * 3 + c] = o[c]; T[i * 3 + c] = ys[i][c] - xs[i][c]; } } // 目標は「変化量」で合わせる
+    const P0v = opt.P0 ? validate(opt.P0) : null, Mw0 = P0v ? m3(sRGB_2_AP1, wbMatrix(P0v.temp, P0v.tint)) : sRGB_2_AP1; // White Balance は始めの値のまま (当てはめない)
+    for (let i = 0; i < N; i++) { toScene(xs[i], s); pre(s, Mw0, a); fwd(s, o); for (let c = 0; c < 3; c++) { A[i * 3 + c] = a[c]; B0[i * 3 + c] = o[c]; T[i * 3 + c] = ys[i][c] - xs[i][c]; } } // 目標は「変化量」で合わせる
     const keys = [], lo = [], hi = [], id = [], lam = [];
     const levels = opt.smh === false ? [['g']] : [['g'], ['g', 's', 'm', 'h']];
     const build = rs => { keys.length = lo.length = hi.length = id.length = lam.length = 0; for (const r of rs) for (const k of ROWS) for (let c = 0; c < 3; c++) { keys.push([r, k, c]); lo.push(LO[k]); hi.push(HI[k]); id.push(k === 'off' ? 0 : 1); lam.push(r === 'g' ? 2e-6 : 3e-5); } };
-    const P = DEF(), get = () => keys.map(([r, k, c]) => P[r][k][c]), set = v => keys.forEach(([r, k, c], j) => { P[r][k][c] = v[j]; });
+    const P = opt.P0 ? validate(JSON.parse(JSON.stringify(opt.P0))) : DEF(), get = () => keys.map(([r, k, c]) => P[r][k][c]), set = v => keys.forEach(([r, k, c], j) => { P[r][k][c] = v[j]; }); // opt.P0: 始めの値 (省くと既定)
     const res = new Float64Array(N * 3), c3 = [0, 0, 0], g3 = [0, 0, 0];
     const W = new Float64Array(N).fill(1); if (opt.w) { let m = 0; for (let i = 0; i < N; i++) m += opt.w[i]; for (let i = 0; i < N; i++) W[i] = Math.sqrt(opt.w[i] * N / m); } // 二乗の重み (平均 1)
     const forward = out => { const C = compileCC(P); let e = 0; for (let i = 0; i < N; i++) { c3[0] = A[i * 3]; c3[1] = A[i * 3 + 1]; c3[2] = A[i * 3 + 2]; ccAll(c3, C, a); post(a, g3); for (let c = 0; c < 3; c++) { const r = (g3[c] - B0[i * 3 + c] - T[i * 3 + c]) * W[i]; out[i * 3 + c] = r; e += r * r; } } return e / (N * 3); };
@@ -276,13 +277,13 @@
   const listText = P => props(P).map(([k, v]) => `${k} = ${v}`).join('\n');
   // Details パネルに貼る書式 (UE 5.9 の実機でコピーした中身と同じ形): {"Tagged":[["Settings.名前","値"],…]}。
   // カテゴリやグループの見出しを右クリック → Paste (または Shift + 左クリック)。名前の組がそのカテゴリ / グループと全部一致しないと貼れない。
-  // which: 'all' = Color Grading カテゴリ全体 (Misc は UE の既定値で埋める) / 'temp' 'g' 's' 'm' 'h' = グループ 1 つ
+  // which: 'temp' 'g' 's' 'm' 'h' = グループ 1 つ。カテゴリ全体 ('all') は Misc (Tone Curve Amount・LUT など) も書かないと貼れないので作らない
+  // (ツールは UE にあってツールに無い項目に触らない)
   function detailsText(P, which = 'all') {
     const f6 = v => (+v).toFixed(6), v4 = a => `(X=${f6(a[0])},Y=${f6(a[1])},Z=${f6(a[2])},W=${f6(a[3])})`, o = [];
     const grp = r => { for (const k of ROWS) o.push(['Color' + UNAME[k] + RNAME[r], v4(P[r][k])]); if (r === 's') o.push(['ColorCorrectionShadowsMax', f6(P.shMax)]); if (r === 'h') o.push(['ColorCorrectionHighlightsMin', f6(P.hiMin)], ['ColorCorrectionHighlightsMax', f6(P.hiMax)]); };
     const temp = () => o.push(['TemperatureType', 'TEMP_WhiteBalance'], ['WhiteTemp', f6(P.temp)], ['WhiteTint', f6(P.tint)]);
-    if (which === 'all') { temp(); for (const r of RANGES) grp(r); o.push(['BlueCorrection', '0.600000'], ['ExpandGamut', '1.000000'], ['ToneCurveAmount', '1.000000'], ['SceneColorTint', '(R=1.000000,G=1.000000,B=1.000000,A=1.000000)'], ['SceneColorTint.R', '1.000000'], ['SceneColorTint.G', '1.000000'], ['SceneColorTint.B', '1.000000'], ['ColorGradingIntensity', '1.000000'], ['ColorGradingLUT', 'None']); }
-    else if (which === 'temp') temp(); else grp(which);
+    if (which === 'temp') temp(); else grp(which);
     return JSON.stringify({ Tagged: o.map(([k, v]) => ['Settings.' + k, v]) }, null, '\t');
   }
   function t3d(P, name = 'PPV_YTGrade') { // レベルのビューポートに貼ると PostProcessVolume ができる
@@ -308,18 +309,17 @@ End Map
   }
   // UE の Output Log (Cmd) に貼って Enter する 1 行の Python。Python Editor Script Plugin が要る (UE 5.9 の既定では無効)。
   // 対象: 選択中の Post Process Volume (複数可)。無ければレベルの PPV_YTGrade、それも無ければ Unbound で新しく作る (reset では作らない)。
-  // Color Grading カテゴリの 32 項目を毎回全部書く: ホイール関係 25 項目は値 + オーバーライドのチェック、
-  // Misc の 7 項目 (Temperature Type・Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・Intensity・LUT) は既定値 + チェックなし。
-  // なので何度貼っても結果は同じで、前に貼った値やチェックは残らない。1 回の Undo (Ctrl+Z) で戻る
-  const MISC_DEF = [['TemperatureType', 'TEMP_WhiteBalance'], ['BlueCorrection', '0.600000'], ['ExpandGamut', '1.000000'], ['ToneCurveAmount', '1.000000'], ['SceneColorTint', '(R=1.000000,G=1.000000,B=1.000000,A=1.000000)'], ['ColorGradingIntensity', '1.000000'], ['ColorGradingLUT', 'None']];
-  const gradeStruct = (P, on) => { const p = props(P).concat(MISC_DEF); return '(' + p.map(([k], i) => `bOverride_${k}=${on && i < 25 ? 'True' : 'False'}`).join(',') + ',' + p.map(([k, v]) => `${k}=${v}`).join(',') + ')'; };
+  // ツールが持つ 26 項目だけを毎回全部書く: Temperature Type (= White Balance。Temp / Tint の意味を決める) + ホイール関係の 25 項目、値とオーバーライドのチェック。
+  // それ以外 (Misc の Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・LUT・Intensity、Film のトーンカーブ) は書かず、チェックも変えない。
+  // 26 項目は毎回全部書くので、何度貼っても結果は同じ (前に貼った 26 項目の値やチェックは残らない)。1 回の Undo (Ctrl+Z) で戻る
+  const gradeStruct = (P, on) => { const p = [['TemperatureType', 'TEMP_WhiteBalance'], ...props(P)]; return '(' + p.map(([k]) => `bOverride_${k}=${on ? 'True' : 'False'}`).join(',') + ',' + p.map(([k, v]) => `${k}=${v}`).join(',') + ')'; };
   function pyLine(X, reset) {
     return 'py import unreal as u;S=u.get_editor_subsystem(u.EditorActorSubsystem);'
       + "V=[a for a in S.get_selected_level_actors() if isinstance(a,u.PostProcessVolume)] or [a for a in S.get_all_level_actors() if isinstance(a,u.PostProcessVolume) and a.get_actor_label()=='PPV_YTGrade'];"
       + `T=u.ScopedEditorTransaction('YT Grade: ${reset ? 'reset' : 'paste'} color grading');T.__enter__();`
       + (reset ? '' : "V=V or [(lambda n:(n.set_actor_label('PPV_YTGrade'),n.set_editor_property('unbound',True),n)[2])(S.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0)))];")
       + `X='${X}';W=lambda a:(a.modify(),(s:=a.get_editor_property('settings')).import_text(X),a.set_editor_property('settings',s));[W(a) for a in V];T.__exit__(None,None,None);`
-      + `u.log('YT Grade: ${reset ? 'reset color grading on' : 'wrote 25 color grading values to'} '+(', '.join(a.get_actor_label() for a in V) or 'nothing (select a Post Process Volume)'))`;
+      + `u.log('YT Grade: ${reset ? 'reset color grading on' : 'wrote 26 color grading values to'} '+(', '.join(a.get_actor_label() for a in V) or 'nothing (select a Post Process Volume)'))`;
   }
   const pyText = P => pyLine(gradeStruct(P, true), false);
   const pyResetText = () => pyLine(gradeStruct(DEF(), false), true);

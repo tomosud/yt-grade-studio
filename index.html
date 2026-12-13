@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131706">
+<link rel="stylesheet" href="style.css?v=202612131711">
 </head>
 <body class="tab-dg">
 <header>
@@ -65,9 +65,10 @@
       <small>hover: enlarge</small><span id="curveTabs">
         <button data-c="m" class="on">Y</button><button data-c="r">R</button><button data-c="g">G</button><button data-c="b">B</button>
       </span>
-      <button id="curveReset">Reset</button>
+      <button id="curveFit" title="Turn the look of the curves into wheel values (white balance stays), then put the curves back to straight. Undo goes back">Fit to wheels</button><button id="curveReset">Reset</button>
     </div>
     <canvas id="curve" width="362" height="96" title="Click: add a point · drag: move · double-click: remove · hover: enlarge"></canvas>
+    <p class="hint warn" id="curveNote" hidden>Curves are not passed to UE (not in UE values, Keeps or links). Press Fit to wheels to carry this look over.</p>
   </aside>
 
   <aside id="dgCol" class="side donly">
@@ -244,10 +245,16 @@
   <textarea id="kpText" rows="5" spellcheck="false" placeholder="YTGK1.…"></textarea>
   <div class="row"><button id="kpGo" class="primary">Read</button><button id="kpCancel">Cancel</button></div>
 </dialog>
+<dialog id="crvAsk">
+  <h3 id="crvAskT">The curves are not passed on</h3>
+  <p class="hint">Keeps, links and UE values carry the wheels only. Fit the curves into the wheels first (the look stays close; Undo goes back)?</p>
+  <div class="row"><button id="crvAskFit" class="primary">Fit to wheels and continue</button><button id="crvAskNo">Cancel</button></div>
+</dialog>
 <dialog id="ueDlg">
   <h3>Unreal Engine values</h3>
-  <p class="hint">These are the color wheel values of the Adjust tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
-  <div class="row"><select id="ueFmt"><option value="py" selected>Python (Output Log) — sets the override checkboxes, repeatable</option><option value="pyreset">Python: reset color grading</option><option value="d:all">Details panel: Color Grading category (all wheels at once)</option><option value="d:g">Details panel: Global group</option><option value="d:s">Details panel: Shadows group</option><option value="d:m">Details panel: Midtones group</option><option value="d:h">Details panel: Highlights group</option><option value="d:temp">Details panel: Temperature group</option><option value="t3d">New Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
+  <p class="hint warn" id="ueCrv" hidden>The curves are not in these values. <button id="ueCrvFit">Fit curves to wheels</button></p>
+  <p class="hint">These are the color wheel values of the Adjust tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space. If you changed the Film settings or Tone Curve Amount in UE, the look in UE will differ from here (these values never write them).</p>
+  <div class="row"><select id="ueFmt"><option value="py" selected>Python (Output Log) — sets the override checkboxes, repeatable</option><option value="pyreset">Python: reset color grading</option><option value="d:g">Details panel: Global group</option><option value="d:s">Details panel: Shadows group</option><option value="d:m">Details panel: Midtones group</option><option value="d:h">Details panel: Highlights group</option><option value="d:temp">Details panel: Temperature group</option><option value="t3d">New Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
   <textarea id="ueText" readonly rows="12" spellcheck="false"></textarea>
   <div class="hint" id="ueNote"></div>
   <div class="row"><button id="ueDo" class="primary">Copy</button><button id="ueClose">Close</button></div>
@@ -260,11 +267,11 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131706"></script>
-<script src="uegrade.js?v=202612131706"></script>
-<script src="lutfit.js?v=202612131706"></script>
-<script src="app.js?v=202612131706"></script>
-<script src="live.js?v=202612131706"></script>
-<script src="hist.js?v=202612131706"></script>
+<script src="colorlab.js?v=202612131711"></script>
+<script src="uegrade.js?v=202612131711"></script>
+<script src="lutfit.js?v=202612131711"></script>
+<script src="app.js?v=202612131711"></script>
+<script src="live.js?v=202612131711"></script>
+<script src="hist.js?v=202612131711"></script>
 </body>
 </html>

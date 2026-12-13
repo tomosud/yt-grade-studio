@@ -13,7 +13,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | ホワイトバランス | UE の Temp / Tint (色温度からの色順応) |
 | グレードの強さ | Adjust タブの SOURCE のすぐ下の **GRADE AMOUNT** (0〜1、既定 1.00、ダブルクリックで 1.00、マウスを載せると拡大)。つまみを動かすと、ホイール・スライダー・カーブの値そのものが既定へ向かって動く (0 = すべて既定、1 = 元の設定。表示 = 画面・LUT・UE values の値)。式: Saturation / Contrast / Gamma / Gain は v^k、Offset は v×k、Temp は 6500K からの差をミレッドで k 倍、Tint は ×k、範囲の境目 (Shadows max・Highlights min / max) は既定との差を k 倍、カーブは対角線との差を k 倍。元の設定 (1.00 のときの値) は裏で、範囲に切り詰めない実数のまま覚えている。見えている値はそれを強さで寄せて、スライダー・ホイールの範囲に収めたもの (範囲で止まった数値はオレンジの点線の下線)。1 未満のときに手で動かした値は、その値と強さから元の値を逆算する (動かしたものだけ。v^(1/k)、v/k、ミレッドの差 /k、既定・対角線との差 /k)。例: 0.70 で Gain を 1.80 にする → 1.00 では 2.00 で止まる → 0.70 に戻すと 1.80。同じ強さなら何度往復しても同じ値。強さが 0.10 未満のときに手で動かすと、見えている値を元の設定として確定し、強さを 1.00 に戻す (toast で知らせる)。Reset・Keep・Save / Open・共有 URL・Undo には元の設定と強さの両方が入る。① Capture の Send the look は 1.00 にする。以前の 1 を超える値は 1 に丸める |
 | UE へのコピー | ホイールの値を UE に貼れるテキストで取り出す (**UE values**: Post Process Volume ごと / Settings 構造体 / プロパティの一覧) |
-| カーブ | Y / R / G / B のスプライン カーブ (マウスを載せると拡大して調整できる) |
+| カーブ | Y / R / G / B のスプライン カーブ (マウスを載せると拡大して調整できる)。**入力の道具**: UE に無いので渡さない。**Fit to wheels** (CURVES の見出し) で、今の見た目 (ホイール + カーブ) をホイールの値に当てはめ直してカーブを対角線に戻す (White Balance と範囲の境は今のまま。ずれを ΔE で知らせ、Undo で戻る)。カーブが残っている間は下に注意書き。Keep を足す・Share・UE values の前に「ホイールに当てはめるか」を聞く |
 | 拡大の位置 | ホイール・カーブ・RANGES · WHITE BALANCE・GRADE / DE-GRADE AMOUNT の拡大は、載せた直前にカーソルの下にあったつまみが、拡大した後もカーソルの下に来るように出る (スライダーは同じ行、バーの上なら同じ割合の点、ラベルや値の上ならつまみ。ホイール・カーブは同じ点)。画面の端では内側に寄せるので横がずれることがあり、そのときも基準にした行は 1 秒ほどオレンジで強調する。小さい表示でもカーソルに最も近い行のラベルと値が明るくなる |
 | ルック (組み込み) | ティール & オレンジ、シネマティック、ブリーチバイパス、ヴィンテージ、ノワール、デイ・フォー・ナイト、サイバーパンク、ウォーム サンセットの 8 個。② の Keep の一覧の右端 (縦書きの **LOOKS** の右) に小さいサムネイル (点線の枠) で並ぶ。グレードのパラメータで持つ (LUT ではない)。サムネイルは決まった見本の写真 (素の写真 1 枚) にそのルックを掛けたもの。使い方は Keep と同じ (マウスを載せて試し見、クリックで当てる、Undo の 1 手)。消せない・名前を変えられない・書き出しの「全部」に入らない。以前のヘッダーの「Select a look…」の選択欄は無くした |
 | ルック (Random) | ② の LOOKS の先頭の **Random** (サイコロの印)。映画のカット 3,172 枚に ① の既定の設定 (ML model・Gray world 0.5) を掛けて取り出したルックを 22 の傾向に分けた表 (`random_looks.json`。傾向 22 × 実在のルック 20 = 440 個) から、傾向を重みで選び、その中の実在のルック 1 個と近いもの 1〜2 個を混ぜる (`random_looks.js`)。値の範囲で振るのではないので、平均的・変な値にならない。混ぜた後にカーブを検査し (`curvecheck.js`: 中間の平らな棚・戻り・急な折れ。閾値は `random_looks.json` の `check`)、落ちたら同じ傾向のまま引き直す (↻ も同じ。1 回約 1ms)。データは version 4 (v3 にあった暗部の赤茶が出るルックを直したもの)。押すたびに新しいルックが ② のホイールに入り (今のグレードを置き換え、Undo の 1 手)、ボタンは押したあとも "Random" のまま (オレンジの地にサイコロの専用の見た目。写真のサムネイルにはしない)。引いた傾向の名前 (例 Teal) と **↻** (同じ傾向でもう 1 回) はボタンの右の小さな札に出る (グレードを変えると灰色)。試し見は無し。+ Keep の名前の初期値は `Random: 傾向の名前`。データは最初に押したときに読む (132KB) |
@@ -28,7 +28,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | 逆グレードの強さ | ① Capture タブの AUTO ANALYZE のすぐ下の **DE-GRADE AMOUNT** (0〜1、既定 1.00)。Adjust タブの GRADE AMOUNT と同じ部品・同じ置き方 (そのタブの 1 つ目の箱のすぐ下)。0 = 元の絵、1 = 推定どおり。Tone / Color / WB strength のそれぞれに掛かる (実効 = 全体 × 個別。0.5 は Tone・Color 0.5 と同じ)。ルックの LUT・逆グレードの LUT・Send で当てはめるホイール・Adjust タブの De-grade first (① の解析でも Adjust タブで推定したものでも) に効く。Grade の強さとは別の値で、Reset・Keep では変わらない。共有 URL・セッションに入る (古いデータは 1.00、1 を超える値は 1) |
 | 逆グレードが効いていないとき | 解析済みなのに逆グレードが全く効いていないとき (Tone と Color が 0 で White balance Off、DE-GRADE AMOUNT 0、Bypass) は、① の状態の文の下と ② の SOURCE の文の下にオレンジの箱で原因を名指しし (「De-grade is not applied: Tone and Color are 0.」)、直すボタンを出す。動画の下にも同じ一言が出る (再生中の一言が優先)。弱めているだけ (Tone 0.50 など) のときは小さい札 (「◐ WB 0.45」。説明はマウスを載せると出る)。Tone / Color は解析のたびにつまみの値から読むので、一度 0 にすると解析し直しても再読み込みしても残る |
 | 既定から動いたつまみ | 既定と違う値のつまみは、ラベルの前に点、値がオレンジになる (② のスライダー・ホイールの名前・カーブの Y/R/G/B ボタン・GRADE / DE-GRADE AMOUNT、① の Estimator・Tone・Color・White balance・WB strength。拡大表示でも同じ)。印のあるつまみはダブルクリックで既定に戻る (ホイールは円盤 = 色、スライダー = W。カーブは選んで Reset。① の Estimator / White balance はラベルのダブルクリック)。Send の後のホイールは送られたルックの値なので印が付く |
-| Keep | ② Adjust タブだけにある。グレードの設定 (ホイール・カーブ。Reset と同じ範囲) をサムネイル (画面全体がグレード後の絵。Split の比較元の側や線などは入れない) 付きで IndexedDB に保存 (最大 1000 件) し、クリックでグレードだけを戻す (toast に名前が出るだけで、Undo は付けない)。① の解析結果・逆グレードとそのオン / オフは変えない (処理は ① → ② の一方通行。① の結果を書き換えられるのは ① の操作だけで、① の結果を持ち越す手段は共有 URL とセッションの復元の 2 つ)。古い Keep (設定を丸ごと保存していたもの) もグレードの部分だけを使う。Keep を押しても動画は替わらない (今見ている動画にグレードを当てるだけ)。名前は、名前の上をダブルクリック (または ✎) してその場で変える (Enter = 確定、Esc = やめる、空なら元の名前のまま)。既定の名前は「Keep 番号」。削除に対応。サムネイルに**マウスを載せている間だけ**そのグレードを試し見できる (0.12 秒待ってから出す。隣のサムネイルへ移るとそのまま切り替わる。動画の下に「Previewing "Keep n" — click to apply」、枠が点線)。押さずに一覧の外へ出ると元の設定に戻る。試し見は見るだけで、保存・共有 URL・Undo には入らない。キーを押す・一覧の外を押すと先に元へ戻る。名前の変更・削除のボタンの上とタッチ操作では試し見しない。**Send でも 1 件入る**: サムネイルは ① で解析したコマに、逆グレード → 送ったホイールを掛けた絵 (解析したコマが無いとき = 保存から戻したルックは見本の写真)。名前の初期値は「Sent 時:分 動画の題名」(YouTube は Recent の題名、ローカルはファイル名。60 字まで)。同じ内容 (取り込みと同じ判定: グレードのパラメータが同じ) が既にあれば足さず、それを最新として示す。最新の 1 件は一覧の先頭 (同じ内容の既存のものなら、見える所までスクロール) に、水色の縁と「NEW」の札 (入った直後に 3 回光る) が付き、別の Keep・ルックを当てる・Undo で前のグレードに戻すと外れる。Send を Undo しても Keep は消さない。上限 (1000 件) に達しているときは足さずに知らせる。自動で足したものは title に「Kept automatically when the look was sent」と出る (中身は手で足した Keep と同じ。Keep のファイルにはこの印は書き出さない) |
+| Keep | ② Adjust タブだけにある。グレードの設定 (ホイール・ホワイトバランス・範囲。カーブは足す前にホイールへ当てはめる) をサムネイル (画面全体がグレード後の絵。Split の比較元の側や線などは入れない) 付きで IndexedDB に保存 (最大 1000 件) し、クリックでグレードだけを戻す (toast に名前が出るだけで、Undo は付けない)。① の解析結果・逆グレードとそのオン / オフは変えない (処理は ① → ② の一方通行。① の結果を書き換えられるのは ① の操作だけで、① の結果を持ち越す手段は共有 URL とセッションの復元の 2 つ)。古い Keep (設定を丸ごと保存していたもの) もグレードの部分だけを使う。Keep を押しても動画は替わらない (今見ている動画にグレードを当てるだけ)。名前は、名前の上をダブルクリック (または ✎) してその場で変える (Enter = 確定、Esc = やめる、空なら元の名前のまま)。既定の名前は「Keep 番号」。削除に対応。サムネイルに**マウスを載せている間だけ**そのグレードを試し見できる (0.12 秒待ってから出す。隣のサムネイルへ移るとそのまま切り替わる。動画の下に「Previewing "Keep n" — click to apply」、枠が点線)。押さずに一覧の外へ出ると元の設定に戻る。試し見は見るだけで、保存・共有 URL・Undo には入らない。キーを押す・一覧の外を押すと先に元へ戻る。名前の変更・削除のボタンの上とタッチ操作では試し見しない。**Send でも 1 件入る**: サムネイルは ① で解析したコマに、逆グレード → 送ったホイールを掛けた絵 (解析したコマが無いとき = 保存から戻したルックは見本の写真)。名前の初期値は「Sent 時:分 動画の題名」(YouTube は Recent の題名、ローカルはファイル名。60 字まで)。同じ内容 (取り込みと同じ判定: グレードのパラメータが同じ) が既にあれば足さず、それを最新として示す。最新の 1 件は一覧の先頭 (同じ内容の既存のものなら、見える所までスクロール) に、水色の縁と「NEW」の札 (入った直後に 3 回光る) が付き、別の Keep・ルックを当てる・Undo で前のグレードに戻すと外れる。Send を Undo しても Keep は消さない。上限 (1000 件) に達しているときは足さずに知らせる。自動で足したものは title に「Kept automatically when the look was sent」と出る (中身は手で足した Keep と同じ。Keep のファイルにはこの印は書き出さない) |
 | URL 履歴 | URL 欄の横の **Recent**: 上に固定の参照用の動画 (**Reference reels** の 2 本と、全部のショットを並べ方を変えて入れた約 3 時間の 4 本 = **Full collection** (色相順・明るさ順・ルックの種類順・よくあるルックから個性的なルックへ。1 行に詰めて出し、マウスを載せると正式な題名と長さ)。履歴とは別で、消去や上限の対象外)、その下に直近 12 件の動画をサムネイルと題名付きで出す (古いものから落ちる。題名の無いものは YouTube から補う)。行の × で 1 本ずつ消す (数秒 Undo できる)。何も読み込んでいない最初の状態では、参照用の 1 本目を読む |
 | 表示 | 拡大表示 (`T` キー、パネルを隠して映像を最大化)、全画面 |
 | コマ送り | `,` / `.` キーまたはボタンで 1 コマずつ移動 (フレームレートを選択)、`K` で再生 / 一時停止。`←` / `→` (またはボタン `−1s` / `+1s`) で 1 秒、`Shift` + `←` / `→` (`−5s` / `+5s`) で 5 秒戻す・送る。動画の端で止まり、再生中なら再生を続け、一時停止中ならコマ送りと同じく移動したコマで解析が走る。つまみや入力欄にフォーカスがあるときはそちらの矢印になる。画像を開いているときは使えない |
@@ -238,7 +238,7 @@ UE 5.9 の実機との照合 (2026-12-12、実測。色票 144 枚 = グレー 1
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ホイール | 当てはめた値 | 運ぶ | 運ぶ | 既定に戻す | ルックの値 | 運ぶ | 出る | 入る |
 | ホワイトバランス・範囲 | 既定に戻す (当てはめはホイールだけ) | 運ぶ | 運ぶ | 既定に戻す | ルックの値 (無ければ既定) | 運ぶ | 出る | 入る |
-| カーブ | 既定 (対角線) に戻す | 運ぶ | 運ぶ | 既定に戻す | ルックの値 (無ければ既定) | 運ぶ | 出ない (UE に無い。画面に注意書き) | 入る |
+| カーブ | 既定 (対角線) に戻す | 渡さない: 足す前に「ホイールに当てはめるか」を聞く (古い Keep に残るものは CURVES の印) | 運ぶ | 既定に戻す | 既定 (ルックはカーブを持たない) | 渡さない: 共有の前に同じく聞く。起動時の復元は運ぶ | 出ない (UE に無い。窓に注意と Fit curves to wheels) | 入る |
 | GRADE AMOUNT | 1.00 に戻す | 運ぶ | 運ぶ | 1.00 に戻す | 1.00 に戻す | 運ぶ | 強さを掛けた後の値が出る | 強さを掛けた後 |
 | ① の逆グレードの結果 | 変えない (オンにする) | 触らない (ファイルにも入れない) | — | 触らない | 触らない | 運ぶ | 出ない | 入らない |
 | De-grade first (② で先に逆グレード) | オンにする | 触らない | 触らない | 触らない | 触らない | 運ぶ | — | — |
@@ -325,22 +325,36 @@ Keep の欄 (② Adjust の下) に LUT のファイルを落とす (いくつ�
 1. 初回だけ: UE の Edit → Plugins で **Python Editor Script Plugin** を有効にして再起動する (UE 5.9 の既定では無効)
 2. 値を入れたい Post Process Volume をアウトライナーかビューポートで選ぶ (複数可)。選ばなければレベルの `PPV_YTGrade` に入り、それも無ければ Unbound の `PPV_YTGrade` が新しくできる
 3. このツールで Python の 1 行をコピーし、UE の Window → Output Log の下の入力欄 (左が **Cmd** のまま) に貼って Enter
-4. Output Log に `YT Grade: wrote 25 color grading values to …` と出る。Ctrl+Z 1 回で貼る前に戻る
+4. Output Log に `YT Grade: wrote 26 color grading values to …` と出る。Ctrl+Z 1 回で貼る前に戻る
 
-- 1 行は Color Grading カテゴリの 32 項目を毎回全部書く。ホイール関係の 25 項目 (Temperature・Global / Shadows / Midtones / Highlights・Shadows Max / Highlights Min / Max) は値とチェックを入れる。Misc の 7 項目 (Temperature Type・Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・Color Grading Intensity・Color Grading LUT) は既定値に戻してチェックを外す。前に貼った値やチェックは残らない。Bloom など他のカテゴリには触らない
+- 1 行は**ツールが持つ 26 項目だけ**を毎回全部書く: Temperature Type (= White Balance。Temp / Tint の意味を決める) と、ホイール関係の 25 項目 (Temperature・Global / Shadows / Midtones / Highlights・Shadows Max / Highlights Min / Max)。値とチェックを入れる。**それ以外は書かず、チェックも変えない**: Misc (Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・Color Grading Intensity・Color Grading LUT)、Film (Slope・Toe・Shoulder・Black clip・White clip)、Bloom など。26 項目は毎回全部書くので、何度貼り直しても 26 項目は同じ結果になる (2026-12-13 から。以前の版は Misc の 7 項目も既定値に戻していた)
 - 25 項目に全部チェックを入れるので、そのボリュームが効いている所では、優先度 (Priority) の低いほかのボリュームのホイールの値は使われない。何もいじっていないホイールも既定値で上書きする。ツールの画面と同じ絵にするための選択
-- **リセット用の 1 行** は、Color Grading の 32 項目を既定値に戻してチェックを全部外す。選択も `PPV_YTGrade` も無いときは何もしない
-- 実測 (UE 5.9、2026-12-12): 試験値 3 組を、新しく作る・選択した既存のボリュームに貼る・2 つ選んで貼る・値を変えて貼り直す、で読み戻し、25 項目の差は 0、チェックは 25 個とも入り、Misc の 7 項目はチェックなし。先に入れておいた余計なチェック (Blue Correction・LUT・別の値の Gamma) は消え、Bloom は残った。Undo / Redo とリセットも確かめた。実行はエディターのコンソールコマンド (`execute_console_command`) からで、Output Log の入力欄に手で貼ったときの動き (約 3.5 KB の 1 行が通るか) は未確認
+- **リセット用の 1 行** は、同じ 26 項目を既定値に戻してチェックを外す (ほかは触らない)。選択も `PPV_YTGrade` も無いときは何もしない
+- 実測 (UE 5.9、2026-12-12、Misc も書いていた以前の版で): 試験値 3 組を、新しく作る・選択した既存のボリュームに貼る・2 つ選んで貼る・値を変えて貼り直す、で読み戻し、25 項目の差は 0、チェックは 25 個とも入り、Misc の 7 項目はチェックなし。先に入れておいた余計なチェック (Blue Correction・LUT・別の値の Gamma) は消え、Bloom は残った。Undo / Redo とリセットも確かめた。実行はエディターのコンソールコマンド (`execute_console_command`) からで、Output Log の入力欄に手で貼ったときの動き (約 3.5 KB の 1 行が通るか) は未確認 26 項目だけにした版は UE の実機では未確認 (書く文の中身を確かめただけ)
 
 ほかの貼り方:
 
 - **New Post Process Volume**: テキストをコピーし、レベルのビューポートで Edit → Paste。全部の値とオーバーライドのチェックが入った Post Process Volume (Unbound) が 1 つできる。貼るたびに新しいボリュームが増える (同じ名前があっても別名で新しく作る。UE 5.9 のソースで確認) ので、前のものは自分で消す。Python プラグインを入れられないときに
-- **Details panel: Color Grading category**: 既にある Post Process Volume の Details で、Color Grading の見出しを右クリック → Paste All Properties in Category (または Shift + 左クリック)。**画面に見えている行にしか入らない** (ホイールを畳み、Temperature / Global / Shadows / Midtones / Highlights を開いて、全部の行が見える高さにする)。**オーバーライドのチェックは付かない** ので自分で付ける。Misc グループは畳んでおく (開いていると既定値に戻る)
-- **Details panel: 〜 group**: グループ名を右クリック → Paste All Properties in Group。1 グループずつなので画面に収まる。チェックが付かないのは同じ
+- (無くした) **Details panel: Color Grading category**: カテゴリ全体の貼り付けは、名前の組がカテゴリと全部一致しないと貼れないので Misc (Tone Curve Amount・LUT など) も書くことになる。ツールは UE にあってツールに無い項目に触らないので、グループ単位だけにした
+- **Details panel: 〜 group** (Temperature / Global / Shadows / Midtones / Highlights): グループ名を右クリック → Paste All Properties in Group。1 グループずつなので画面に収まる。**オーバーライドのチェックは付かない** ので自分で付ける。Temperature のグループは Temperature Type も書く
 
 Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` という JSON で、名前の組がそのカテゴリ / グループと全部一致しないと Paste が押せない (UE の `SDetailCategoryTableRow` / `SDetailSingleItemRow`)。貼り付けは行ごとに値を入れるだけで、オーバーライドのチェック (`bOverride_…`、行の左のチェック) を入れる処理は無い。チェックは独立した行を持たないので、JSON に `Settings.bOverride_…` を足すと名前の組が合わなくなり、Paste が押せなくなる (UE 5.9 のソースで確認)。
 
 以前の版 (独自のリフト / ガンマ / ゲインのホイール) で作ったグレードは値の意味が違うため引き継がれない (カーブ・逆グレードは残る)。
+
+### ツールの項目と UE の項目 (UE 5.9 の `Engine/Classes/Engine/Scene.h` の `FPostProcessSettings` で確認)
+
+| ツールの項目 (② / 保存) | UE の項目 | 渡し方 |
+| --- | --- | --- |
+| Temp / Tint (WHITE BALANCE) | `WhiteTemp` / `WhiteTint` (Color Grading › Temperature)。意味は `TemperatureType` = White Balance のとき | UE values に出る (Temperature Type も書く) |
+| Global / Shadows / Midtones / Highlights × Saturation / Contrast / Gamma / Gain / Offset (R・G・B・W) | `ColorSaturation` … `ColorOffsetHighlights` の 20 項目 (FVector4) | 出る |
+| Shadows max / Highlights min / Highlights max (RANGES) | `ColorCorrectionShadowsMax` / `ColorCorrectionHighlightsMin` / `ColorCorrectionHighlightsMax` | 出る |
+| GRADE AMOUNT | 当たる項目なし (つまみがホイールの値そのものを既定へ寄せて見せるので、渡る値 = 画面の値) | 値に入って出る |
+| カーブ (Y / R / G / B) | 当たる項目なし | 渡さない (Fit to wheels で値にする) |
+| 逆グレード (De-grade) | 当たる項目なし (映像を素に戻すための、ツールの中だけの処理) | 渡さない |
+| LUT の書き出し (UE .png / .cube) | `ColorGradingLUT` (Misc。ツールは書かない: 自分で割り当てる) | ファイルで渡す |
+
+UE にあってツールに無い (ツールは触らない) 項目: Misc の `BlueCorrection` (既定 0.6)・`ExpandGamut` (1)・`ToneCurveAmount` (1)・`SceneColorTint`・`ColorGradingIntensity`・`ColorGradingLUT`、Film (トーンカーブ) の `FilmSlope` (0.88)・`FilmToe` (0.55)・`FilmShoulder` (0.26)・`FilmBlackClip` (0)・`FilmWhiteClip` (0.04)、`TemperatureType` の Color Temperature (ツールは White Balance だけ)。ツールの計算 (`uegrade.js`) はこれらが既定値である前提: UE 側で変えていると、UE の見た目はツールとずれる (UE values の窓に書いてある)。
 
 ## Unreal Engine での LUT の扱い (UE 5.8 で検証)
 
