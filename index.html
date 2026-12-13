@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131322">
+<link rel="stylesheet" href="style.css?v=202612131413">
 </head>
 <body class="tab-dg">
 <header>
@@ -160,6 +160,11 @@
       </div>
     </div>
   </div>
+  <div id="hist" hidden><!-- 再生した区間の帯 (hist.js): 横 = 動画全体の時間、チップ = そこで推定したルック (下 = 暗、上 = 明) -->
+    <canvas id="histCv" title="Played parts: each chip is the look estimated there (bottom = dark, top = bright; white top = paused and analyzed). Click: go there · on a long video, hover to zoom"></canvas>
+    <div id="histZoom" hidden><canvas id="histZc"></canvas></div><canvas id="histLink" hidden></canvas>
+    <span id="histTip" hidden></span>
+  </div>
   <div id="transport">
     <span class="tbtns">
     <button id="back5" class="sec" title="Back 5 seconds (Shift + ←)">−5s</button><button id="back1" class="sec" title="Back 1 second (←)">−1s</button>
@@ -248,9 +253,10 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131322"></script>
-<script src="uegrade.js?v=202612131322"></script>
-<script src="app.js?v=202612131322"></script>
-<script src="live.js?v=202612131322"></script>
+<script src="colorlab.js?v=202612131413"></script>
+<script src="uegrade.js?v=202612131413"></script>
+<script src="app.js?v=202612131413"></script>
+<script src="live.js?v=202612131413"></script>
+<script src="hist.js?v=202612131413"></script>
 </body>
 </html>

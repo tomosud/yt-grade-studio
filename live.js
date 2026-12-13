@@ -76,7 +76,7 @@ async function liveStep() {
   const L = LIVE, vid = video.id, tab = curTab(), t0 = performance.now();
   L.busy = true; let done = false;
   try {
-    const c = liveRead(); if (!c) return;
+    const tv = curTime(), c = liveRead(); if (!c) return; // tv: 読んだコマの時刻 (再生した区間の帯に使う)
     const f = dgMakeFrame(c, true); if (f.mean < 0.02) return; // 真っ黒なコマ (読み込み中など) は使わない
     const sig = liveSig(f.px), cut = !L.sig || liveSigDiff(sig, L.sig) > LIVE_CUT; L.sig = sig;
     const method = $('#dgMethod').value, p = await framesP([f], method);
@@ -88,6 +88,7 @@ async function liveStep() {
     if (nt.wb !== 'off') { ntWb(nt, [f]); L.g = fresh || !L.g ? nt.wbGain : lerpA(L.g, nt.wbGain, LIVE_EMA); nt.wbGain = L.g; }
     L.nt = nt; L.vid = vid; L.tab = tab; L.err = ''; L.frame = c;
     L.stats.steps++; done = true;
+    if (typeof histLive === 'function') histLive(tv, nt, fresh); // 再生した区間の帯 (hist.js): カットと数秒ごとにだけ足す
     applyFilter();
     setTimeout(liveViews, 0); // 欄の描き直しは推定の時間 (負荷の守り) に数えない。別に測る
   } catch (e) { L.err = String(e && e.message || e); console.warn('live step failed', e); }
