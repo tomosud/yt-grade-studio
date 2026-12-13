@@ -1752,6 +1752,7 @@ function drawScope() {
     sg.putImageData(out, 0, 0);
     sg.strokeStyle = '#444'; sg.lineWidth = 1; sg.beginPath(); sg.arc(cx, cy, sc * 0.5, 0, TAU); sg.moveTo(cx - sc / 2, cy); sg.lineTo(cx + sc / 2, cy); sg.moveTo(cx, cy - sc / 2); sg.lineTo(cx, cy + sc / 2); sg.stroke();
     sg.strokeStyle = '#a86'; sg.beginPath(); sg.moveTo(cx, cy); sg.lineTo(cx - 0.168 * sc * 1.6, cy - 0.266 * sc * 1.6); sg.stroke(); // 肌色ライン
+    vecTargets(sg, cx, cy, sc);
     return;
   }
   const parade = mode === 'parade', colW = parade ? W / 3 : W;
@@ -1775,6 +1776,22 @@ function drawScope() {
   sg.stroke();
 }
 
+/* ベクトルスコープの 6 色の的: 75% のカラーバー (R'G'B' の 0.75 / 0) の 6 色が落ちる位置に小さい四角の枠と名前、100% の位置に小さい点。
+ * 位置は点を置く式と同じ: Rec.709 の Cb = −0.1146 R − 0.3854 G + 0.5 B、Cr = 0.5 R − 0.4542 G − 0.0458 B (表示の値 0..1)、x = cx + Cb·sc、y = cy − Cr·sc */
+const VEC_T = [['R', [1, 0, 0], '#ff8a8a'], ['Yl', [1, 1, 0], '#f2e48a'], ['G', [0, 1, 0], '#8ae29a'], ['Cy', [0, 1, 1], '#8ae6ee'], ['B', [0, 0, 1], '#9aa8ff'], ['Mg', [1, 0, 1], '#f09af0']];
+const vecCbCr = ([r, g, b]) => [-0.1146 * r - 0.3854 * g + 0.5 * b, 0.5 * r - 0.4542 * g - 0.0458 * b];
+function vecTargets(g, cx, cy, sc) {
+  const h = Math.max(4, Math.round(sc * 0.025)); // 枠の半分の大きさ (±2.5%)
+  g.save(); g.lineWidth = 1; g.font = '10px system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const [name, c, col] of VEC_T) {
+    const [cb, cr] = vecCbCr(c.map(v => v * 0.75)), x = cx + cb * sc, y = cy - cr * sc, [cb1, cr1] = vecCbCr(c), x1 = cx + cb1 * sc, y1 = cy - cr1 * sc;
+    g.globalAlpha = 0.75; g.strokeStyle = col; g.strokeRect(Math.round(x - h) + 0.5, Math.round(y - h) + 0.5, 2 * h, 2 * h);
+    g.fillStyle = col; g.fillRect(Math.round(x1) - 1, Math.round(y1) - 1, 2, 2); // 100%
+    const d = Math.hypot(x - cx, y - cy) || 1, ux = (x - cx) / d, uy = (y - cy) / d, k = h + 9; // 名前は的の内側 (中心寄り)
+    g.globalAlpha = 0.9; g.fillText(name, x - ux * k, y - uy * k);
+  }
+  g.restore();
+}
 /* ---------- keeps: グレードをサムネイル付きで IndexedDB に保存し、クリックで切り替える ---------- */
 const KEEP_MAX = 1000, keepBar = $('#keeps');
 let keeps = [], activeKeep = null, keepURLs = []; let KEEPNEW = null; // Send で入った最新の Keep (sentKeep)
