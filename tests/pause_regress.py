@@ -37,6 +37,9 @@ def wait_done(p, tab, timeout=20000):
     p.wait_for_function("""(tab) => pOK() && P().getPlayerState() === 2 && !DG.busy && DGA.done[tab] === video.id + '@' + P().getCurrentTime()""",
                         arg=tab, timeout=timeout)
     p.wait_for_timeout(400)
+    # 「済み」の印は解析を始める前に付く: 読んだコマが黒い・読めない・推定に失敗したときは値が空のまま済みになる。そのときの状態を残す
+    w = p.evaluate("""(tab) => { const nt = tab === 'dg' ? state.neutral : state.gnt; return nt && nt.p ? '' : `no value after analysis (${tab}): ${$('#dgStatus').textContent} | ${GRS.err || GRS.msg || ''} | frames ${DG.frames.length}`; }""", tab)
+    if w: print("WARN", w, file=sys.stderr, flush=True)
 
 
 def step(p, tab, t, play_ms, yt):

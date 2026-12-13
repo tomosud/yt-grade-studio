@@ -731,7 +731,8 @@ function parseState(o) { // 保存・共有リンク・Keep の値を確かめ�
   const ntParse = q => { // 逆グレードの値を確かめて読む (state.neutral と state.gnt で共通)
     const pp = q && CL.cmcValidate(q.p); if (!pp) return null;
     const gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
-    return { on: q.on !== false, method: ['stat', 'none'].includes(q.method) ? q.method : 'ml', p: pp, tone: num(q.tone) ? clamp01(q.tone) : 1, color: num(q.color) ? clamp01(q.color) : 1,
+    const none = q.method === 'none'; // 前の Estimator: None (ホワイトバランスだけ) = Tone 0・Color 0 と同じ効果として読む (None は 2026-12-13 に無くした)
+    return { on: q.on !== false, method: q.method === 'stat' ? 'stat' : 'ml', p: pp, tone: none ? 0 : num(q.tone) ? clamp01(q.tone) : 1, color: none ? 0 : num(q.color) ? clamp01(q.color) : 1,
       wb: gain && ['gray', 'shades', 'white'].includes(q.wb) ? q.wb : 'off', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: gain };
   };
   if (o && typeof o === 'object') for (const k in d) {
@@ -842,7 +843,7 @@ function saveSession(now) {
       video: video ? { id: video.id, start: t ?? video.start ?? 0 } : null,
       videos: { dg: tabVid.dg, grade: tabVid.grade, [curTab()]: tabVid[curTab()] && video ? vref(video, t ?? video.start ?? 0) : tabVid[curTab()] },
       state: realState(), split, splitPos, splitY, splitAng, splitA, splitTabs: { dg: SPL.dg, grade: SPL.grade, [curTab()]: splGet() }, samp: SAMP.map, big: document.body.classList.contains('big'), tab: document.body.classList.contains('tab-dg') ? 'dg' : 'grade',
-      fps: $('#fps').value, scopeMode: $('#scopeMode').value, fv: FMT, hash: location.hash, autoAn: $('#dgAuto').checked, live: $('#dgLive').checked,
+      fps: $('#fps').value, scopeMode: $('#scopeMode').value, fv: FMT, hash: location.hash,
     }).catch(e => console.warn('IndexedDB write failed', e));
   };
   if (now === true) write(); else sessTimer = setTimeout(write, 400);
@@ -2341,7 +2342,6 @@ function dgAutoUI() {
   const key = [on, cap, dg, vid, CAPG.closed, CAPG.err, gate, PIN.it].join('|'); if (DGA.ui === key) return; DGA.ui = key;
   $('#dgAutoBar').className = on ? (cap ? 'on' : 'wait') : 'off';
   $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
-  $('#dgAutoBtn').textContent = on ? 'Turn off' : 'Turn on';
   $('#dgCapBtn').hidden = !on || cap || gateDg || !vid;
   $('#dgAutoMsg').textContent = !on ? 'Off: press “Analyze frame” to analyze the current frame.'
     : cap ? 'Pause the video: the paused frame is analyzed.'
@@ -2392,7 +2392,6 @@ function playHint() {
   h.style.top = (over ? s.bottom - v.top - 18 : s.bottom - v.top) + 'px'; h.style.lineHeight = (over ? 16 : Math.min(gap, 40)) + 'px';
 }
 setInterval(() => { playHint(); dgEffUI(); }, 250); // 知らせは描き直しを待たずに合わせる (Bypass・Apply to the video など、絵を描き直さない切り替えもある)
-$('#dgAutoBtn').addEventListener('click', () => { $('#dgAuto').checked = !$('#dgAuto').checked; dgAutoUI(); saveSession(); });
 $('#dgCapBtn').addEventListener('click', () => startScopes()); // 共有の許可はユーザーの操作の中でしか求められない
 /* ルック (素 → この映像の見た目) を UE のホイールの値に当てはめて Grade タブへ渡す。
  * 逆グレードは映像に掛けたままにするので、Grade タブの絵は「素の映像 + ホイール」= ほぼ元の見た目から始まる */
@@ -2571,8 +2570,8 @@ function refsZoom(it, keepRaw) {
   refsZoomPaint();
 }
 function refsLutApply(src, L) {
-  const o = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), d = o.data, t = [0, 0, 0];
-  for (let i = 0; i < d.length; i += 4) { CL.lutSample(L, 33, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], t); d[i] = t[0] * 255 + 0.5; d[i + 1] = t[1] * 255 + 0.5; d[i + 2] = t[2] * 255 + 0.5; }
+  const o = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height), d = o.data, t = [0, 0, 0], N = L.N || 33; // N: 再生中の追従は 17 (live.js の liveRefs)
+  for (let i = 0; i < d.length; i += 4) { CL.lutSample(L, N, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], t); d[i] = t[0] * 255 + 0.5; d[i + 1] = t[1] * 255 + 0.5; d[i + 2] = t[2] * 255 + 0.5; }
   return o;
 }
 function refsZoomPaint(L = refsLut()) {
@@ -2608,6 +2607,7 @@ const gradeNeutral = () => !ueReady || (UEG.isIdentity(ueEff()) && curvesId());
 function refsLut() {
   if (REFS.raw) return null;
   if (curTab() === 'grade') return gradeNeutral() ? null : CL.lutFromFn(gradeColorFn(), 33);
+  if (typeof LIVE !== 'undefined' && LIVE.view === 'dg' && LIVE.refL) return LIVE.refL; // 再生中の追従: 仮の値のルック (live.js の liveRefs。止めると確定の値で描き直す)
   const np = neutralEff(state.neutral); return np ? CL.lutFromFn(CL.cmcInverseFn(np), 33) : null;
 }
 function refsPaint(it, L = refsLut()) { it.x.putImageData(L ? refsLutApply(it.src, L) : it.src, 0, 0); }
@@ -2764,8 +2764,6 @@ $('#idbNote .x').addEventListener('click', () => { $('#idbNote').hidden = true; 
   if (s) {
     if (s.fps) $('#fps').value = s.fps;
     if (s.scopeMode) $('#scopeMode').value = s.scopeMode;
-    if (typeof s.autoAn === 'boolean') $('#dgAuto').checked = s.autoAn;
-    if (typeof s.live === 'boolean') $('#dgLive').checked = $('#grLive').checked = s.live;
     dgAutoUI();
   }
   if (s && s.samp && typeof s.samp === 'object') for (const [k, r] of Object.entries(s.samp)) { // サンプル領域 (動画ごと)

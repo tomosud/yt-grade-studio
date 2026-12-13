@@ -288,7 +288,7 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #dgAutoState, #grAutoState { font-size: 11px; font-weight: 600; color: var(--dim); }
 #dgAutoBar.on #dgAutoState, #grAutoBar.on #grAutoState { color: #4caf72; }
 #dgAutoBar.wait #dgAutoState, #grAutoBar.wait #grAutoState { color: var(--acc); }
-#dgAutoBtn, #grAutoBtn { margin-left: auto; padding: 2px 8px; }
+#grAutoBtn { margin-left: auto; padding: 2px 8px; }
 #dgAutoMsg, #grSrc { margin: 4px 0 0; font-size: 11px; line-height: 1.4; color: var(--dim); }
 #grAutoBar.wait #grSrc { color: var(--acc); }
 /* 色の丸 (タブの丸と同じ作り)。黒い細い輪 + 薄い明るい輪 */
@@ -353,7 +353,7 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #capGate.err #capErr { flex-basis: 100%; }
 #capGate.err #capGo { font-size: 13px; padding: 6px 12px; }
 /* 再生中の追従 (Live) の切り替え: 帯の中の 1 行。追従している間は小さな点が光る */
-.liveRow { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 10.5px; color: var(--dim); cursor: pointer; }
+.liveRow { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: 10.5px; color: var(--dim); }
 .liveRow input { margin: 0; }
 .liveRow .liveSt { margin-left: auto; font-size: 10px; }
 .liveRow.act .liveSt { color: #4caf72; }

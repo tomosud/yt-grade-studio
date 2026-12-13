@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612130241">
+<link rel="stylesheet" href="style.css?v=202612131026">
 </head>
 <body class="tab-dg">
 <header>
@@ -44,7 +44,7 @@
         <p id="grSrc"></p>
         <p id="grNone" hidden></p>
       </div>
-      <label class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often."><input type="checkbox" id="grLive" checked> Follow while playing <span class="liveSt"></span></label>
+      <div class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often.">Live preview while playing <span class="liveSt"></span></div>
       <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
     </div>
     <div id="amtRow" class="sliders amtRow" title="How much of the grade is applied: moving it moves the wheels, sliders and curves themselves toward default (0 = all default, 1 = as set). The settings at 1.00 are kept behind the scenes; a value that hits a slider limit stops there (orange). Editing a wheel or curve below 1.00 works back from what you set, so returning to that amount gives the same value. Below 0.10 an edit keeps what you see and sets this back to 1.00. Double-click: back to 1.00. Hover: enlarge"></div>
@@ -75,9 +75,9 @@
     <div class="lockNote" hidden><span></span><button class="primary">Allow tab capture</button></div>
     <div id="dg">
       <div id="dgAutoBar" title="Auto analyze: whenever the paused video shows a new frame (pause, frame step, or moving the time slider while paused), that frame is analyzed and the look LUT is updated. It reads the frame through tab capture, which the browser asks you to allow once.">
-        <div class="autohead"><b>AUTO ANALYZE</b><span id="dgAutoState">ON</span><button id="dgAutoBtn">Turn off</button></div>
+        <div class="autohead"><b>AUTO ANALYZE</b><span id="dgAutoState">ON</span></div>
         <p id="dgAutoMsg"></p>
-        <label class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often."><input type="checkbox" id="dgLive" checked> Follow while playing <span class="liveSt"></span></label>
+        <div class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often.">Live preview while playing <span class="liveSt"></span></div>
         <button id="dgCapBtn" class="primary" hidden>Allow tab capture</button>
         <input type="checkbox" id="dgAuto" checked hidden>
       </div>
@@ -111,8 +111,8 @@
       </div>
       <p class="hint">The look LUT is the exact inverse of the de-grade.</p>
       <div class="sliders dgs">
-        <label for="dgMethod" title="What estimates the base transform. ML: a small network trained on real footage references and synthetic grades. Statistical: per-luma tint removal, black/white point, saturation. None: use only the white balance below.">Estimator</label>
-        <select id="dgMethod"><option value="ml">ML model</option><option value="stat">Statistical</option><option value="none">None (white balance only)</option></select>
+        <label for="dgMethod" title="What estimates the base transform. ML: a small network trained on real footage references and synthetic grades. Statistical: per-luma tint removal, black/white point, saturation. For white balance only, set Tone and Color to 0.">Estimator</label>
+        <select id="dgMethod"><option value="ml">ML model</option><option value="stat">Statistical</option></select>
         <label for="dgTone" title="How much of the estimated tone change (brightness / contrast, the same curve for R, G and B) is undone. At 0 the look LUT carries no tone, only color.">Tone</label>
         <input type="range" id="dgTone" min="0" max="1" step="0.01" value="1"><output id="dgToneOut">1.00</output>
         <label for="dgColor" title="How much of the estimated color change (casts, per-channel curves, channel mixing, saturation) is undone.">Color</label>
@@ -245,9 +245,9 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612130241"></script>
-<script src="uegrade.js?v=202612130241"></script>
-<script src="app.js?v=202612130241"></script>
-<script src="live.js?v=202612130241"></script>
+<script src="colorlab.js?v=202612131026"></script>
+<script src="uegrade.js?v=202612131026"></script>
+<script src="app.js?v=202612131026"></script>
+<script src="live.js?v=202612131026"></script>
 </body>
 </html>

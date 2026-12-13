@@ -18,25 +18,23 @@ const LIVE = {
   p: null, g: null, sig: null, // ならした推定・WB のゲイン・前のコマの特徴 (カットの検出)
   busy: false, period: 250, next: 0, cost: [], playing: false, shown: false, err: '',
   frame: null, view: '', viewAt: 0, // 最後に読んだコマ (サンプル領域を切り出したもの)・仮の値で描いた欄のタブ・描いた時刻
-  stats: { steps: 0, cuts: 0, ms: [], view: [] }, // 試験・調べもの用 (ms = 読み取り〜推定〜フィルタ、view = 欄の描き直し)
+  stats: { steps: 0, cuts: 0, ms: [], view: [], refs: [] }, refL: null, // 試験・調べもの用 (ms = 読み取り〜推定〜フィルタ、view = 欄の描き直し、refs = [参照画像の描き直しの ms, 枚数])。refL: 参照画像に掛けている仮のルック
 };
 const LIVE_EMA = 0.25, LIVE_CUT = 0.06, LIVE_MIN = 250, LIVE_MAX = 1000, LIVE_LOAD = 0.15, LIVE_HOLD = 2500, LIVE_STALE = 3000, LIVE_VIEW = 500;
 
-const liveChecks = () => [$('#dgLive'), $('#grLive')];
-const liveOn = () => $('#dgLive').checked;
+const liveOn = () => true; // 再生中の追従は常にオン (2026-12-13 の決定: 切り替えは無くした。追従できない環境では帯の行に理由を出し、今までどおり一時停止のときだけ)
 // 今のタブで追従しない理由 (帯に一言出す)。追従してよいときは ''
 function liveWhyNot() {
   if (!video) return 'no video';
   if (PIN.it) return 'off while an image is pinned';
   if (bypass) return 'off during Bypass';
-  if ($('#dgMethod').value === 'none') return 'off: Estimator is None';
-  if (curTab() === 'dg') return $('#dgAuto').checked ? '' : 'off while AUTO ANALYZE is off';
+  if (curTab() === 'dg') return ''; // ① は常に逆グレードする (切り替えは無い)
   return state.dgFirst ? '' : 'off: De-grade first is off';
 }
 // 今のタブで追従してよいか (再生中かどうかは別): 逆グレードを動画に掛ける設定のときだけ
 function liveTab() {
-  if (!liveOn() || !video || PIN.it || bypass || $('#dgMethod').value === 'none') return false;
-  if (curTab() === 'dg') return $('#dgAuto').checked; // Apply to the video は常にオン (2026-12-13 の決定)
+  if (!liveOn() || !video || PIN.it || bypass) return false;
+  if (curTab() === 'dg') return true; // ① は常に逆グレードして追従する (AUTO ANALYZE の Turn off は 2026-12-13 に無くした)
   return state.dgFirst;
 }
 const livePlaying = () => pOK() && P().getPlayerState() === 1 && !SEEK.drag && !document.hidden;
@@ -144,6 +142,7 @@ function liveViews() {
     const wb = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
     $('#dgStatus').textContent = `Live (while playing): ${{ ml: 'ML model', stat: 'Statistical' }[nt.method] || nt.method}.${wb} Pause to analyze the frame and fix the values; only those are kept.`;
     $('#tabs [data-tab=dg] .tsw').style.background = swGrad(CL.cmcInverseFn(np));
+    liveRefs(np);
   } else {
     if (!$('#grPrev').hidden && L.frame) { liveThumbs($('#grBefore'), $('#grAfter'), L.frame, np); GRS.pv = 'live'; }
     TT.grad.dg = swGrad(c => CL.cmcApply(np, c)); flowDraw();
@@ -151,11 +150,31 @@ function liveViews() {
   L.view = tab;
   L.stats.view.push(+(performance.now() - t0).toFixed(1)); if (L.stats.view.length > 400) L.stats.view.shift();
 }
+// ① の参照画像 (一覧・拡大表示) に、仮の値のルックを掛ける。一覧は見えている分だけ描く (全部で 240 枚ほどある)。
+// ② の参照画像は今のグレードだけを掛ける (デグレードは関わらない) ので追従は要らない。固定した参照画像は追従しない (固定中は追従がオフ)
+function liveRefs(np) {
+  if (!REFS.items || REFS.raw) return;
+  const t0 = performance.now(), L = CL.lutFromFn(CL.cmcInverseFn(np), 17); L.N = 17; LIVE.refL = L;
+  let n = 0; liveRefsSeen();
+  for (const it of REFS.items) {
+    if (!it.seen) continue;
+    refsPaint(it, L); it.live = true; n++;
+  }
+  const zoom = !$('#refZoom').hidden && !!REFS.hoverSrc; if (zoom) refsZoomPaint(L); // 拡大表示 (元の解像度) は出ているときだけ: 1 回 20ms ほど
+  LIVE.stats.refs.push([+(performance.now() - t0).toFixed(1), n, zoom ? 1 : 0]); if (LIVE.stats.refs.length > 400) LIVE.stats.refs.shift();
+}
+// 一覧のどれが見えているか (it.seen)。位置を毎回読むと配置の計算し直しで 20ms ほどかかるので、IntersectionObserver に見張らせる
+let liveIO = null;
+function liveRefsSeen() {
+  if (!liveIO) liveIO = new IntersectionObserver(es => { for (const e of es) { const it = e.target.liveIt; if (it) it.seen = e.isIntersecting; } });
+  for (const it of REFS.items) if (!it.el.liveIt) { it.el.liveIt = it; liveIO.observe(it.el); }
+}
 // 仮の値が消えた: 欄を確定の値で描き直す
 function liveViewsOff() {
-  const L = LIVE; if (!L.view) return; L.view = ''; L.viewAt = 0;
+  const L = LIVE; if (!L.view) return; const was = L.view; L.view = ''; L.viewAt = 0;
   document.body.classList.remove('live-view');
   dgSync(); GRS.pv = ''; if (curTab() === 'grade') grUI(); TT.key = ''; tabTint();
+  if (L.refL || was === 'dg') { L.refL = null; if (REFS.items) { const C = refsLut(); for (const it of REFS.items) if (it.live) { it.live = false; refsPaint(it, C); } refsZoomPaint(C); } }
 }
 
 // 表示: 仮の値の出し入れでフィルタを掛け直す。帯の一言 (追従中か・追従しない理由) を合わせる
@@ -169,5 +188,3 @@ function liveSync() {
   for (const e of document.querySelectorAll('.liveSt')) if (e.textContent !== st) e.textContent = st;
   for (const e of document.querySelectorAll('.liveRow')) e.classList.toggle('act', shown && L.playing);
 }
-// 帯の切り替え (① と ② の 2 か所。同じ設定)
-if (typeof $ === 'function') for (const c of liveChecks()) c.addEventListener('change', () => { for (const d of liveChecks()) d.checked = c.checked; if (!c.checked) liveReset(); liveSync(); saveSession(); });
