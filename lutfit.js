@@ -1,0 +1,143 @@
+'use strict';
+/* LutFit: LUT (表示 sRGB → 表示 sRGB) を、このツールのグレードの値 (UE のホイール。必要ならカーブ) に当てはめる。
+ * 値は少ない方から段階的に足す: A = Global のホイール → B = + Shadows / Midtones / Highlights。
+ * 各段の後で「既定に戻してもずれがほとんど増えない値」を既定に戻す (手で読んで直せる結果にする)。
+ * ずれは ΔE (CIE76、sRGB D65 → Lab) で測る。DOM に触らない (ブラウザーでは window.LutFit、Node では require)。UEG (uegrade.js) を使う */
+(function (root) {
+  const UEG = () => root.UEG;
+  const clamp01 = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  // sRGB (0..1) → Lab
+  function lab(c) {
+    const l = c.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+    const X = (0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047, Y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2], Z = (0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883;
+    const f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+    return [116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))];
+  }
+  const dE = (a, b) => { const p = lab(a), q = lab(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
+  // 色の組: 当てはめ用 (格子 8^3 + グレーの周り 400 + グレーの階段) と、測る用 (格子 10^3 の中心 + グレーの周り 300。別の乱数)
+  function samples(seed, grid, nGray, center) {
+    const xs = []; let s = seed; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
+    for (let b = 0; b < grid; b++) for (let g = 0; g < grid; g++) for (let r = 0; r < grid; r++) xs.push(center ? [(r + 0.5) / grid, (g + 0.5) / grid, (b + 0.5) / grid] : [r / (grid - 1), g / (grid - 1), b / (grid - 1)]);
+    for (let i = 0; i < nGray; i++) { const g = rnd(), k = 0.35 * rnd(); xs.push([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); }
+    if (!center) for (let i = 0; i <= 16; i++) xs.push([i / 16, i / 16, i / 16]);
+    return xs;
+  }
+  const FIT_X = samples(11, 8, 400, false), EVAL_X = samples(29, 10, 300, true);
+  const CHROMA_W = FIT_X.map(x => { const l = lab(x); return 0.15 + 1 / (1 + (Math.hypot(l[1], l[2]) / 40) ** 2); });
+  // ずれの要約: 平均・95% 点・最大 (ΔE)
+  const NAT0 = EVAL_X.length - 300; // EVAL_X の後ろ 300 はグレーの周りの色 (ふつうの映像に多い色)
+  function stats(f, T, X = EVAL_X) {
+    const o = [0, 0, 0], e0 = X.map(x => dE(f(x, o), T(x))), e = e0.slice().sort((a, b) => a - b);
+    const nat = X === EVAL_X ? e0.slice(NAT0).reduce((a, b) => a + b, 0) / (X.length - NAT0) : NaN;
+    return { mean: e.reduce((a, b) => a + b, 0) / e.length, p95: e[Math.floor(e.length * 0.95)], max: e[e.length - 1], nat };
+  }
+  // app.js の spline と同じ (単調 3 次補間、Fritsch–Carlson)。カーブの点 [[x, y], …] → 関数
+  function spline(pts) {
+    const n = pts.length, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]), d = [], m = new Array(n);
+    for (let i = 0; i < n - 1; i++) d[i] = (ys[i + 1] - ys[i]) / Math.max(xs[i + 1] - xs[i], 1e-6);
+    m[0] = d[0]; m[n - 1] = d[n - 2];
+    for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    for (let i = 0; i < n - 1; i++) {
+      if (d[i] === 0) { m[i] = m[i + 1] = 0; continue; }
+      const a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+      if (s > 9) { const t = 3 / Math.sqrt(s); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+    }
+    return x => {
+      if (x <= xs[0]) return ys[0];
+      if (x >= xs[n - 1]) return ys[n - 1];
+      let i = 0; while (x > xs[i + 1]) i++;
+      const h = Math.max(xs[i + 1] - xs[i], 1e-6), t = (x - xs[i]) / h, t2 = t * t, t3 = t2 * t;
+      return (2 * t3 - 3 * t2 + 1) * ys[i] + (t3 - 2 * t2 + t) * h * m[i] + (-2 * t3 + 3 * t2) * ys[i + 1] + (t3 - t2) * h * m[i + 1];
+    };
+  }
+  // curves = { r, g, b: [[x, y], …] } (m は使わない) → グレードの関数 (ホイール → RGB のカーブ。app.js の gradeColorFn と同じ順)
+  const gradeFn = (P, curves) => {
+    const U = UEG().compile(P); if (!curves) return (x, o) => U(x, o);
+    const f = ['r', 'g', 'b'].map(c => spline(curves[c]));
+    return (x, o) => { U(x, o); for (let c = 0; c < 3; c++) o[c] = clamp01(f[c](clamp01(o[c]))); return o; };
+  };
+  /* RGB のカーブを最小二乗で当てはめる: ホイールの出力 u (チャンネル c) → 目標 t。K 点 (等間隔)、対角線へ弱く引く。
+   * 点の y は 0..1 に収める。ほとんど対角線のカーブは対角線 (2 点) にする */
+  function fitCurves(P, T, w = null, K = 7, lam = 1e-3) {
+    const U = UEG().compile(P), o = [0, 0, 0], out = {};
+    const us = FIT_X.map(x => U(x, o).slice()), ts = FIT_X.map(x => T(x));
+    ['r', 'g', 'b'].forEach((ch, c) => {
+      const A = Array.from({ length: K }, () => new Float64Array(K)), bv = new Float64Array(K);
+      for (let i = 0; i < us.length; i++) {
+        const f = clamp01(us[i][c]) * (K - 1), j = Math.min(f | 0, K - 2), a = f - j, t = ts[i][c], q = w ? w[i] : 1;
+        A[j][j] += q * (1 - a) * (1 - a); A[j][j + 1] += q * (1 - a) * a; A[j + 1][j] += q * (1 - a) * a; A[j + 1][j + 1] += q * a * a; bv[j] += q * (1 - a) * t; bv[j + 1] += q * a * t;
+      }
+      const sw = w ? w.reduce((x, y) => x + y, 0) : us.length;
+      for (let k = 0; k < K; k++) { A[k][k] += lam * sw; bv[k] += lam * sw * k / (K - 1); }
+      const y = solve(A, bv).map(clamp01), pts = y.map((v, k) => [k / (K - 1), +v.toFixed(4)]);
+      out[ch] = pts.every(p => Math.abs(p[1] - p[0]) < 0.004) ? [[0, 0], [1, 1]] : pts;
+    });
+    return out;
+  }
+  function solve(A, b) { // 小さい連立一次方程式 (ガウスの消去法)
+    const n = b.length, M = A.map((r, i) => [...r, b[i]]);
+    for (let c = 0; c < n; c++) { let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r; [M[c], M[p]] = [M[p], M[c]];
+      for (let r = c + 1; r < n; r++) { const f = M[r][c] / (M[c][c] || 1e-12); for (let j = c; j <= n; j++) M[r][j] -= f * M[c][j]; } }
+    const x = new Array(n); for (let i = n - 1; i >= 0; i--) { let s = M[i][n]; for (let j = i + 1; j < n; j++) s -= M[i][j] * x[j]; x[i] = s / (M[i][i] || 1e-12); } return x;
+  }
+  /* 値を減らす: 既定から動いた円盤 (範囲 × 段) を 1 つずつ既定に戻してみて、ずれ (ΔE の平均、当てはめ用の一部の色) の増えが tol 未満なら戻したままにする。
+   * 動きの小さいものから試す。手で読んで直せる結果にするため (全部が少しずつ動いた値は直しにくい) */
+  const SPARSE_X = FIT_X.filter((_, i) => i % 3 === 0);
+  function sparsify(P, T, tol = 0.15) {
+    const U = UEG(), D = U.DEF(), o = [0, 0, 0], ts = SPARSE_X.map(x => T(x));
+    const err = Q => { const f = U.compile(Q); let s = 0; for (let i = 0; i < SPARSE_X.length; i++) s += dE(f(SPARSE_X[i], o), ts[i]); return s / SPARSE_X.length; };
+    const Q = JSON.parse(JSON.stringify(P)); let e0 = err(Q);
+    const cand = [];
+    for (const r of U.RANGES) for (const k of U.ROWS) { const dev = Q[r][k].reduce((a, v, i) => a + Math.abs(v - D[r][k][i]), 0); if (dev > 1e-3) cand.push([dev, r, k]); }
+    cand.sort((a, b) => a[0] - b[0]);
+    for (const [, r, k] of cand) { const keep = Q[r][k]; Q[r][k] = D[r][k].slice(); const e = err(Q); if (e - e0 < tol) e0 = e; else Q[r][k] = keep; }
+    return Q;
+  }
+
+  /* T: 目標の関数 (rgb → rgb)。返り値 { P, stage ('A' | 'B'), used (既定から動いた値の数), dE: {mean, p95, max}, stages: { A, B } } */
+  async function fitLut(T, opt = {}) {
+    const U = UEG(); await U.ready;
+    const ys = FIT_X.map(x => T(x).slice());
+    const res = {};
+    // 重み: 彩度の低い色 (肌・空・グレーなど、ふつうの映像に多い色) を重くする。robust: 一度当てはめて、ホイールでは届かない色 (ずれの大きい色) を軽くしてやり直す
+    const w = opt.weight === 'none' ? null : CHROMA_W; // 既定は彩度の重み
+    const fitW = async (smh, ww) => U.fit(FIT_X, ys, { smh, iters: opt.iters || 14, onProgress: opt.onProgress, w: ww || undefined });
+    const robust = async (smh, P0) => { if (opt.robust === false) return P0; const f = gradeFn(P0), o = [0, 0, 0], k = typeof opt.robust === 'number' ? opt.robust : 6;
+      const ww = FIT_X.map((x, i) => (w ? w[i] : 1) / (1 + (dE(f(x, o), ys[i]) / k) ** 2)); return (await fitW(smh, ww)).P; };
+    const sp = P => opt.sparse === false ? P : sparsify(P, T, opt.sparseTol ?? 0.15);
+    const PA = sp(await robust(false, (await fitW(false, w)).P));
+    res.A = { P: PA, dE: stats(gradeFn(PA), T), used: usedCount(PA) };
+    if (res.A.dE.mean > (opt.goodEnough ?? 1)) {
+      const PB = sp(await robust(undefined, (await fitW(undefined, w)).P));
+      res.B = { P: PB, dE: stats(gradeFn(PB), T), used: usedCount(PB) };
+    }
+    // 同じくらい合うなら値の少ない方: ずれ + 値 1 つあたり perValue (ΔE) で比べる
+    const cost = q => q.dE.mean + (opt.perValue ?? 0.05) * q.used;
+    const pick = res.B && cost(res.B) < cost(res.A) ? 'B' : 'A';
+    if (opt.curves) { const f = gradeFn(res[pick].P), o = [0, 0, 0], ww = FIT_X.map((x, i) => (w ? w[i] : 1) / (1 + (dE(f(x, o), ys[i]) / 6) ** 2)), C = fitCurves(res[pick].P, T, ww); res.C = { P: res[pick].P, curves: C, dE: stats(gradeFn(res[pick].P, C), T) }; }
+    return { P: res[pick].P, stage: pick, used: res[pick].used, dE: res[pick].dE, grade: grade(res[pick].dE), traits: traits(T), stages: res };
+  }
+  /* LUT の性質 (ホイールで表せない動き): 彩度の高い 12 色相 (グレー 0.5 の周り) を通し、出力の色相のずれ (度) と彩度の比を見る。
+   * hueSd: 色相のずれの色相ごとのばらつき (色相をねじる LUT ほど大きい)。satSd: 彩度の比のばらつき (特定の色だけ彩度を変える LUT ほど大きい)。
+   * ホイールは色相によらず同じ動き (彩度・RGB 別の明るさ) しかできないので、どちらも大きい LUT は合わない */
+  function traits(T) {
+    const hs = [], cs = [];
+    for (let k = 0; k < 12; k++) {
+      const h = k / 12 * 2 * Math.PI, x = [0, 1, 2].map(i => 0.5 + 0.35 * Math.cos(h - i * 2 * Math.PI / 3)), a = lab(x), b = lab(T(x));
+      let d = Math.atan2(b[2], b[1]) - Math.atan2(a[2], a[1]); while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+      hs.push(d * 180 / Math.PI); cs.push(Math.hypot(b[1], b[2]) / Math.max(Math.hypot(a[1], a[2]), 1));
+    }
+    const sd = v => { const m = v.reduce((p, q) => p + q, 0) / v.length; return Math.sqrt(v.reduce((p, q) => p + (q - m) ** 2, 0) / v.length); };
+    return { hueSd: sd(hs), satSd: sd(cs) };
+  }
+  // 合い具合の 3 段 (ΔE の平均、色の立方体全体): good ≤ 3 < fair ≤ 7 < poor
+  const grade = d => d.mean <= 3 ? 'good' : d.mean <= 7 ? 'fair' : 'poor';
+  // 既定から動いた値の数 (R/G/B/W の 4 つで 1 つと数える: 円盤 1 つ = 1)
+  function usedCount(P) {
+    const D = UEG().DEF(); let n = 0;
+    for (const r of UEG().RANGES) for (const k of UEG().ROWS) if (P[r][k].some((v, i) => Math.abs(v - D[r][k][i]) > 1e-3)) n++;
+    return n;
+  }
+  const api = { lab, dE, stats, traits, grade, samples, FIT_X, EVAL_X, fitLut, usedCount, gradeFn, spline, fitCurves, sparsify };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LutFit = api;
+})(typeof self !== 'undefined' ? self : globalThis);

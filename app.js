@@ -14,7 +14,6 @@ const UEG = window.UEG;
 const DEF = () => ({
   ue: UEG.DEF(),
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
-  lut: null, // 取り込んだ LUT (Keep の欄に落とした .cube / .3dl / Unreal の .png)。{ name, n, d: 8bit の表の base64 }。ホイール・カーブの前に掛ける (lutCur)
   amt: 1, amtBase: null, // グレード全体の強さ (0 = 既定、1 = 元の設定) と、1 未満のときの元の設定 { ue, curves } (amtSync)
   // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
   neutral: null,
@@ -183,52 +182,20 @@ function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 �
  * 以前は「カーブ (x^1.5 から) → 行列 → カーブ」の 3 段だった。SVG フィルタは段ごとに 8bit に丸めるので、最初のカーブで暗部が詰まり最後のカーブで広がって
  * 暗いなだらかな階調に段 (バンディング) が出た。2 段なら段は正確な計算とほぼ同じ (3 段以上の跳び: 中央値 38 → 3、正確 2)。代わりに平均誤差は 0.7 → 1.0 / 255 ほど
  * 値が変わるたびに前回の近似から少しだけ進め、手が止まっている間に追い込む。GA.err = 近似の平均誤差 (0-255) */
-/* 取り込んだ LUT: グレードの最初の段 (LUT → ホイール → カーブ)。強さ (GRADE AMOUNT) は LUT の変化にも掛ける (x + k (LUT(x) - x))。
- * 状態には 8bit の表 (n^3 x RGB、n は 33 まで。大きいものは 33 に作り直す) を base64 で持つ: 保存・共有リンク・Keep・Undo の履歴がそのまま運べる。
- * 映像にはホイールと同じく近似 (gradeApprox) で掛ける。サムネイル・スコープ・LUT の書き出しは表そのもの (三線形補間) */
-const LUT_KEEP_MAX = 33, LUTC = new Map();
-const u8b64 = u => { let t = ''; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(t); };
-const lutName = n => (typeof n === 'string' ? n.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60) : '') || 'LUT';
-function lutPack(L, N, name) {
-  if (N > LUT_KEEP_MAX) { const L0 = L, N0 = N; L = CL.lutFromFn(c => CL.lutSample(L0, N0, c), LUT_KEEP_MAX); N = LUT_KEEP_MAX; }
-  const b = new Uint8Array(L.length); for (let i = 0; i < L.length; i++) b[i] = Math.round(clamp01(L[i]) * 255);
-  return { name: lutName(name), n: N, d: u8b64(b) };
-}
-function lutParse(q) { // 保存物の LUT を確かめて読む (壊れていれば無し)
-  if (!q || typeof q !== 'object') return null;
-  const n = q.n, d = q.d; if (!Number.isInteger(n) || n < 2 || n > LUT_KEEP_MAX || typeof d !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(d)) return null;
-  if (Math.floor(d.length * 3 / 4) - (d.endsWith('==') ? 2 : d.endsWith('=') ? 1 : 0) !== n ** 3 * 3) return null;
-  return { name: lutName(q.name), n, d };
-}
-function lutCur(s = state) { // { L (Float32Array), n, id } / null。表を開くのは 1 回 (最近の 8 個を覚える)
-  const q = s && s.lut; if (!q) return null;
-  let v = LUTC.get(q.d);
-  if (!v) {
-    const t = atob(q.d), L = new Float32Array(t.length); let h = 2166136261;
-    for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); L[i] = c / 255; h = Math.imul(h ^ c, 16777619); }
-    v = { L, n: q.n, id: q.n + ':' + (h >>> 0).toString(36) }; LUTC.set(q.d, v); if (LUTC.size > 8) LUTC.delete(LUTC.keys().next().value);
-  }
-  return v;
-}
-const lutId = () => { const v = lutCur(); return v ? v.id : ''; };
-function lutStage(U, LT = lutCur(), k = amtK()) { // U (x, o) の前に LUT を掛ける
-  if (!LT) return U; const y = [0, 0, 0];
-  return (x, o) => { CL.lutSample(LT.L, LT.n, x, y); for (let c = 0; c < 3; c++) y[c] = x[c] + (y[c] - x[c]) * k; return U(y, o); };
-}
 let ueReady = false;
 const GA = { key: '', ch: null, X: null, Y: null, err: 0, left: 0, timer: 0 };
 function gradeApprox() {
-  const P = ueReady ? ueEff() : null, LT = lutCur();
-  if (!ueReady || (UEG.isIdentity(P) && !LT)) { GA.key = ''; clearTimeout(GA.timer); gaShow(); return null; }
+  const P = ueReady ? ueEff() : null;
+  if (!ueReady || UEG.isIdentity(P)) { GA.key = ''; clearTimeout(GA.timer); gaShow(); return null; }
   if (!GA.X) { // 近似に使う色: グレーの周りに散らした 700 点 (決め打ちの乱数) とグレーの階段
     const a = []; let s = 7; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647;
     for (let i = 0; i < 700; i++) { const g = rnd() ** 1.2, k = 0.4 * rnd(); for (let c = 0; c < 3; c++) a.push(clamp01(g + (rnd() - 0.5) * k)); }
     for (let i = 0; i <= 32; i++) a.push(i / 32, i / 32, i / 32);
     GA.X = Float64Array.from(a); GA.Y = new Float64Array(a.length);
   }
-  const key = JSON.stringify(P) + (LT ? '|' + LT.id + '|' + amtK() : '');
+  const key = JSON.stringify(P);
   if (key !== GA.key) {
-    GA.key = key; const f = lutStage(UEG.compile(P), LT), x = [0, 0, 0], o = [0, 0, 0];
+    GA.key = key; const f = UEG.compile(P), x = [0, 0, 0], o = [0, 0, 0];
     for (let i = 0; i < GA.X.length; i += 3) { x[0] = GA.X[i]; x[1] = GA.X[i + 1]; x[2] = GA.X[i + 2]; f(x, o); GA.Y[i] = o[0]; GA.Y[i + 1] = o[1]; GA.Y[i + 2] = o[2]; }
     if (!GA.ch) { GA.ch = UEG.chainNew(3); GA.ch.L = GA.ch.L.slice(1); GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.01); } // 行列 (恒等) → カーブ (恒等) から
     GA.ch.adam = null; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 100, 0.01); GA.left = 5;
@@ -237,7 +204,7 @@ function gradeApprox() {
   gaShow(); return GA.ch;
 }
 function gaRefine() { if (!GA.key || GA.left <= 0) return; GA.left--; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.004); update(); GA.timer = setTimeout(gaRefine, 150); }
-function gaShow() { const e = $('#grApprox'); if (e) e.title = e.textContent = GA.key ? `Video preview is an approximation of the ${state.lut ? 'LUT + ' : ''}UE math (avg error ${GA.err.toFixed(1)} / 255). LUT export${state.lut ? ' and thumbnails are' : ' and UE values are'} exact.` : ''; }
+function gaShow() { const e = $('#grApprox'); if (e) e.title = e.textContent = GA.key ? `Video preview is an approximation of the UE math (avg error ${GA.err.toFixed(1)} / 255). LUT export and UE values are exact.` : ''; }
 UEG.ready.then(() => { ueReady = true; update(); }, e => { console.error(e); toast('Could not load the UE tone map table: the grade is not applied'); });
 
 /* ---------- filter graph ---------- */
@@ -290,7 +257,7 @@ function render() {
   if (amtSync()) { for (const k in ctrls) ctrls[k].set(ctrls[k].get()); for (const k in wheelDraw) wheelDraw[k](); drawCurve(); } // 強さで値が動いたら、ホイール・スライダー・カーブを合わせる
   const off = applyFilter();
   document.body.classList.toggle('rawview', rawView); // 読み取りの間: 動画の上に重なる拡大表示・帯の拡大・知らせを隠す (タブ共有の切り出しは重なったものごと写す。style.css)
-  lutInUI(); pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
+  pinHints(); splitDraw(!off); sampDraw(); tabTint(); resetUI(); amtUI(); flowDraw(); lockUI();
   saveHash(); saveSession();
 }
 // フィルタを作り直して掛ける。共有が無い・Bypass・読み取りの間 (rawView) は外す。外したら true。
@@ -795,7 +762,6 @@ function parseState(o) { // 保存・共有リンク・Keep の値を確かめ�
     else if (k === 'neutral') { const v = ntParse(o.neutral); if (v) d.neutral = v; }
     else if (k === 'gnt') { const q = o.gnt, v = q && typeof q.vid === 'string' && /^[\w-]{11}$/.test(q.vid) ? ntParse(q) : null; if (v) d.gnt = { ...v, vid: q.vid }; }
     else if (k === 'dgFirst') d.dgFirst = o.dgFirst !== false;
-    else if (k === 'lut') d.lut = lutParse(o.lut);
     else if (num(o[k])) d[k] = o[k];
   }
   d.amt = clamp(num(d.amt) ? d.amt : 1, 0, 1); d.dgAmt = clamp(num(d.dgAmt) ? d.dgAmt : 1, 0, 1); // 以前の 0..2 の値は 1 に丸める
@@ -1425,7 +1391,7 @@ function toastUndo(msg, undo) {
 }
 /* グレードの設定 = ホイール (UE の値。ホワイトバランスと Shadows max / Highlights min・max を含む)・カーブ・レンズ。
  * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
-const GRADE_KEYS = ['ue', 'curves', 'amt', 'amtBase', 'lut']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
+const GRADE_KEYS = ['ue', 'curves', 'amt', 'amtBase']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
 const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
 // 保存物 (Keep・Save した JSON。古い形式は state 丸ごと) からグレードの設定だけを取り出す。無い項目は既定。① の解析結果などは読まない
 const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => s && typeof s === 'object' && q in s).map(q => [q, s[q]])) });
@@ -1477,7 +1443,7 @@ function shareURL() { // 動画 ID + 開始位置 + グレード設定を 1 本�
   if ($('#shareBig').checked) p.set('big', '1');
   return location.origin + location.pathname + (p.toString() ? '#' + p : '');
 }
-const refreshShare = () => { const u = shareURL(); $('#shareUrl').value = u; const w = $('#shareLut'); w.hidden = !state.lut; if (state.lut) w.textContent = `The grade has the imported LUT "${state.lut.name}", so this link is long (${Math.round(u.length / 1024)} KB). It works in Chrome / Edge, but some chats cut long links: Export the Keep instead if it does not open.`; };
+const refreshShare = () => { $('#shareUrl').value = shareURL(); };
 $('#share').addEventListener('click', () => {
   if (!video) toast('No video loaded: the link will contain the grade only');
   else if (video.local) toast(video.img ? 'Images are not shared: the link contains the grade only' : 'Local video files are not shared: the link contains the grade only');
@@ -1496,7 +1462,7 @@ $('#shareCopy').addEventListener('click', () => {
 /* ---------- LUT export (Unreal Engine: 256x16, 16-bit PNG) ---------- */
 // SVG フィルタと同じ色処理を CPU で評価する。空間系 (ブルーム/シャープ/グレイン/色収差/ビネット) は LUT では表現できないので含めない
 function gradeColorFn() { // UE のホイール (正確な計算) → カーブ
-  const g = lutStage(ueReady ? UEG.compile(ueEff()) : (x, o) => { o[0] = x[0]; o[1] = x[1]; o[2] = x[2]; return o; });
+  const g = ueReady ? UEG.compile(ueEff()) : (x, o) => { o[0] = x[0]; o[1] = x[1]; o[2] = x[2]; return o; };
   if (curvesId()) return c => g(c, [0, 0, 0]);
   const t = curveLUTs().map(s => s.split(' ').map(Number)), lk = (a, x) => { const f = clamp01(x) * (a.length - 1), i = Math.min(Math.floor(f), a.length - 2); return a[i] + (a[i + 1] - a[i]) * (f - i); };
   return c => { const o = g(c, [0, 0, 0]); return [lk(t[0], o[0]), lk(t[1], o[1]), lk(t[2], o[2])]; };
@@ -1546,39 +1512,12 @@ function ueFill() {
     list: p('One property per line, for reading or typing in by hand.'),
   };
   $('#ueNote').innerHTML = (N[f] || p('In the Details panel of a Post Process Volume: open this group (its rows must be on screen), then right-click the group name → Paste All Properties in Group (or Shift + left click on it). UE does not set the override checkboxes: tick them yourself.'))
-    + (curvesId() && f !== 'pyreset' ? '' : f === 'pyreset' ? '' : p('Curves are not part of these values: export the LUT instead if you use them.'))
-    + (state.lut && f !== 'pyreset' ? '<p class="warn">' + esc(`The imported LUT "${state.lut.name}" is not part of these values: export the LUT (UE .png) instead, or press Fit to wheels first.`) + '</p>' : '');
+    + (curvesId() && f !== 'pyreset' ? '' : f === 'pyreset' ? '' : p('Curves are not part of these values: export the LUT instead if you use them.'));
 }
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
-/* 取り込んだ LUT の行 (LUT の図の横): 名前・Fit to wheels (LUT を UE のホイールの値に当てはめて LUT を外す。近似)・× (LUT を外す) */
-function lutInUI() {
-  const q = state.lut, e = $('#grLutIn'); e.hidden = !q; { const sm = $('.lutinfo small'); if (sm) sm.textContent = q ? 'LUT + wheels + curves (no de-grade)' : 'wheels + curves only (no de-grade)'; } if (!q) return;
-  $('#grLutName').textContent = q.name; e.title = `Imported LUT "${q.name}" (${q.n}\u00B3), applied before the wheels and curves. It is in the UE .png / .cube export, not in UE values.`;
-}
 // sRGB (0..1) → CIE Lab → ΔE (1976)
 const labOf = c => { const l = c.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), X = (0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047, Y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2], Z = (0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883, f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; return [116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))]; };
 const dE = (a, b) => { const p = labOf(a), q = labOf(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
-const LFIT = { busy: false };
-async function lutFit() { // 今のグレードのカーブより前 (LUT → ホイール) を、ホイールだけで当てはめる。カーブはそのまま。返り値 { P, mae, dEm, dEx }
-  await UEG.ready;
-  const T = withGrade({ curves: DEF().curves }, gradeColorFn), xs = [], ys = [], G = 8;
-  for (let b = 0; b < G; b++) for (let g = 0; g < G; g++) for (let r = 0; r < G; r++) xs.push([r / (G - 1), g / (G - 1), b / (G - 1)]);
-  { let s = 11; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 400; i++) { const g = rnd(), k = 0.35 * rnd(); xs.push([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
-  for (let i = 0; i <= 16; i++) xs.push([i / 16, i / 16, i / 16]);
-  for (const x of xs) ys.push(T(x).slice());
-  const r = await UEG.fit(xs, ys), U = UEG.compile(r.P), o = [0, 0, 0]; let sum = 0, mx = 0, n = 0;
-  for (let b = 0; b < 12; b++) for (let g = 0; g < 12; g++) for (let rr = 0; rr < 12; rr++) { const x = [(rr + 0.5) / 12, (g + 0.5) / 12, (b + 0.5) / 12], e = dE(U(x, o), T(x)); sum += e; mx = Math.max(mx, e); n++; }
-  return { P: r.P, mae: r.mae, dEm: sum / n, dEx: mx };
-}
-$('#grLutFit').addEventListener('click', async () => {
-  if (!state.lut || LFIT.busy) return; LFIT.busy = true; const nm = state.lut.name; toast(`Fitting "${nm}" to the wheels…`);
-  try {
-    const r = await lutFit(), g = { ...gradeOf(DEF()), ue: r.P, curves: JSON.parse(JSON.stringify(curvesEff())) }; // 強さは当てはめた値に含めた (1.00 に戻す)
-    const msg = `"${nm}" fitted to the wheels (approximate): ΔE avg ${r.dEm.toFixed(1)}, max ${r.dEx.toFixed(1)} · ${r.mae.toFixed(1)} / 255. The LUT is removed.`;
-    setGrade(g); activeKeep = null; renderKeeps(); gradeUndoable(msg)();
-  } catch (e) { console.error(e); toast('Could not fit the LUT to the wheels'); } finally { LFIT.busy = false; }
-});
-$('#grLutDrop').addEventListener('click', () => { if (!state.lut) return; const nm = state.lut.name; setGrade({ ...gradeOf(state), lut: null }); activeKeep = null; renderKeeps(); gradeUndoable(`LUT "${nm}" removed (the wheels and curves stay).`)(); });
 $('#ueFmt').addEventListener('change', ueFill);
 $('#ueClose').addEventListener('click', () => $('#ueDlg').close());
 $('#ueDo').addEventListener('click', () => navigator.clipboard.writeText($('#ueText').value).then(() => toast('UE values copied'), () => { $('#ueText').select(); toast('Copy failed. Please copy the selected text manually'); }));
@@ -1694,7 +1633,7 @@ $('#scopeBtn').addEventListener('click', () => capStream ? stopScopes() : startS
 const SCL = { key: '', L: null, N: 17 };
 function scopeGrade(d) {
   const np = bypass ? null : shownNeutral(), gr = !bypass && curTab() === 'grade' && !PIN.it;
-  const key = JSON.stringify([np, gr && [state.ue, state.curves, state.amt, lutId()], ueReady]);
+  const key = JSON.stringify([np, gr && [state.ue, state.curves, state.amt], ueReady]);
   if (key !== SCL.key) { SCL.key = key; const g = gr ? gradeColorFn() : null; SCL.L = np || g ? CL.lutFromFn(c => { const x = np ? CL.cmcApply(np, c) : c; return g ? g(x) : x; }, SCL.N) : null; }
   if (!SCL.L) return; const o = [0, 0, 0];
   for (let i = 0; i < d.length; i += 4) { CL.lutSample(SCL.L, SCL.N, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255], o); d[i] = o[0] * 255; d[i + 1] = o[1] * 255; d[i + 2] = o[2] * 255; }
@@ -1893,8 +1832,8 @@ function renderKeeps() {
     }
     d.title = `${k.name}${k.sent ? '\nKept automatically when the look was sent from ① Capture' : ''}${sameId(k.id, KEEPNEW) ? ' (the latest)' : ''}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
     if (sameId(k.id, KEEPNEW)) { d.classList.add('new'); const nb = document.createElement('em'); nb.className = 'newTag'; nb.textContent = 'NEW'; d.append(nb); }
+    const fi = fitClean(k.fit); if (fi) { const b = document.createElement('em'); b.className = 'fitTag ' + fi.q; b.textContent = 'LUT'; d.append(b); d.title = fitText(fi) + '\n' + d.title; }
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
-    const kl = k.grade && k.grade.lut; if (kl) { const b = document.createElement('em'); b.className = 'lutTag'; b.textContent = 'LUT'; d.append(b); d.title += `\nLUT: ${kl.name} (${kl.n}\u00B3)`; }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
     for (const [act, txt, tip] of [['export', '\u21E9', 'Export this Keep to a file'], ['rename', '\u270E', 'Rename (or double-click the name)'], ['del', '\u00D7', 'Delete']]) {
@@ -2098,12 +2037,13 @@ addEventListener('keydown', e => {
 });
 idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => { console.warn('IndexedDB keeps read failed', e); renderKeeps(); });
 /* ---------- Keep のファイル: 書き出し (全部 / 選んだもの / 1 件) と読み込み (全部 / 選んだもの) ----------
- * 形式: { format: "yt-grade-studio-keeps", version: 1, exported, keeps: [{ name, created, grade: { ue, curves, amt, amtBase }, thumb: "data:image/jpeg;base64,…" }] }
- * グレードはパラメータ (LUT ではない)。逆グレード・動画は入れない (Keep はグレードの設定だけ)。
+ * 形式: { format: "yt-grade-studio-keeps", version: 1, exported, keeps: [{ name, created, grade: { ue, curves, amt, amtBase }, thumb: "data:image/jpeg;base64,…", fit? }] }
+ * fit: LUT から当てはめた Keep だけ。{ q: good | fair | poor, mean, max (ΔE), used, stage, why, from } (fitClean)。
+ * グレードはパラメータ (LUT ではない。LUT のファイルを落とすと、ホイールの値に当てはめて入れる)。逆グレード・動画は入れない (Keep はグレードの設定だけ)。
  * 同じ内容 = グレードのパラメータが同じ (値を確かめ、既定で埋め、小数 4 桁に丸めて比べる。名前・サムネイル・日時は内容に入れない)。
  * 同じ内容は取り込まない (既にある Keep・組み込みのルック・同じファイルの前の項目)。内容が違って名前が同じなら、上書きせず名前に (2) を付けて足す */
 const KF = { format: 'yt-grade-studio-keeps', version: 1, maxBytes: 30e6, maxThumb: 400e3 };
-const gradeKey = g => JSON.stringify(gradeClean(g), function (k, v) { return k === 'name' && this && 'd' in this ? undefined : typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v; }); // LUT の名前は内容に入れない (同じ表 = 同じ Keep)
+const gradeKey = g => JSON.stringify(gradeClean(g), (k, v) => typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
 const blobToURL = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(b); });
 const fileSafe = n => String(n).replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').slice(0, 40) || 'keep';
 const cleanName = n => typeof n === 'string' ? n.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 60) : '';
@@ -2112,7 +2052,7 @@ async function exportKeeps(list, fname) {
   if (!list.length) return;
   try {
     const out = { format: KF.format, version: KF.version, app: 'YT Grade Studio', exported: new Date().toISOString(), keeps: [] };
-    for (const k of list) out.keeps.push({ name: k.name, created: new Date(k.created || Date.now()).toISOString(), grade: gradeClean(keepGrade(k)), thumb: k.thumb ? await blobToURL(k.thumb) : null });
+    for (const k of list) out.keeps.push({ name: k.name, created: new Date(k.created || Date.now()).toISOString(), grade: gradeClean(keepGrade(k)), thumb: k.thumb ? await blobToURL(k.thumb) : null, ...(k.fit ? { fit: k.fit } : {}) });
     const txt = JSON.stringify(out, null, 1); saveBlob(txt, fname, 'application/json');
     toast(`Exported ${list.length} Keep${list.length > 1 ? 's' : ''} (${Math.max(1, Math.round(txt.length / 1024))} KB)`);
   } catch (e) { console.error(e); toast('Export failed'); }
@@ -2159,7 +2099,7 @@ async function smallThumb(b) { // 80x45 の JPEG (data URL)
 }
 async function keepsText(list, th) {
   const out = { format: KF.format, version: KF.version, keeps: [] };
-  for (const k of list) { const q = { name: k.name, created: new Date(k.created || Date.now()).toISOString(), grade: gradeClean(keepGrade(k)) }; if (th && k.thumb) try { q.thumb = await smallThumb(k.thumb); } catch (e) {} out.keeps.push(q); }
+  for (const k of list) { const q = { name: k.name, created: new Date(k.created || Date.now()).toISOString(), grade: gradeClean(keepGrade(k)) }; if (k.fit) q.fit = k.fit; if (th && k.thumb) try { q.thumb = await smallThumb(k.thumb); } catch (e) {} out.keeps.push(q); }
   return KT.pre + b64u(await zpipe(JSON.stringify(out), new CompressionStream('deflate')));
 }
 async function copyKeeps(list, th) {
@@ -2238,32 +2178,62 @@ function lutLooksBGR(L, N) {
     const o = CL.lutSample(L, N, p, [0, 0, 0]), q = sw ? [o[2], o[1], o[0]] : o, [h1] = hue(p), [h2, c2] = hue(q); let d = Math.abs(h1 - h2); if (d > Math.PI) d = 2 * Math.PI - d; s += d * Math.min(1, c2 / 30); } return s / 9 * 180 / Math.PI; };
   const a = score(false); return a > 25 && score(true) < a / 3;
 }
-async function lutThumbBase() { // 160x90 の素の絵: ローカルの動画・画像の今のコマ (無ければ null = 見本の写真)
-  if (!(isLocal() && lv.readyState >= 2)) return null;
+async function lutThumbBase() { // 160x90 の素の絵 (ImageData): ローカルの動画・画像の今のコマ、無ければ見本の写真
   const c = document.createElement('canvas'); c.width = 160; c.height = 90; const x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(lv, 0, 0, 160, 90); return x.getImageData(0, 0, 160, 90);
+  try {
+    if (isLocal() && lv.readyState >= 2) x.drawImage(lv, 0, 0, 160, 90);
+    else { if (!SAMPLE) SAMPLE = await loadImg('refs/thumbs/harbor_fish_stall.jpg' + VER); x.drawImage(SAMPLE, 0, 0, 160, 90); }
+    return x.getImageData(0, 0, 160, 90);
+  } catch (e) { return colorChart(x, 160, 90); }
 }
-async function lutThumb(g, base) {
-  if (!base) return sampleThumb(g);
-  const c = document.createElement('canvas'); c.width = base.width; c.height = base.height; const x = c.getContext('2d'), im = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height), d = im.data;
-  const f = withGrade(g, fullColorFn); for (let i = 0; i < d.length; i += 4) { const cc = f([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]); d[i] = cc[0] * 255; d[i + 1] = cc[1] * 255; d[i + 2] = cc[2] * 255; }
-  x.putImageData(im, 0, 0); return new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+// base に色の変換 f (rgb → rgb) を掛けた絵。split: 左半分は split (元の LUT)、右半分は f (当てはめ)。真ん中に細い線
+function lutPaint(base, f, split) {
+  const c = document.createElement('canvas'); c.width = base.width; c.height = base.height; const x = c.getContext('2d'), im = new ImageData(new Uint8ClampedArray(base.data), base.width, base.height), d = im.data, W = base.width;
+  for (let i = 0; i < d.length; i += 4) { const g = split && (i / 4) % W < W / 2 ? split : f, cc = g([d[i] / 255, d[i + 1] / 255, d[i + 2] / 255]); d[i] = cc[0] * 255; d[i + 1] = cc[1] * 255; d[i + 2] = cc[2] * 255; }
+  x.putImageData(im, 0, 0);
+  if (split) { x.fillStyle = '#fff'; x.fillRect(W / 2 - 0.5, 0, 1, base.height); x.font = 'bold 9px sans-serif'; x.textBaseline = 'top'; for (const [t, X] of [['LUT', 3], ['fit', W / 2 + 3]]) { x.fillStyle = '#0009'; x.fillRect(X - 2, 2, x.measureText(t).width + 4, 11); x.fillStyle = '#fff'; x.fillText(t, X, 3); } }
+  return new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
 }
+/* LUT から当てはめた Keep の情報 (Keep に保存し、書き出しにも入れる): { q: good | fair | poor, mean, max (ΔE), used (動かした値の数), stage (A: Global / B: + S/M/H), why, from (LUT の名前) } */
+const FIT_Q = { good: 'Close', fair: 'Approximate', poor: 'Rough' };
+function fitClean(f) {
+  if (!f || typeof f !== 'object' || !FIT_Q[f.q]) return null; const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(Math.max(v, 0), 999) * 10) / 10 : 0;
+  return { q: f.q, mean: num(f.mean), max: num(f.max), used: Math.min(Math.max(Math.round(+f.used) || 0, 0), 99), stage: f.stage === 'B' ? 'B' : 'A', why: typeof f.why === 'string' ? f.why.slice(0, 160) : '', from: cleanName(f.from) };
+}
+const fitText = f => `${FIT_Q[f.q]} match to the LUT${f.from ? ` "${f.from}"` : ''}: color difference ΔE avg ${f.mean.toFixed(1)}, max ${f.max.toFixed(0)} · ${f.used} wheel value${f.used === 1 ? '' : 's'} changed (${f.stage === 'A' ? 'Global only' : 'Global + Shadows / Midtones / Highlights'})${f.why ? ' · ' + f.why : ''}`;
+// 合わない理由 (LutFit.traits): 色相ごとに違う動きはホイールでは出せない
+function fitWhy(fit) {
+  if (fit.grade === 'good') return '';
+  const t = fit.traits, w = [];
+  if (t.hueSd > LUT_WHY.hue) w.push('it turns some hues one way and others another way');
+  if (t.satSd > LUT_WHY.sat) w.push('it changes the saturation of some colors much more than others');
+  return w.length ? 'the wheels cannot do this: ' + w.join('; ') : 'the strongest colors move differently from the rest';
+}
+const LUT_WHY = { hue: 10, sat: 0.15 };
 async function importLutFiles(fs) {
   if (fs.length > LUT_FILES.maxFiles) return toast(`Too many files at once (${fs.length}): drop up to ${LUT_FILES.maxFiles} LUTs`);
-  await UEG.ready.catch(() => {});
-  const out = [], bad = [], base = await lutThumbBase();
-  if (fs.length > 3) toast(`Reading ${fs.length} LUT files…`);
-  for (const f of fs) {
-    try {
-      const r = await lutRead(f), g = gradeClean({ ...gradeOf(DEF()), lut: lutPack(r.L, r.N, f.name.replace(/\.[^.]+$/, '')) });
-      out.push({ name: g.lut.name, created: new Date().toISOString(), grade: g, thumb: await blobToURL(await lutThumb(g, base)), kind: r.kind + (r.N > LUT_KEEP_MAX ? ` (kept as ${LUT_KEEP_MAX}\u00B3)` : '') });
-    } catch (e) { console.warn(f.name, e); bad.push(`${f.name}: ${e.message}`); }
-  }
+  if (LFIT.busy) return toast('Still fitting the LUTs dropped before: wait for them to finish');
+  try { await UEG.ready; } catch (e) { return toast('The UE color math could not be loaded, so LUTs cannot be turned into wheel values'); }
+  LFIT.busy = true; const out = [], bad = [], t0 = performance.now();
+  try {
+    const base = await lutThumbBase();
+    for (const [i, f] of fs.entries()) {
+      try {
+        toast(fs.length > 1 ? `Fitting LUT ${i + 1} / ${fs.length} to the wheels: ${f.name}…` : `Fitting "${f.name}" to the wheels…`);
+        const r = await lutRead(f), T = c => CL.lutSample(r.L, r.N, c, [0, 0, 0]), fit = await LutFit.fitLut(T), name = cleanName(f.name.replace(/\.[^.]+$/, '')) || 'LUT';
+        const g = gradeClean({ ...gradeOf(DEF()), ue: fit.P }), fi = fitClean({ q: fit.grade, mean: fit.dE.mean, max: fit.dE.max, used: fit.used, stage: fit.stage, why: fitWhy(fit), from: name });
+        const fg = withGrade(g, fullColorFn);
+        out.push({ name, created: new Date().toISOString(), grade: g, fit: fi, thumb: await blobToURL(await lutPaint(base, fg)), preview: await blobToURL(await lutPaint(base, fg, T)), kind: r.kind + ' · ' + fitText({ ...fi, from: '' }) });
+      } catch (e) { console.warn(f.name, e); bad.push(`${f.name}: ${e.message}`); }
+    }
+  } finally { LFIT.busy = false; }
+  if (out.length) console.info(`LUT fit: ${out.length} in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
   if (bad.length) toast(bad.length === 1 ? bad[0] : `${bad.length} files could not be read — ${bad[0]}${bad.length > 1 ? ` (and ${bad.length - 1} more: see the console)` : ''}`);
   if (bad.length > 1) console.warn('LUT files not read:\n' + bad.join('\n'));
-  if (out.length) importKeepsObj({ format: KF.format, version: KF.version, keeps: out }, fs.length === 1 ? `"${fs[0].name}"` : `${out.length} LUT file${out.length > 1 ? 's' : ''}`);
+  if (out.length) importKeepsObj({ format: KF.format, version: KF.version, keeps: out }, fs.length === 1 ? `"${fs[0].name}"` : `${out.length} LUT file${out.length > 1 ? 's' : ''}`,
+    'Each LUT was turned into wheel values (the closest the UE wheels can get). Left half of a picture: the LUT; right half: the Keep. ΔE: color difference (under 3 is hard to see).');
 }
+const LFIT = { busy: false };
 { // Keep の欄に .json を落としても読み込む (動画の受け口より先に受ける)
   const w = $('#keepWrap'), isF = e => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
   w.addEventListener('dragover', e => { if (!isF(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'copy'; w.classList.add('drop'); });
@@ -2276,7 +2246,7 @@ async function importKeepsFile(f) {
   importKeepsObj(o, `"${f.name}"`);
 }
 // 読み込みの中身 (ファイルとクリップボードの文字列で共通)。from = 一覧の見出しに出す出どころ
-function importKeepsObj(o, from) {
+function importKeepsObj(o, from, hint2) {
   const bad = m => toast(m);
   if (!o || typeof o !== 'object' || Array.isArray(o)) return bad('That JSON is not a Keeps file');
   let items;
@@ -2286,7 +2256,7 @@ function importKeepsObj(o, from) {
     if (!Array.isArray(o.keeps)) return bad('That Keeps file has no list of Keeps');
     if (o.keeps.length > KEEP_MAX) return bad(`That file has too many Keeps (${o.keeps.length}; the limit is ${KEEP_MAX})`);
     items = o.keeps.filter(q => q && typeof q === 'object' && !Array.isArray(q) && q.grade && typeof q.grade === 'object')
-      .map((q, i) => ({ name: cleanName(q.name) || `Imported ${i + 1}`, created: Number.isFinite(Date.parse(q.created)) ? Date.parse(q.created) : Number.isFinite(q.created) ? q.created : Date.now(), grade: gradeClean(q.grade), thumb: okThumb(q.thumb), kind: typeof q.kind === 'string' ? q.kind.slice(0, 120) : '' }));
+      .map((q, i) => ({ name: cleanName(q.name) || `Imported ${i + 1}`, created: Number.isFinite(Date.parse(q.created)) ? Date.parse(q.created) : Number.isFinite(q.created) ? q.created : Date.now(), grade: gradeClean(q.grade), thumb: okThumb(q.thumb), preview: okThumb(q.preview), fit: fitClean(q.fit), kind: typeof q.kind === 'string' ? q.kind.slice(0, 400) : '' }));
   } else if (typeof o.format === 'string') return bad(`That JSON is from another tool (format "${String(o.format).slice(0, 40)}")`);
   else return bad('That JSON is not a Keeps file'); // 以前の Save の JSON も受けない (開発中は古い形式との互換を持たない)
   if (!items.length) return bad('No Keeps in that file');
@@ -2294,13 +2264,13 @@ function importKeepsObj(o, from) {
   const names = new Set(keeps.map(k => k.name));
   const rows = items.map(it => {
     const key = gradeKey(it.grade), same = have.get(key);
-    if (same) return { it, name: it.name, img: it.thumb, note: same + ' — skipped', dis: true };
+    if (same) return { it, name: it.name, img: it.preview || it.thumb, note: same + ' — skipped', dis: true };
     have.set(key, `same as "${it.name}" above`);
     let nm = it.name; for (let i = 2; names.has(nm); i++) nm = `${it.name} (${i})`; names.add(nm);
-    return { it: { ...it, name: nm }, name: nm, img: it.thumb, note: (nm !== it.name ? `new — "${it.name}" exists with another grade, added as "${nm}"` : 'new') + (it.kind ? ' · ' + it.kind : ''), on: true, edit: true };
+    return { it: { ...it, name: nm }, name: nm, img: it.preview || it.thumb, note: (nm !== it.name ? `new — "${it.name}" exists with another grade, added as "${nm}"` : 'new') + (it.kind ? ' · ' + it.kind : ''), on: true, edit: true };
   });
   const skip = rows.filter(r => r.dis).length;
-  kioOpen(`Import Keeps from ${from}`, `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name. You can rename the new ones here.`,
+  kioOpen(`Import Keeps from ${from}`, `${rows.length - skip} new, ${skip} already here (skipped). Same grade = same Keep, whatever the name. You can rename the new ones here.${hint2 ? ' ' + hint2 : ''}`,
     rows, n => `Import ${n}`, sel => importKeeps(sel.map(r => r.it), skip + rows.filter(r => !r.dis).length - sel.length, skip));
 }
 async function importKeeps(list, notChosen, dup) {
@@ -2312,7 +2282,7 @@ async function importKeeps(list, notChosen, dup) {
       let thumb = null;
       if (it.thumb) try { thumb = await (await fetch(it.thumb)).blob(); await createImageBitmap(thumb); } catch (e) { thumb = null; } // 画像として読めないものは捨てて作り直す
       if (!thumb) thumb = await sampleThumb(it.grade);
-      const rec = { name: it.name, created: it.created, grade: it.grade, thumb }; rec.id = await idb.keeps.put(rec); added.push(rec);
+      const rec = { name: it.name, created: it.created, grade: it.grade, thumb }; if (it.fit) rec.fit = it.fit; rec.id = await idb.keeps.put(rec); added.push(rec);
     }
   } catch (e) { console.error(e); toast('Import failed'); }
   keeps = [...added, ...keeps].sort((p, q) => q.id - p.id); renderKeeps(); keepBar.scrollLeft = 0;
@@ -2939,7 +2909,7 @@ async function refsAddFiles(files) { // 自分の画像を足す (選んだ・�
   }
   if (n) toast(n + ' image' + (n > 1 ? 's' : '') + ' added to the references (stored in this browser)');
 }
-const gradeNeutral = () => !ueReady || (UEG.isIdentity(ueEff()) && curvesId() && !state.lut);
+const gradeNeutral = () => !ueReady || (UEG.isIdentity(ueEff()) && curvesId());
 // 参照写真に掛ける LUT。De-grade タブ: 取り出したルック (素 → 元の見た目)。Grade タブ: 今のグレード (ホイール + カーブ)。どちらも素の写真に掛けて見る
 function refsLut() {
   if (REFS.raw) return null;
@@ -2962,7 +2932,7 @@ function linkTab(p) { const t = p.get('tab'); return t === 'grade' || t === 'dg'
 const GS = { key: '' };
 function gradeSide() {
   if (curTab() !== 'grade') return;
-  const key = JSON.stringify([state.ue, state.curves, state.amt, lutId(), ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
+  const key = JSON.stringify([state.ue, state.curves, state.amt, ueReady, REFS.raw]); if (key === GS.key) return; GS.key = key;
   lutDraw($('#lutGrade'), gradeNeutral() ? null : gradeColorFn()); refsDraw();
 }
 /* タブのボタンの右端の色の丸: そのタブが持つグレーディングの色。① = 取り出したルック (#lutLook と同じ)、② = 今のグレード (#lutGrade と同じ)。
@@ -2971,7 +2941,7 @@ function gradeSide() {
  * 今いるタブは今までどおりオレンジの塗りで示す。sent = Send したときのグレード (比べて title に「Send から変えたか」を出す。保存はしない) */
 // grad: 同じ作りのグラデーション (CSS)。orig = 無彩色、look = ① のルック、dg = 今の映像に掛けている逆グレードの変換 (#lutInv と同じ向き)、grade = 今のグレード。
 // 流れの図 (SOURCE) と Split のラベルの丸もこれを使う
-const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt, lutId()]), ttKey = () => { const nt = state.neutral; return JSON.stringify([state.dgAmt, nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
+const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt]), ttKey = () => { const nt = state.neutral; return JSON.stringify([state.dgAmt, nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
 function swGrad(fn) { // グレーの暗 → 明をその変換に通した色かぶり (LUT の図と同じ lutCast、2.5 倍) を、明るめのグレーに足した横のグラデーション
   const f = fn || (c => c), stops = [];
   for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }

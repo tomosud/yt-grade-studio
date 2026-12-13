@@ -207,7 +207,7 @@
   /* ---------- 当てはめ: 目標の変換 (表示 sRGB → 表示 sRGB) に近いホイールの値を探す ----------
    * Levenberg–Marquardt (数値微分)。まず Global の RGB 別 15 値、次に Shadows / Midtones / Highlights の 45 値を足す。
    * 人が触りやすい値にするため、既定値からの離れに小さな罰を付け (S/M/H は強め)、スライダーの範囲に収める。
-   * xs: 素の色 [[r,g,b],…]、ys: 目標の色。返り値 { P, mae (0-255), mae0 (何もしないとき) } */
+   * xs: 素の色 [[r,g,b],…]、ys: 目標の色。opt.w: 色ごとの重み (省くと 1)。返り値 { P, mae (0-255), mae0 (何もしないとき) } */
   async function fit(xs, ys, opt = {}) {
     await ready;
     const N = xs.length, A = new Float64Array(N * 3), B0 = new Float64Array(N * 3), T = new Float64Array(N * 3), s = [0, 0, 0], a = [0, 0, 0], o = [0, 0, 0];
@@ -217,9 +217,10 @@
     const build = rs => { keys.length = lo.length = hi.length = id.length = lam.length = 0; for (const r of rs) for (const k of ROWS) for (let c = 0; c < 3; c++) { keys.push([r, k, c]); lo.push(LO[k]); hi.push(HI[k]); id.push(k === 'off' ? 0 : 1); lam.push(r === 'g' ? 2e-6 : 3e-5); } };
     const P = DEF(), get = () => keys.map(([r, k, c]) => P[r][k][c]), set = v => keys.forEach(([r, k, c], j) => { P[r][k][c] = v[j]; });
     const res = new Float64Array(N * 3), c3 = [0, 0, 0], g3 = [0, 0, 0];
-    const forward = out => { const C = compileCC(P); let e = 0; for (let i = 0; i < N; i++) { c3[0] = A[i * 3]; c3[1] = A[i * 3 + 1]; c3[2] = A[i * 3 + 2]; ccAll(c3, C, a); post(a, g3); for (let c = 0; c < 3; c++) { const r = g3[c] - B0[i * 3 + c] - T[i * 3 + c]; out[i * 3 + c] = r; e += r * r; } } return e / (N * 3); };
+    const W = new Float64Array(N).fill(1); if (opt.w) { let m = 0; for (let i = 0; i < N; i++) m += opt.w[i]; for (let i = 0; i < N; i++) W[i] = Math.sqrt(opt.w[i] * N / m); } // 二乗の重み (平均 1)
+    const forward = out => { const C = compileCC(P); let e = 0; for (let i = 0; i < N; i++) { c3[0] = A[i * 3]; c3[1] = A[i * 3 + 1]; c3[2] = A[i * 3 + 2]; ccAll(c3, C, a); post(a, g3); for (let c = 0; c < 3; c++) { const r = (g3[c] - B0[i * 3 + c] - T[i * 3 + c]) * W[i]; out[i * 3 + c] = r; e += r * r; } } return e / (N * 3); };
     const pen = v => v.reduce((q, x, j) => q + lam[j] * (x - id[j]) ** 2, 0);
-    const mae = () => { forward(res); let q = 0; for (let i = 0; i < res.length; i++) q += Math.abs(res[i]); return q / res.length * 255; };
+    const mae = () => { W.fill(1); forward(res); let q = 0; for (let i = 0; i < res.length; i++) q += Math.abs(res[i]); return q / res.length * 255; };
     let mae0 = 0; for (let i = 0; i < T.length; i++) mae0 += Math.abs(T[i]); mae0 = mae0 / T.length * 255;
     for (const rs of levels) {
       build(rs); const n = keys.length, J = new Float64Array(N * 3 * n), r1 = new Float64Array(N * 3);

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131642">
+<link rel="stylesheet" href="style.css?v=202612131706">
 </head>
 <body class="tab-dg">
 <header>
@@ -53,7 +53,6 @@
       <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input, on the color each gray turns into (cast magnified 2.5x). Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
       <div class="lutinfo"><b>Grade</b><small>wheels + curves only (no de-grade)</small>
         <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Wheels + curves only: the de-grade is not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
-        <span id="grLutIn" hidden><i>LUT</i> <b id="grLutName"></b><button id="grLutFit" title="Turn the imported LUT into UE wheel values (approximate: the error is shown) and remove the LUT, so that UE values can carry the look. Undo puts the LUT back">Fit to wheels</button><button id="grLutDrop" title="Remove the imported LUT (the wheels and curves stay)">&times;</button></span>
         <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button></span></div>
     </div>
     <div class="phead sec"><b>COLOR WHEELS</b><small>UE values · hover: enlarge · double-click: reset</small></div>
@@ -227,7 +226,6 @@
   <h3>Share link</h3>
   <p class="hint">This URL contains the video and the grade. Opening it reproduces the same look.</p>
   <input id="shareUrl" readonly>
-  <p class="hint warn" id="shareLut" hidden></p>
   <label class="chk"><input type="checkbox" id="shareT" checked>Start at the current playback position</label>
   <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
@@ -262,10 +260,11 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131642"></script>
-<script src="uegrade.js?v=202612131642"></script>
-<script src="app.js?v=202612131642"></script>
-<script src="live.js?v=202612131642"></script>
-<script src="hist.js?v=202612131642"></script>
+<script src="colorlab.js?v=202612131706"></script>
+<script src="uegrade.js?v=202612131706"></script>
+<script src="lutfit.js?v=202612131706"></script>
+<script src="app.js?v=202612131706"></script>
+<script src="live.js?v=202612131706"></script>
+<script src="hist.js?v=202612131706"></script>
 </body>
 </html>
