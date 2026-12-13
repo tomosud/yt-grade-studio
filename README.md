@@ -217,7 +217,7 @@ Split のラベルにも同じ色の丸が付く。Adjust タブで逆グレー�
 
 当てはめ (Levenberg–Marquardt、数値微分) は、まず Global の RGB 別 15 値、次に Shadows / Midtones / Highlights の 45 値を足す。既定値からの離れに小さな罰を付け、スライダーの範囲に収める。ホイールで表せるのは全体の色調とトーンで、「緑だけ青緑に寄せる」ような色相をずらすルックは表せない (実映像のルック 40 件での誤差の中央値は 1.6〜1.7 / 255。Python での実測)。
 
-UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。
+UE の式は UE 5.9 のシェーダー (`PostProcessCombineLUTs.usf` の `ColorCorrect` / `ColorCorrectAll`、`TonemapCommon.ush` の `FilmToneMap` / `WhiteBalance`) を写したもので、Python の実装と 1e-14 以内で一致することを確かめた。前提は UE の既定 (Filmic トーンマッパー、作業色空間 sRGB、Expand Gamut 1.0、Blue Correction 0.6)。ACES のトーンマッパーで描くプロジェクトは、下の「UE のトーンマップの方式」で方式を選ぶ。表示済みの映像を扱うため、白に近い色はトーンマッパーの逆が発散しないよう頭打ちにしている。
 
 UE 5.9 の実機との照合 (2026-12-12、実測。色票 144 枚 = グレー 12 段・ColorChecker 24 枚・12 色相 × 彩度 3 段 × 輝度 3 段を Unlit で並べ、Scene Capture の Final Color LDR を 8bit PNG で撮って比べた。差は 0〜255 の最大チャンネル差)
 
@@ -328,6 +328,18 @@ Keep の欄 (② Adjust の下) に LUT のファイルを落とす (いくつ�
 - `thumb` は 160×90 の JPEG (Keep のサムネイルそのまま)。1 件あたり約 7 KB (サムネイルの data URL が約 5 KB、グレードが約 1.5 KB)。
 - 読み込みで受け付けないもの: JSON でない、別の形式 (`format` が違う)、新しい版 (`version` が 2 以上: ページを再読み込みして更新してから)、30 MB を超えるファイル、1000 件を超えるもの。サムネイルは `data:image/jpeg|png|webp;base64,` だけを通し (外部の URL などは捨てて見本の写真から作り直す)、数値は共有リンクと同じ検証で範囲に収める。
 
+### UE のトーンマップの方式 (Filmic / ACES 2.0 / ACES 1.3)
+
+UE は Post Process の Tonemapping Method (Filmic / Standard ACES) で、ホイールのあとの「シーン値 → 表示」の変換が変わる。同じホイールの値でも絵が変わるので、② Adjust の **UE values** ボタンの下の **UE tone mapper** で、貼り先の UE と同じ方式を選ぶ (既定は Filmic)。絵・LUT の取り込み・Send の当てはめ・カーブ → ホイール・書き出す LUT が、選んだ方式で計算される。選択はグレードの一部として保存され、Keep も 1 件ごとに方式を持つ (今と違う方式の Keep には方式の札が付き、当てると選択も切り替わる)。組み込みのルック・Random・Reset は今の方式のまま。
+
+- **公式 (UE 5.9 のソースと設定)**: 方式は Post Process の Tonemapping Method。チェックが無いボリュームは Project Settings の既定 (`r.DefaultFeature.TonemappingMethod`、0 = Filmic / 1 = Standard ACES) に従う。Standard ACES の中身は `r.HDR.Aces.Version` (2 = ACES 2.0、1 = ACES 1.3) で決まる。`r.LUT.TonemappingMethod` が 0 以上ならそれが最優先。Standard ACES のとき Film の 5 値と Tone Curve Amount・Blue Correction は使われない
+- **実測 (UE 5.9、2026-12-13)**: ACES の 2 方式は式を写さず、UE の実機で「ホイール後の値 → 表示」を測った表を使う (`models/ue_tm_aces2_fwd.u16` / `ue_tm_aces1_fwd.u16`。軸ごとに 0 と 2^-11〜2^5 を 1/4 段刻み = 66 点、66^3、各 1.7 MB。選んだ方式の表だけ読み込む)。格子に乗らない色 57,600 点での表の補間の誤差は、ACES 2.0 が平均 0.26/255・95% 点 0.9、ACES 1.3 が平均 0.38/255・95% 点 1.6 (33 点の表では 0.68 / 0.99 だったので 65 点にした)。大きく外れるのは、1 チャンネルだけ表示の上限に張り付く、明るく彩度の高い色 (最大 26 / 44)
+- **実測 (同)**: 色票 144 枚で、ツールが各方式用に当てはめた値 (LUT の取り込み 2 件・Send 1 件・試験値 1 組) を UE に貼った Final Color と、ツールの順計算の差 (ΔE 平均 / 95% 点): Filmic 0.18〜0.45 / 0.3〜1.2、ACES 2.0 0.24〜0.51 / 0.6〜1.3、ACES 1.3 0.45〜0.86 / 1.3〜2.7 (グレードなしは 0.20 / 0.20 / 0.36)。ACES 1.3 は同じシーン値が明るく出る (グレー 0.18 → 表示 0.56。Filmic・ACES 2.0 は 0.46) ので、表示の上限近くの色が多く、そこで差が出る
+- **実測 (同)**: ツールの画面の絵 (表示済みの映像に掛ける経路) と UE の差は、元の絵が表示 0.8 以下の色ではどの方式も ΔE 平均 0.2〜0.5。元の絵が 0.9 を超える色 (白に近く、元のシーン値が分からない) は方式によらず大きく外れる (平均 3〜20)。ACES 1.3 はそういう色が多い (色票 144 枚中 56 枚。Filmic 17 枚、ACES 2.0 15 枚)
+- **Python の 1 行の警告 (実測、14 場面)**: 1 行は方式を書かない (Tonemapping Method・Film・Misc に触らない)。貼るときに UE の今の方式を読み (ボリュームのチェック → 無ければプロジェクトの既定 → ACES の版)、値を作った方式と違えば Output Log に黄色の警告を出す。値は貼る。確かめた場面: Filmic 用を ACES のボリュームに / ACES 用を Filmic のボリュームに / チェックなしでプロジェクトの既定が Filmic・ACES / ACES の版が 1 と 2 / `r.LUT.TonemappingMethod` / Film・Tone Curve Amount・Blue Correction・Expand Gamut が既定と違う / ほかのボリュームやカメラが Method を上書きしている (名前を出す)。方式が合っているときは警告なし。26 項目以外の変化は 26 場面とも 0
+- **前提と制限**: ACES の表は Expand Gamut 1.0・作業色空間 sRGB・SDR (sRGB) の出力で測った。Expand Gamut が違うボリュームは警告だけ (補正はしない)。Filmic で Film の値が既定と違うプロジェクトも警告だけ。HDR 出力は対象外
+- **推測**: UE の版が変わると ACES の表は測り直しが要る可能性がある (5.9 だけで測った)
+
 ### UE への貼り付け (UE 5.9 の実機で確かめた動き)
 
 おすすめは **Python (Output Log)**。既にある Post Process Volume に、値とオーバーライドのチェックをまとめて入れられ、何度貼り直しても結果が同じになる。
@@ -335,7 +347,7 @@ Keep の欄 (② Adjust の下) に LUT のファイルを落とす (いくつ�
 1. 初回だけ: UE の Edit → Plugins で **Python Editor Script Plugin** を有効にして再起動する (UE 5.9 の既定では無効)
 2. 値を入れたい Post Process Volume をアウトライナーかビューポートで選ぶ (複数可)。選ばなければレベルの `PPV_YTGrade` に入り、それも無ければ Unbound の `PPV_YTGrade` が新しくできる
 3. このツールで Python の 1 行をコピーし、UE の Window → Output Log の下の入力欄 (左が **Cmd** のまま) に貼って Enter
-4. Output Log に `YT Grade: wrote 26 color grading values to …` と出る。Ctrl+Z 1 回で貼る前に戻る
+4. Output Log に `YT Grade: wrote 26 color grading values (made for Filmic) to …` と出る (かっこの中は値を作った方式)。UE 側の方式が違うときは、その上に黄色の警告が出る (下の「UE のトーンマップの方式」)。Ctrl+Z 1 回で貼る前に戻る
 
 - 1 行は**ツールが持つ 26 項目だけ**を毎回全部書く: Temperature Type (= White Balance。Temp / Tint の意味を決める) と、ホイール関係の 25 項目 (Temperature・Global / Shadows / Midtones / Highlights・Shadows Max / Highlights Min / Max)。値とチェックを入れる。**それ以外は書かず、チェックも変えない**: Misc (Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・Color Grading Intensity・Color Grading LUT)、Film (Slope・Toe・Shoulder・Black clip・White clip)、Bloom など。26 項目は毎回全部書くので、何度貼り直しても 26 項目は同じ結果になる (2026-12-13 から。以前の版は Misc の 7 項目も既定値に戻していた)
 - 25 項目に全部チェックを入れるので、そのボリュームが効いている所では、優先度 (Priority) の低いほかのボリュームのホイールの値は使われない。何もいじっていないホイールも既定値で上書きする。ツールの画面と同じ絵にするための選択

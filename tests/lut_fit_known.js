@@ -1,7 +1,7 @@
 'use strict';
 /* 正解が分かっている当てはめの試験: このツールの値で作ったルックを LUT (.cube 33^3) にして当てはめ直し、
  * 動いた値が、作ったときの値の数に収まるか (余計に動いた値の数) と、ずれ (ΔE) を見る。値の少なさの物差し。
- *   node tests/lut_fit_known.js [--json out.json]
+ *   node tests/lut_fit_known.js [--json out.json] [--tm aces2]
  * 作った値の数は「いちばん少ない表し方」で数える (lutfit.js の countValues)。自作の LUT だけを使う */
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const ROOT = path.join(__dirname, '..');
@@ -25,7 +25,9 @@ const LOOKS = {
   'warm + desaturate + contrast': P(p => { p.temp = 5600; p.g.sat[3] = 0.8; p.g.con[3] = 1.15; }),
 };
 (async () => {
-  await UEG.ready; const rows = []; let extra = 0, worse = 0;
+  const tm = process.argv.includes('--tm') ? process.argv[process.argv.indexOf('--tm') + 1] : 'filmic'; // UE のトーンマップの方式 (filmic / aces2 / aces1)
+  await UEG.setMethod(tm); if (UEG.method() !== tm) throw new Error('unknown tone mapper: ' + tm); if (tm !== 'filmic') console.log('tone mapper:', UEG.TM[tm].label);
+  const rows = []; let extra = 0, worse = 0;
   for (const [name, P0] of Object.entries(LOOKS)) {
     const U = UEG.compile(P0), fn = c => U(c, [0, 0, 0]);
     const { L, N } = CL.parseCube(CL.lutToCube(CL.lutFromFn(fn, 33), 33, 't')), T = c => CL.lutSample(L, N, c, [0, 0, 0]);

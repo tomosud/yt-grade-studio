@@ -78,6 +78,8 @@ h1 span { color: var(--tx); font-weight: 400; }
 .keep .fitTag { position: absolute; top: 2px; right: 2px; font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .05em; line-height: 13px; padding: 0 4px; border-radius: 3px; pointer-events: none; color: #10140f; } /* LUT から当てはめた Keep: 合い具合の色 */
 .keep .fitTag.good { background: #7fc97f; } .keep .fitTag.fair { background: #e9c46a; } .keep .fitTag.poor { background: #e76f51; color: #fff; }
 .keep:hover .fitTag { display: none; }
+.keep .tmTag { position: absolute; bottom: 16px; right: 2px; font-style: normal; font-size: 9px; font-weight: 700; line-height: 13px; padding: 0 4px; border-radius: 3px; pointer-events: none; color: #fff; background: #4a6fa5; } /* 今の方式と違うトーンマップで作った Keep */
+.tmSel { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; font-size: 10px; color: var(--dim); white-space: nowrap; } .tmSel select { font-size: 11px; padding: 1px 2px; max-width: 100%; } /* UE values の下: UE のトーンマップの方式 */
 .keep.new:hover .newTag { display: none; }
 .keep.glow { animation: keepGlow 1s ease-in-out 3; }
 @keyframes keepGlow { 50% { box-shadow: 0 0 0 2px #7fd0ff inset, 0 0 12px 2px #7fd0ffaa; } }

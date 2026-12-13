@@ -1,8 +1,11 @@
 'use strict';
 /* UE (5.x) の Post Process Color Grading を同じ式で計算する。
  * 出典: Engine/Shaders/Private/PostProcessCombineLUTs.usf (ColorCorrect / ColorCorrectAll / CombineLUTsCommon)、TonemapCommon.ush (FilmToneMap / WhiteBalance)。
- * 作業色空間は既定の sRGB 線形、トーンマッパーは既定の Filmic (Slope 0.88 / Toe 0.55 / Shoulder 0.26 / BlackClip 0 / WhiteClip 0.04)、
- * Expand Gamut 1.0、Blue Correction 0.6、Tone Curve Amount 1.0 を前提にする。
+ * 作業色空間は既定の sRGB 線形、Expand Gamut 1.0 を前提にする。トーンマッパーは 3 つの方式から選ぶ (setMethod。既定は Filmic):
+ *   filmic = 既定の Filmic (Slope 0.88 / Toe 0.55 / Shoulder 0.26 / BlackClip 0 / WhiteClip 0.04、Blue Correction 0.6、Tone Curve Amount 1.0)。式で計算する
+ *   aces2 / aces1 = Tonemapping Method: Standard ACES (r.HDR.Aces.Version 2 = ACES 2.0 / 1 = ACES 1.3)。式は写さず、UE 5.9 の実機で測った表
+ *     (ホイールの後の AP1 の値 → 表示 sRGB。models/ue_tm_<方式>_fwd.u16) を三線形補間で引く。Film の 5 値・Tone Curve Amount・Blue Correction は ACES では効かない
+ * ホイールまで (White Balance → AP1 → Expand Gamut → ホイール) はどの方式も同じ。違うのはホイールの後 (post) と、その逆変換の表だけ。
  *
  * このツールが扱うのは表示用に仕上がった sRGB の映像なので、次のように当てはめる:
  *   表示色 x → (トーンマッパーの逆) → シーン線形 s → ホイール → トーンマッパー → 表示色
@@ -140,7 +143,19 @@
     const amt = (1 - Math.pow(2, -4 * (a * a + b * b + c * c))) * (1 - Math.pow(2, -4 * EXPAND * l * l));
     mulv(ExpandMat, o, p0); for (let i = 0; i < 3; i++) o[i] += (p0[i] - o[i]) * amt;
   }
-  function post(c, o) { // ホイールの後: Blue Correction → トーンカーブ → 逆 → sRGB
+  /* ACES の表: 軸ごとに FM 点。添字 0 = 値 0、添字 1.. = log2 で FLO..FHI を等間隔 (0 と 2^FLO の間は線形)。値は表示 sRGB (0..1)。添字 ((b*FM+g)*FM+r)*3。
+   * 作り方は README の「UE のトーンマップの方式」。範囲の外 (2^FHI より上) は端の値 */
+  let FWD = null, FM = 0, FQ = 0; const FLO = -11, FHI = 5, FZ = 2 ** FLO;
+  const fpos = v => v <= 0 ? 0 : v < FZ ? v / FZ : Math.min(1 + (Math.log2(v) - FLO) * FQ, FM - 1);
+  function postT(c, o) {
+    const n = FM - 1, fr = fpos(c[0]), fg = fpos(c[1]), fb = fpos(c[2]);
+    const r0 = Math.min(fr | 0, n - 1), g0 = Math.min(fg | 0, n - 1), b0 = Math.min(fb | 0, n - 1), tr = fr - r0, tg = fg - g0, tb = fb - b0;
+    const i0 = ((b0 * FM + g0) * FM + r0) * 3, dg = FM * 3, db = FM * FM * 3;
+    const w000 = (1 - tr) * (1 - tg) * (1 - tb), w100 = tr * (1 - tg) * (1 - tb), w010 = (1 - tr) * tg * (1 - tb), w110 = tr * tg * (1 - tb), w001 = (1 - tr) * (1 - tg) * tb, w101 = tr * (1 - tg) * tb, w011 = (1 - tr) * tg * tb, w111 = tr * tg * tb;
+    for (let k = 0; k < 3; k++) { const i = i0 + k; o[k] = w000 * FWD[i] + w100 * FWD[i + 3] + w010 * FWD[i + dg] + w110 * FWD[i + dg + 3] + w001 * FWD[i + db] + w101 * FWD[i + db + 3] + w011 * FWD[i + db + dg] + w111 * FWD[i + db + dg + 3]; }
+  }
+  function post(c, o) { // ホイールの後: (ACES = 表) / (Filmic = Blue Correction → トーンカーブ → 逆 → sRGB)
+    if (FWD) return postT(c, o);
     mulv(BlueAP1, c, p0); for (let i = 0; i < 3; i++) p0[i] = c[i] + (p0[i] - c[i]) * BLUE;
     film(p0, p1);
     mulv(BlueInvAP1, p1, p0); for (let i = 0; i < 3; i++) p0[i] = p1[i] + (p0[i] - p1[i]) * BLUE;
@@ -157,8 +172,34 @@
   // (log2 の誤差 2e-4 以下)。添字 ((b*N+g)*N+r)*3。色域の外の表示色 (どのシーン値でも出ない色) の節点は、表示の差の二乗和が最小のシーン値。
   // 作り方は README の「逆変換の表」
   let INV = null; const NI = 65, INV_LO = -12, INV_HI = 4.66, INV_EPS = 2 ** -12;
-  const ready = fetch('models/ue_tm_inv65.u16' + ((document.currentScript && new URL(document.currentScript.src).search) || '')).then(r => { if (!r.ok) throw new Error('ue_tm_inv65.u16 ' + r.status); return r.arrayBuffer(); })
-    .then(b => { const q = new Uint16Array(b); if (q.length !== NI * NI * NI * 3) throw new Error('ue_tm_inv65.u16 size'); INV = new Float32Array(q.length); for (let i = 0; i < q.length; i++) INV[i] = INV_LO + q[i] * ((INV_HI - INV_LO) / 65535); });
+  /* 方式ごとの表。inv = 逆変換 (全方式)、fwd = ACES の順方向。使う方式の表だけを読む (読んだものは覚えておく)。
+   * setMethod(id) は読み終わってから切り替える (それまでは前の方式で計算が続く)。UEG.ready = いちばん新しい setMethod の約束 (まだ無ければ Filmic を読む) */
+  const TM = {
+    filmic: { label: 'Filmic', inv: 'models/ue_tm_inv65.u16' },
+    aces2: { label: 'ACES 2.0', inv: 'models/ue_tm_aces2_inv65.u16', fwd: 'models/ue_tm_aces2_fwd.u16' },
+    aces1: { label: 'ACES 1.3', inv: 'models/ue_tm_aces1_inv65.u16', fwd: 'models/ue_tm_aces1_fwd.u16' },
+  };
+  const VQ = (document.currentScript && new URL(document.currentScript.src).search) || '', tabs = {};
+  const getU16 = u => fetch(u + VQ).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r.arrayBuffer(); }).then(b => new Uint16Array(b));
+  function loadTM(id) {
+    if (tabs[id]) return tabs[id];
+    const m = TM[id], p = Promise.all([getU16(m.inv), m.fwd ? getU16(m.fwd) : null]).then(([q, f]) => {
+      if (q.length !== NI * NI * NI * 3) throw new Error(m.inv + ' size');
+      const inv = new Float32Array(q.length); for (let i = 0; i < q.length; i++) inv[i] = INV_LO + q[i] * ((INV_HI - INV_LO) / 65535);
+      let fwd = null, fm = 0;
+      if (f) { fm = Math.round(Math.cbrt(f.length / 3)); if (fm < 3 || fm * fm * fm * 3 !== f.length) throw new Error(m.fwd + ' size'); fwd = new Float32Array(f.length); for (let i = 0; i < f.length; i++) fwd[i] = f[i] / 65535; }
+      return { inv, fwd, fm };
+    });
+    tabs[id] = p; p.catch(() => { if (tabs[id] === p) delete tabs[id]; }); // 失敗したら次の setMethod で読み直す
+    return p;
+  }
+  let METHOD = 'filmic', pending = null;
+  function setMethod(id) {
+    if (!TM[id]) id = 'filmic';
+    const p = loadTM(id).then(t => { if (pending === p) { INV = t.inv; FWD = t.fwd; FM = t.fm; FQ = t.fwd ? (t.fm - 2) / (FHI - FLO) : 0; METHOD = id; } });
+    pending = p; return p;
+  }
+  const getReady = () => pending || setMethod('filmic');
   function invTM(x, o) { // 表示 sRGB → シーン線形 (sRGB)。添字 ((b*N+g)*N+r)
     const n = NI - 1, fr = Math.min(Math.max(x[0], 0), 1) * n, fg = Math.min(Math.max(x[1], 0), 1) * n, fb = Math.min(Math.max(x[2], 0), 1) * n;
     const r0 = Math.min(fr | 0, n - 1), g0 = Math.min(fg | 0, n - 1), b0 = Math.min(fb | 0, n - 1), tr = fr - r0, tg = fg - g0, tb = fb - b0;
@@ -209,7 +250,7 @@
    * 人が触りやすい値にするため、既定値からの離れに小さな罰を付け (S/M/H は強め)、スライダーの範囲に収める。
    * xs: 素の色 [[r,g,b],…]、ys: 目標の色。opt.w: 色ごとの重み (省くと 1)。返り値 { P, mae (0-255), mae0 (何もしないとき) } */
   async function fit(xs, ys, opt = {}) {
-    await ready;
+    await getReady();
     const N = xs.length, A = new Float64Array(N * 3), B0 = new Float64Array(N * 3), T = new Float64Array(N * 3), s = [0, 0, 0], a = [0, 0, 0], o = [0, 0, 0];
     const P0v = opt.P0 ? validate(opt.P0) : null, Mw0 = P0v ? m3(sRGB_2_AP1, wbMatrix(P0v.temp, P0v.tint)) : sRGB_2_AP1; // White Balance は始めの値のまま (当てはめない)
     for (let i = 0; i < N; i++) { toScene(xs[i], s); pre(s, Mw0, a); fwd(s, o); for (let c = 0; c < 3; c++) { A[i * 3 + c] = a[c]; B0[i * 3 + c] = o[c]; T[i * 3 + c] = ys[i][c] - xs[i][c]; } } // 目標は「変化量」で合わせる
@@ -288,7 +329,7 @@
     return { get: P => P[r][row][ci], set: (P, v) => { P[r][row][ci] = v; }, lo: LO[row], hi: HI[row], id: row === 'off' ? 0 : 1, sc: row === 'off' ? 0.1 : 0.2, lam: r === 'g' ? 2e-8 : 1e-7 };
   }
   async function fitKeys(xs, ys, keys, opt = {}) {
-    await ready;
+    await getReady();
     const N = xs.length, S = new Float64Array(N * 3), B0 = new Float64Array(N * 3), TL = new Float64Array(N * 3), X = new Float64Array(N * 3), W = new Float64Array(N).fill(1);
     const s = [0, 0, 0], o = [0, 0, 0], t3 = [0, 0, 0];
     for (let i = 0; i < N; i++) { toScene(xs[i], s); fwd(s, o); oklab(ys[i], t3); for (let c = 0; c < 3; c++) { S[i * 3 + c] = s[c]; B0[i * 3 + c] = o[c]; X[i * 3 + c] = xs[i][c]; TL[i * 3 + c] = t3[c]; } }
@@ -384,16 +425,31 @@ End Map
   // ツールが持つ 26 項目だけを毎回全部書く: Temperature Type (= White Balance。Temp / Tint の意味を決める) + ホイール関係の 25 項目、値とオーバーライドのチェック。
   // それ以外 (Misc の Blue Correction・Expand Gamut・Tone Curve Amount・Scene Color Tint・LUT・Intensity、Film のトーンカーブ) は書かず、チェックも変えない。
   // 26 項目は毎回全部書くので、何度貼っても結果は同じ (前に貼った 26 項目の値やチェックは残らない)。1 回の Undo (Ctrl+Z) で戻る
+  // 貼った後に UE の今のトーンマップの方式を読み、値を作った方式 (tm) と違えば Output Log に警告を出す (値は貼る。方式・Film・Misc は書かない):
+  //   対象のボリュームの Tonemapping Method のチェック → 無ければ (または Project Default なら) r.DefaultFeature.TonemappingMethod、r.LUT.TonemappingMethod が 0 以上ならそれが最優先、
+  //   ACES なら r.HDR.Aces.Version (1 = ACES 1.3、ほか = 2.0)。対象のボリュームでチェックの付いた Expand Gamut (Filmic では Film の 5 値・Tone Curve Amount・Blue Correction も) が
+  //   既定と違えば警告。ほかの有効なボリュームやカメラが Tonemapping Method にチェックを入れていれば、名前と方式を出す (どれが効くかは見る位置と優先度で決まり、ここでは決められない)
+  const pyCheck = tm => "G=u.SystemLibrary.get_console_variable_int_value;"
+    + "ON=lambda s:s.get_editor_property('override_tonemapping_method');"
+    + "NM=lambda s:(lambda o,t:('ACES '+('1.3' if G('r.HDR.Aces.Version')==1 else '2.0')) if (o==1 if o>=0 else (G('r.DefaultFeature.TonemappingMethod')==1 if 'DEFAULT' in t else 'ACES' in t)) else 'Filmic')(G('r.LUT.TonemappingMethod'),str(s.get_editor_property('tonemapping_method')).upper() if ON(s) else 'DEFAULT');"
+    + "FD={'film_slope':.88,'film_toe':.55,'film_shoulder':.26,'film_black_clip':0,'film_white_clip':.04,'tone_curve_amount':1,'blue_correction':.6,'expand_gamut':1};"
+    + "BAD=lambda s,n:[k+'='+str(round(s.get_editor_property(k),4)) for k in FD if (n=='Filmic' or k=='expand_gamut') and s.get_editor_property('override_'+k) and abs(s.get_editor_property(k)-FD[k])>1e-4];"
+    + `WANT='${TM[tm].label}';`
+    + "[(lambda l,s:(lambda n,b:(n!=WANT and u.log_warning('YT Grade: these values were made for the '+WANT+' tone mapper, but '+l+' renders with '+n+': the picture will not match the tool. Choose '+n+' in the tool (UE tone mapper) and send again, or change the Tonemapping Method here.'),b and u.log_warning('YT Grade: '+l+' has non-default '+', '.join(b)+'. The tool assumes the defaults, so the picture will differ.')))(NM(s),BAD(s,NM(s))))(a.get_actor_label(),a.get_editor_property('settings')) for a in V];"
+    + "PS=lambda a:a.get_editor_property('settings') if isinstance(a,u.PostProcessVolume) else a.camera_component.get_editor_property('post_process_settings');"
+    + "O=[a.get_actor_label()+' ('+NM(PS(a))+')' for a in S.get_all_level_actors() if a not in V and (a.get_editor_property('enabled') if isinstance(a,u.PostProcessVolume) else isinstance(a,u.CameraActor)) and ON(PS(a))];"
+    + "O and u.log_warning('YT Grade: Tonemapping Method is also set by '+', '.join(O)+'. Where those apply, their method is used instead (values made for '+WANT+').');";
   const gradeStruct = (P, on) => { const p = [['TemperatureType', 'TEMP_WhiteBalance'], ...props(P)]; return '(' + p.map(([k]) => `bOverride_${k}=${on ? 'True' : 'False'}`).join(',') + ',' + p.map(([k, v]) => `${k}=${v}`).join(',') + ')'; };
-  function pyLine(X, reset) {
+  function pyLine(X, reset, tm) {
     return 'py import unreal as u;S=u.get_editor_subsystem(u.EditorActorSubsystem);'
       + "V=[a for a in S.get_selected_level_actors() if isinstance(a,u.PostProcessVolume)] or [a for a in S.get_all_level_actors() if isinstance(a,u.PostProcessVolume) and a.get_actor_label()=='PPV_YTGrade'];"
       + `T=u.ScopedEditorTransaction('YT Grade: ${reset ? 'reset' : 'paste'} color grading');T.__enter__();`
       + (reset ? '' : "V=V or [(lambda n:(n.set_actor_label('PPV_YTGrade'),n.set_editor_property('unbound',True),n)[2])(S.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0)))];")
       + `X='${X}';W=lambda a:(a.modify(),(s:=a.get_editor_property('settings')).import_text(X),a.set_editor_property('settings',s));[W(a) for a in V];T.__exit__(None,None,None);`
-      + `u.log('YT Grade: ${reset ? 'reset color grading on' : 'wrote 26 color grading values to'} '+(', '.join(a.get_actor_label() for a in V) or 'nothing (select a Post Process Volume)'))`;
+      + (reset ? '' : pyCheck(tm))
+      + `u.log('YT Grade: ${reset ? 'reset color grading on' : `wrote 26 color grading values (made for ${TM[tm].label}) to`} '+(', '.join(a.get_actor_label() for a in V) or 'nothing (select a Post Process Volume)'))`;
   }
-  const pyText = P => pyLine(gradeStruct(P, true), false);
+  const pyText = (P, tm = METHOD) => pyLine(gradeStruct(P, true), false, TM[tm] ? tm : 'filmic'); // tm: 値を作った方式 (省くと今の方式)
   const pyResetText = () => pyLine(gradeStruct(DEF(), false), true);
 
   /* ---------- 映像に掛けるための近似: カーブ → 行列 → カーブ (→ 行列 → カーブ) ----------
@@ -444,5 +500,5 @@ End Map
     return e / (N * 3) * 255;
   }
 
-  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, fitKeys, oklab, ready, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
+  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, fitKeys, oklab, get ready() { return getReady(); }, setMethod, method: () => METHOD, TM, post, toScene, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
 })();

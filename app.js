@@ -13,6 +13,7 @@ const UEG = window.UEG;
 // グレードは UE (Unreal Engine) の Post Process Color Grading と同じ値で持つ (uegrade.js)。カーブはこのツールだけのもの。レンズ (ソフト / ブルーム) は廃止した: 古いデータの bloom / sharpen などは読み飛ばす
 const DEF = () => ({
   ue: UEG.DEF(),
+  tm: 'filmic', // UE のトーンマップの方式 (uegrade.js の TM: filmic / aces2 / aces1)。ホイールの値はこの方式で当てはめた・見ている値 (グレードの一部: Keep・Undo・共有に入る)
   curves: { m: [[0, 0], [1, 1]], r: [[0, 0], [1, 1]], g: [[0, 0], [1, 1]], b: [[0, 0], [1, 1]] },
   amt: 1, amtBase: null, // グレード全体の強さ (0 = 既定、1 = 元の設定) と、1 未満のときの元の設定 { ue, curves } (amtSync)
   // 逆グレード (元の映像 → 素の状態)。{ on, method, p: カーブ → 行列 → カーブ, tone, color, wb… } / なければ null
@@ -193,7 +194,7 @@ function gradeApprox() {
     for (let i = 0; i <= 32; i++) a.push(i / 32, i / 32, i / 32);
     GA.X = Float64Array.from(a); GA.Y = new Float64Array(a.length);
   }
-  const key = JSON.stringify(P);
+  const key = UEG.method() + JSON.stringify(P);
   if (key !== GA.key) {
     GA.key = key; const f = UEG.compile(P), x = [0, 0, 0], o = [0, 0, 0];
     for (let i = 0; i < GA.X.length; i += 3) { x[0] = GA.X[i]; x[1] = GA.X[i + 1]; x[2] = GA.X[i + 2]; f(x, o); GA.Y[i] = o[0]; GA.Y[i + 1] = o[1]; GA.Y[i + 2] = o[2]; }
@@ -205,7 +206,17 @@ function gradeApprox() {
 }
 function gaRefine() { if (!GA.key || GA.left <= 0) return; GA.left--; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.004); update(); GA.timer = setTimeout(gaRefine, 150); }
 function gaShow() { const e = $('#grApprox'); if (e) e.title = e.textContent = GA.key ? `Video preview is an approximation of the UE math (avg error ${GA.err.toFixed(1)} / 255). LUT export and UE values are exact.` : ''; }
-UEG.ready.then(() => { ueReady = true; update(); }, e => { console.error(e); toast('Could not load the UE tone map table: the grade is not applied'); });
+/* UE のトーンマップの方式: state.tm が変わったら、その方式の表を読んでから計算を切り替える (読む間は前の方式のまま)。update() のたびに見る。
+ * 読めなかったら、前の方式に戻して知らせる (最初の読み込みなら、グレードは掛からない) */
+function tmSync() {
+  const want = UEG.TM[state.tm] ? state.tm : 'filmic', sel = document.getElementById('ueTM'); if (sel && sel.value !== want) sel.value = want;
+  if (want === tmSync.want) return; tmSync.want = want;
+  UEG.setMethod(want).then(() => { if (tmSync.want !== want) return; ueReady = true; GA.key = ''; if (typeof renderKeeps === 'function' && keepBar.childElementCount) renderKeeps(); update(); }, e => {
+    console.error(e); if (tmSync.want !== want) return;
+    if (ueReady) { tmSync.want = state.tm = UEG.method(); toast(`Could not load the ${UEG.TM[want].label} tone map table: staying on ${UEG.TM[state.tm].label}`); update(); }
+    else { tmSync.want = ''; toast('Could not load the UE tone map table: the grade is not applied'); }
+  });
+}
 
 /* ---------- filter graph ---------- */
 // onlyDg: 逆グレードの段だけ (Split の元の側を「De-graded」にするときに、その側に掛ける)
@@ -250,7 +261,7 @@ function buildFilter(splitInFilter, onlyDg) {
 }
 
 let raf = 0;
-function update() { if (!raf) raf = requestAnimationFrame(render); }
+function update() { tmSync(); if (!raf) raf = requestAnimationFrame(render); }
 function render() {
   raf = 0; if (typeof gradeSide === 'function') gradeSide();
   if (typeof chgMarks === 'function') { chgMarks(); dgEffUI(); } // 既定から動いたつまみの印と、逆グレードが効いていないときの知らせ
@@ -776,6 +787,7 @@ function parseState(o) { // 保存・共有リンク・Keep の値を確かめ�
   if (o && typeof o === 'object') for (const k in d) {
     if (!(k in o)) continue;
     if (k === 'ue') d.ue = UEG.validate(o.ue);
+    else if (k === 'tm') d.tm = typeof o.tm === 'string' && Object.prototype.hasOwnProperty.call(UEG.TM, o.tm) ? o.tm : 'filmic';
     else if (k === 'curves') d.curves = crvParse(o.curves);
     else if (k === 'amtBase') { // 元の設定は範囲に切り詰めずに読む (有限の数かだけ確かめ、極端な値には大きめの上限)
       const q = o.amtBase, U = UEG.DEF(), W = v => clamp(v, -1e6, 1e6);
@@ -1418,11 +1430,11 @@ function toastUndo(msg, undo) {
 }
 /* グレードの設定 = ホイール (UE の値。ホワイトバランスと Shadows max / Highlights min・max を含む)・カーブ・レンズ。
  * Reset とルックはこれだけを置き換える。逆グレード (neutral / gnt)・De-grade first (dgFirst) など、ほかの state はそのまま */
-const GRADE_KEYS = ['ue', 'curves', 'amt', 'amtBase']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
+const GRADE_KEYS = ['ue', 'tm', 'curves', 'amt', 'amtBase']; // レンズ (bloom / sharpen …) は廃止: 古いデータにあっても読まない
 const gradeOf = s => JSON.parse(JSON.stringify(Object.fromEntries(GRADE_KEYS.map(k => [k, s[k]]))));
 // 保存物 (Keep・Save した JSON。古い形式は state 丸ごと) からグレードの設定だけを取り出す。無い項目は既定。① の解析結果などは読まない
 const gradeFrom = s => gradeOf({ ...DEF(), ...Object.fromEntries(GRADE_KEYS.filter(q => s && typeof s === 'object' && q in s).map(q => [q, s[q]])) });
-const gradeIsDef = () => JSON.stringify(gradeOf(state)) === JSON.stringify(gradeOf(DEF()));
+const gradeIsDef = () => JSON.stringify({ ...gradeOf(state), tm: '' }) === JSON.stringify({ ...gradeOf(DEF()), tm: '' }); // トーンマップの方式は「既定かどうか」に入れない (Reset でも変えない)
 function setGrade(g) { applyState({ ...JSON.parse(JSON.stringify(state)), ...g }); saveHash(); saveSession(); }
 // 置き換える前のグレードとルックの選択を覚えて、Undo の toast を出す
 function gradeUndoable(msg) { return () => toastUndo(msg, () => hUndo()); } // toast の Undo = 全体の Undo (Ctrl+Z) の 1 手戻し
@@ -1444,7 +1456,7 @@ $('#splitPos').addEventListener('input', e => { splitPos = +e.target.value; upda
 {
   const pop = $('#resetAsk'), btn = $('#reset');
   const close = () => { pop.hidden = true; removeEventListener('pointerdown', outside, true); removeEventListener('keydown', key, true); };
-  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); setGrade(gradeOf(DEF())); activeKeep = null; renderKeeps(); undo(); };
+  const run = () => { close(); if (gradeIsDef()) return; const undo = gradeUndoable('Grade reset to default.'); setGrade({ ...gradeOf(DEF()), tm: state.tm }); activeKeep = null; renderKeeps(); undo(); };
   const outside = e => { if (!pop.contains(e.target) && e.target !== btn) close(); };
   const key = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); btn.focus(); } else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); run(); } };
   btn.addEventListener('click', () => {
@@ -1522,7 +1534,7 @@ for (const [id, fmt] of [['grLutUE', 'ue'], ['grLutCube', 'cube']]) $('#' + id).
 /* ---------- UE に貼る値 ---------- */
 function ueFill() {
   const f = $('#ueFmt').value, P = ueEff(), T = $('#ueText'); // 強さを掛けた実効の値 (画面・LUT と同じ)
-  T.value = f === 'py' ? UEG.pyText(P) : f === 'pyreset' ? UEG.pyResetText() : f.startsWith('d:') ? UEG.detailsText(P, f.slice(2)) : f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
+  T.value = f === 'py' ? UEG.pyText(P, state.tm) : f === 'pyreset' ? UEG.pyResetText() : f.startsWith('d:') ? UEG.detailsText(P, f.slice(2)) : f === 't3d' ? UEG.t3d(P) : f === 'settings' ? UEG.settingsText(P) : UEG.listText(P);
   T.classList.toggle('wrap', f === 'py' || f === 'pyreset' || f === 'settings'); // 1 行の書式は折り返して全部見せる
   const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const ol = a => '<ol>' + a.map(t => '<li>' + esc(t) + '</li>').join('') + '</ol>';
@@ -1531,7 +1543,8 @@ function ueFill() {
     py: ol(['One-time setup: enable Edit > Plugins > Python Editor Script Plugin and restart Unreal.',
       'Select the Post Process Volume(s) to update. With nothing selected, the volume named PPV_YTGrade is used, or a new unbound one is created.',
       'Open Window > Output Log, keep the input mode on Cmd, paste this line and press Enter.',
-      'It writes the 25 color wheel values and Temperature Type with their override checkboxes. Nothing else is touched (Misc, Color Grading LUT, Film / tone curve stay as they are). Pasting again replaces the same 26 values. Ctrl+Z undoes it.'])
+      'It writes the 25 color wheel values and Temperature Type with their override checkboxes. Nothing else is touched (Misc, Color Grading LUT, Film / tone curve, Tonemapping Method stay as they are). Pasting again replaces the same 26 values. Ctrl+Z undoes it.',
+      `These values were made for the ${UEG.TM[state.tm].label} tone mapper. If the volume renders with another one (its Tonemapping Method, or the project default), the line still pastes and prints a yellow warning in the Output Log: then choose that tone mapper here (UE tone mapper, next to the UE values button) and send again.`])
       + '<p class="warn">' + esc('Note: every wheel is overridden, so lower-priority volumes no longer affect these settings.') + '</p>',
     pyreset: p('Paste into the Output Log (Cmd mode) the same way. It returns the same 26 values of the selected volume(s) (or PPV_YTGrade) to default and clears their override checkboxes. Other settings are not touched. Nothing is created.'),
     t3d: p('Copy, click the level viewport in UE and use Edit → Paste (Ctrl+V): a new unbound Post Process Volume is created with every value and override set. It adds a new volume every time: delete the old one yourself.'),
@@ -1541,7 +1554,12 @@ function ueFill() {
   $('#ueNote').innerHTML = (N[f] || p('In the Details panel of a Post Process Volume: open this group (its rows must be on screen), then right-click the group name → Paste All Properties in Group (or Shift + left click on it). UE does not set the override checkboxes: tick them yourself.'))
   ;
   $('#ueCrv').hidden = curvesId() || f === 'pyreset';
+  $('#ueTmNote').textContent = state.tm === 'filmic' ? 'They assume UE defaults: Filmic tone mapper, sRGB working color space. If you changed the Film settings or Tone Curve Amount in UE, the look in UE will differ from here (these values never write them).'
+    : `They were made for Tonemapping Method: Standard ACES (${UEG.TM[state.tm].label}${state.tm === 'aces1' ? ', r.HDR.Aces.Version 1' : ''}), sRGB working color space, Expand Gamut 1.0. With the Filmic tone mapper the look in UE will differ from here (these values never write the method).`;
 }
+// UE のトーンマップの方式の選択 (UE values のボタンの横)。値は変えず、計算の方式だけを替える (Undo の 1 手)
+$('#ueTM').addEventListener('change', e => { const v = e.target.value; pvEnd(); state.tm = v; // 先に読む: pvEnd が選択を前の値に戻すことがある (試し見中)
+  activeKeep = null; renderKeeps(); update(); saveHash(); saveSession(); toast(`UE tone mapper: ${UEG.TM[state.tm].label}. The wheel values are the same; the picture now shows how UE renders them with it.`); });
 $('#ueCrvFit').addEventListener('click', async () => { if (await curvesFit()) ueFill(); });
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
 // sRGB (0..1) → CIE Lab → ΔE (1976)
@@ -1881,6 +1899,7 @@ function renderKeeps() {
     if (sameId(k.id, KEEPNEW)) { d.classList.add('new'); const nb = document.createElement('em'); nb.className = 'newTag'; nb.textContent = 'NEW'; d.append(nb); }
     if (keepCurves(k)) { const b = document.createElement('em'); b.className = 'fitTag poor'; b.textContent = 'CURVES'; d.append(b); d.title = 'This Keep has curves (made before curves stopped being kept): they are not passed to UE. Apply it and press Fit to wheels under CURVES, then Keep again\n' + d.title; }
     else { const fi = fitClean(k.fit); if (fi) { const b = document.createElement('em'); b.className = 'fitTag ' + fi.q; b.textContent = 'LUT'; d.append(b); d.title = fitText(fi) + '\n' + d.title; } }
+    { const kt = keepGrade(k).tm; if (kt !== realState().tm) { const b = document.createElement('em'); b.className = 'tmTag'; b.textContent = UEG.TM[kt].label; d.append(b); d.title += `\nMade for the ${UEG.TM[kt].label} tone mapper: applying it switches UE tone mapper to ${UEG.TM[kt].label}`; } }
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
@@ -1916,7 +1935,7 @@ async function rndRoll(cluster) {
     const check = ue => { const f = UEG.compile(ue), o = [0, 0, 0]; return CurveCheck.pass(CurveCheck.measure(x => f(x, o)), data.check); }; // 落ちたら同じ傾向のまま引き直す (↻ も同じ)
     const look = RandomLooks.sample(data, (Math.random() * 2 ** 32) >>> 0, cluster ? { cluster, check } : { check }), ue = look.ue;
     for (const r of ['g', 's', 'm', 'h']) for (const k of ['sat', 'con', 'gam', 'gain', 'off']) ue[r][k] = UEG.normalize(k, ue[r][k]); // UE の画面と同じ見せ方 (効き目は同じ)
-    const g = gradeClean({ ...gradeOf(DEF()), ue });
+    const g = gradeClean({ ...gradeOf(DEF()), ue, tm: state.tm });
     setGrade(g); activeKeep = 'rnd'; RND.last = { name: look.name, cluster: look.cluster, g: JSON.stringify(gradeOf(state)) };
     renderKeeps();
     toast(`Random: ${look.name} — press Random again for another, ↻ for the same trend, Undo to go back`);
@@ -1980,6 +1999,8 @@ function keepShowNew() { // 最新の 1 件を見える所へ (先頭なら左�
 }
 // Keep のグレード。古い Keep (state を丸ごと保存していた) は、グレードの部分だけを取り出す (無い項目は既定)
 const keepGrade = k => gradeFrom(k.grade || k.state || {});
+// 当てるときのグレード: 組み込みのルックは値だけ (トーンマップの方式は今のまま)。Keep は当てはめたときの方式ごと当てる
+const keepApplied = k => k.builtin ? { ...keepGrade(k), tm: realState().tm } : keepGrade(k);
 /* Keep の名前をその場で変える: ✎ か、名前の上のダブルクリック。Enter = 確定、Esc = やめる、外を押す = 確定、空 = 元の名前のまま。
  * 名前は内容の同一性に入らない (同じグレードなら名前が違っても取り込みで重複として飛ばす)。組み込みのルックは変えられない */
 function keepRename(el, k) {
@@ -2013,8 +2034,8 @@ keepBar.addEventListener('click', async e => {
     } else {
       // 戻すのはグレードの設定だけ (Reset・ルックと同じ範囲)。① の解析結果 (neutral)・Grade 側の逆グレード (gnt)・オン/オフ (dgFirst) は変えない
       pvEnd(); // 試し見中なら、まず元の設定に戻してから当てる (見た目は同じ。Undo・保存は確定の値で)
-      const changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(keepGrade(k)); // Undo は付けない (本人の指示。タイルが選択状態になるので、文だけで知らせる)
-      setGrade(keepGrade(k)); activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
+      const kg = keepApplied(k), changed = JSON.stringify(gradeOf(state)) !== JSON.stringify(kg), tmCh = kg.tm !== state.tm; // Undo は付けない (本人の指示。タイルが選択状態になるので、文だけで知らせる)
+      setGrade(kg); activeKeep = k.id; if (changed) toast(`"${k.name}" applied.${tmCh ? ` UE tone mapper: ${UEG.TM[kg.tm].label} (the one this Keep was made with).` : ''}`);
       // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
       for (const c of keepBar.children) c.classList.toggle('on', sameId(c.dataset.id, k.id));
       if (KEEPNEW != null && !sameId(k.id, KEEPNEW)) { KEEPNEW = null; for (const c of keepBar.querySelectorAll('.keep.new')) { c.classList.remove('new', 'glow'); c.querySelector('.newTag')?.remove(); } } // NEW の札は別の Keep・ルックに替えたら外す
@@ -2034,7 +2055,7 @@ function pvMark() {
 }
 function pvShow(k) {
   if (!PV.on) { PV.saved = JSON.stringify(state); PV.on = true; PV.watch = setInterval(() => { if (!keepBar.matches(':hover')) pvEnd(); }, 250); } // 見張り: マウスが一気に YouTube の枠 (iframe) へ移ると、一覧を離れた知らせが来ないことがある
-  PV.id = k.id; applyState({ ...JSON.parse(PV.saved), ...keepGrade(k) }); pvMark(); // クリックで当てたとき (setGrade) と同じ作り方
+  PV.id = k.id; applyState({ ...JSON.parse(PV.saved), ...keepApplied(k) }); pvMark(); // クリックで当てたとき (setGrade) と同じ作り方
 }
 function pvEnd() { // 試し見をやめて元の設定に戻す (試し見していなければ何もしない)
   clearTimeout(PV.tim); if (!PV.on) return;
@@ -2270,7 +2291,7 @@ async function importLutFiles(fs) {
       try {
         toast(fs.length > 1 ? `Fitting LUT ${i + 1} / ${fs.length} to the wheels: ${f.name}…` : `Fitting "${f.name}" to the wheels…`);
         const r = await lutRead(f), T = c => CL.lutSample(r.L, r.N, c, [0, 0, 0]), fit = await LutFit.fitLut2(T), name = cleanName(f.name.replace(/\.[^.]+$/, '')) || 'LUT';
-        const g = gradeClean({ ...gradeOf(DEF()), ue: fit.P }), fi = fitClean({ q: fit.grade, mean: fit.dE.mean, max: fit.dE.max, label: fit.label, why: fitWhy(fit), from: name });
+        const g = gradeClean({ ...gradeOf(DEF()), ue: fit.P, tm: UEG.method() }), fi = fitClean({ q: fit.grade, mean: fit.dE.mean, max: fit.dE.max, label: fit.label, why: fitWhy(fit), from: name });
         const fg = withGrade(g, fullColorFn);
         out.push({ name, created: new Date().toISOString(), grade: g, fit: fi, thumb: await blobToURL(await lutPaint(base, fg)), preview: await blobToURL(await lutPaint(base, fg, T)), kind: r.kind + ' · ' + fitText({ ...fi, from: '' }) });
       } catch (e) { console.warn(f.name, e); bad.push(`${f.name}: ${e.message}`); }
@@ -2747,7 +2768,7 @@ async function dgToGrade() {
     const r = { P: fit.P, mae: mae(fit.P), mae0: mae(UEG.DEF()), label: fit.label };
     // Grade の設定は「送ったルックだけ」にする: ホイール・ホワイトバランス・範囲 = 当てはめた値、カーブ = 対角線、全体の強さ = 1.00 (裏の元の値も消す)。
     // 前のグレードに手が入っていたら、数秒の Undo で戻せるようにする (Keep に入れたものは消えない)
-    const g = { ...gradeOf(DEF()), ue: r.P }, had = !gradeIsDef() && JSON.stringify(gradeOf(state)) !== JSON.stringify(g);
+    const g = { ...gradeOf(DEF()), ue: r.P, tm: UEG.method() }, had = !gradeIsDef() && JSON.stringify(gradeOf(state)) !== JSON.stringify(g);
     const undo = had ? gradeUndoable(`Look sent: the previous grade (wheels, curves, amount) was replaced — fit error ${r.mae.toFixed(1)} / 255 · ${r.label}.`) : null;
     const src0 = video && !neutralForeign() ? { id: video.id, t: pOK() ? P().getCurrentTime() : null, f: DG.frames[DG.frames.length - 1] || null } : null;
     state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
@@ -2993,7 +3014,7 @@ function gradeSide() {
  * 今いるタブは今までどおりオレンジの塗りで示す。sent = Send したときのグレード (比べて title に「Send から変えたか」を出す。保存はしない) */
 // grad: 同じ作りのグラデーション (CSS)。orig = 無彩色、look = ① のルック、dg = 今の映像に掛けている逆グレードの変換 (#lutInv と同じ向き)、grade = 今のグレード。
 // 流れの図 (SOURCE) と Split のラベルの丸もこれを使う
-const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt]), ttKey = () => { const nt = state.neutral; return JSON.stringify([state.dgAmt, nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, TT.sent, vidNeutral(), curTab()]); };
+const TT = { key: '', timer: 0, sent: '', grad: {} }, ttGrade = () => JSON.stringify([state.ue, state.curves, state.amt, state.tm]), ttKey = () => { const nt = state.neutral; return JSON.stringify([state.dgAmt, nt && nt.p ? [nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain] : 0, ttGrade(), ueReady, UEG.method(), TT.sent, vidNeutral(), curTab()]); };
 function swGrad(fn) { // グレーの暗 → 明をその変換に通した色かぶり (LUT の図と同じ lutCast、2.5 倍) を、明るめのグレーに足した横のグラデーション
   const f = fn || (c => c), stops = [];
   for (let i = 0; i <= 6; i++) { const v = i / 6, c = lutSw(lutCast(f, v)[1], v).map(q => Math.round(clamp01(q) * 255)); stops.push(`rgb(${c.join(',')}) ${(v * 100).toFixed(0)}%`); }
