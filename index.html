@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612132104">
+<link rel="stylesheet" href="style.css?v=202612132228">
 </head>
 <body class="tab-dg">
 <header>
@@ -119,7 +119,7 @@
         <label for="dgColor" title="How much of the estimated color change (casts, per-channel curves, channel mixing, saturation) is undone.">Color</label>
         <input type="range" id="dgColor" min="0" max="1" step="0.01" value="1"><output id="dgColorOut">1.00</output>
         <label for="dgWb" title="An extra white balance applied after the estimator, measured on the de-graded frame. It removes whatever cast is left, whether it came from the grade or from the lighting, so that the look LUT carries it. Gray world: the average becomes neutral. Shades of gray: like gray world but weighted toward bright areas. White patch: the brightest 5% become neutral.">White balance</label>
-        <select id="dgWb"><option value="off">Off</option><option value="gray" selected>Gray world</option><option value="shades">Shades of gray</option><option value="white">White patch</option></select>
+        <select id="dgWb"><option value="gray" selected>Gray world</option><option value="shades">Shades of gray</option><option value="white">White patch</option></select>
         <label for="dgWbS">WB strength</label>
         <input type="range" id="dgWbS" min="0" max="1" step="0.01" value="1"><output id="dgWbSOut">1.00</output>
       </div>
@@ -268,11 +268,11 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612132104"></script>
-<script src="uegrade.js?v=202612132104"></script>
-<script src="lutfit.js?v=202612132104"></script>
-<script src="app.js?v=202612132104"></script>
-<script src="live.js?v=202612132104"></script>
-<script src="hist.js?v=202612132104"></script>
+<script src="colorlab.js?v=202612132228"></script>
+<script src="uegrade.js?v=202612132228"></script>
+<script src="lutfit.js?v=202612132228"></script>
+<script src="app.js?v=202612132228"></script>
+<script src="live.js?v=202612132228"></script>
+<script src="hist.js?v=202612132228"></script>
 </body>
 </html>

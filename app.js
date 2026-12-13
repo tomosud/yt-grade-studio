@@ -35,7 +35,8 @@ const REG = [ // state.ue の値 (UE の ColorCorrectionShadowsMax など。線�
 // 逆グレードの実際の変換: 推定した変換 p を トーン / 色味 に分けて強さを掛け、ホワイトバランスを重ねる (colorlab.js の cmcCompose)。
 // 全体の強さ state.dgAmt (① の DE-GRADE AMOUNT) を ① と Grade タブの逆グレード (neutral / gnt) の両方に掛ける。noWb (WB を測るとき) は強さ 1 で
 const dgAmtK = () => { const k = state.dgAmt; return typeof k === 'number' && Number.isFinite(k) ? clamp(k, 0, 1) : 1; };
-const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? 1, color: nt.color ?? 1, wb: !noWb && nt.wb && nt.wb !== 'off' && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
+const WB_M = ['gray', 'shades', 'white']; // ① の White balance の選択肢 (Off は無くした。弱めるのは WB strength、0 = 掛けない)
+const neutralEff = (nt, noWb) => (nt && nt.p) ? CL.cmcCompose(nt.p, { tone: nt.tone ?? 1, color: nt.color ?? 1, wb: !noWb && nt.wbGain ? nt.wbGain : null, wbS: nt.wbS ?? 1, amt: noWb ? 1 : dgAmtK() }) : null;
 const neutralParams = () => (state.neutral && !neutralForeign()) ? neutralEff(state.neutral) : null;
 // Grade タブの動画に掛ける逆グレードの出どころ: 'dg' = ① De-grade の解析 (同じ動画)、'gr' = Grade タブで推定したこの動画のもの、null = まだ無い
 // 優先: ② で一時停止したコマの推定 (gnt、この動画の分) → まだ無いときは ① の解析 (同じ動画)。② で止めるたびにそのコマで推定し直す
@@ -782,7 +783,8 @@ function parseState(o) { // 保存・共有リンク・Keep の値を確かめ�
     const gain = Array.isArray(q.wbGain) && q.wbGain.length === 3 && q.wbGain.every(num) ? q.wbGain.map(v => clamp(v, 0.25, 4)) : null;
     const none = q.method === 'none'; // 前の Estimator: None (ホワイトバランスだけ) = Tone 0・Color 0 と同じ効果として読む (None は 2026-12-13 に無くした)
     return { on: q.on !== false, method: q.method === 'stat' ? 'stat' : 'ml', p: pp, tone: none ? 0 : num(q.tone) ? clamp01(q.tone) : 1, color: none ? 0 : num(q.color) ? clamp01(q.color) : 1,
-      wb: gain && ['gray', 'shades', 'white'].includes(q.wb) ? q.wb : 'off', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: gain };
+      // White balance の Off は 2026-12-13 に無くした: 前の Off (と不明な値) は既定の Gray world として読み、Off の間のゲインは捨てる (次の解析で測る。それまでは WB なし = 前の Off と同じ絵)
+      wb: WB_M.includes(q.wb) ? q.wb : 'gray', wbS: num(q.wbS) ? clamp01(q.wbS) : 1, wbGain: WB_M.includes(q.wb) ? gain : null };
   };
   if (o && typeof o === 'object') for (const k in d) {
     if (!(k in o)) continue;
@@ -2486,7 +2488,7 @@ function sendUI(fresh) {
 $('#dgToGrade').addEventListener('animationend', e => e.currentTarget.classList.remove('pulse'));
 // ホワイトバランスのゲインを、推定器の補正 (いまのトーン / 色味の強さ) を掛けた後のフレームから測り直す
 function ntWb(nt, frames) {
-  if (!nt || !nt.p || nt.wb === 'off' || !frames.length) return;
+  if (!nt || !nt.p || !frames.length) return;
   const e = neutralEff(nt, true), n = frames.length, all = new Float32Array(n * 224 * 112 * 3); let o = 0;
   for (const f of frames) for (let i = 0; i < 224 * 224; i += 2) { const c = CL.cmcApply(e, [f.px[i * 3], f.px[i * 3 + 1], f.px[i * 3 + 2]]); all[o++] = c[0]; all[o++] = c[1]; all[o++] = c[2]; }
   nt.wbGain = CL.wbGains(all, nt.wb);
@@ -2586,9 +2588,8 @@ $('#invBlk').addEventListener('toggle', () => { const cv = $('#lutInv'); lutDraw
 for (const id of ['#lutLook', '#lutInv', '#lutGrade']) { const cv = $(id); cv.addEventListener('pointerenter', () => { cv._hover = true; lutDraw(cv, cv._fn); }); cv.addEventListener('pointerleave', () => { cv._hover = false; lutDraw(cv, cv._fn); }); }
 function dgSync() { // パネルを state.neutral に合わせる
   const nt = state.neutral, has = !!(nt && nt.p), np = has ? neutralEff(nt) : null;
-  if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = nt.wb || 'off'; $('#dgWbS').value = nt.wbS ?? 1; }
+  if (has) { $('#dgMethod').value = nt.method; $('#dgTone').value = nt.tone ?? 1; $('#dgColor').value = nt.color ?? 1; $('#dgWb').value = WB_M.includes(nt.wb) ? nt.wb : 'gray'; $('#dgWbS').value = nt.wbS ?? 1; }
   for (const id of ['dgTone', 'dgColor', 'dgWbS']) $('#' + id + 'Out').textContent = (+$('#' + id).value).toFixed(2);
-  $('#dgWbS').disabled = $('#dgWb').value === 'off';
   dgEffUI(); chgMarks();
   tabUI();
   refsDraw();
@@ -2608,7 +2609,7 @@ function dgSync() { // パネルを state.neutral に合わせる
     d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255;
   }
   ax.putImageData(im, ox, oy);
-  const wbTxt = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
+  const wbTxt = nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
   $('#dgStatus').textContent = `${{ ml: 'ML model', stat: 'Statistical', none: 'No estimator' }[nt.method]}, ${DG.frames.length} frame${DG.frames.length > 1 ? 's' : ''}.${wbTxt} The look LUT brings the neutral picture back to the original within ${(err / (d.length / 4 * 3)).toFixed(1)}/255 on average.`;
 }
 /* 逆グレードが効いていない / 弱められているときの知らせ (原因が何であれ気付けるように、何が原因かを名指しする)。
@@ -2618,16 +2619,16 @@ function dgEffect(tab) {
   let nt = null;
   if (tab === 'dg') nt = state.neutral && state.neutral.p ? state.neutral : null;
   else { if (!state.dgFirst || PIN.it) return null; const s = grSource(); nt = s === 'dg' ? state.neutral : s === 'gr' ? state.gnt : null; }
-  const domTC = +$('#dgTone').value === 0 && +$('#dgColor').value === 0 && $('#dgWb').value === 'off';
+  const domTC = +$('#dgTone').value === 0 && +$('#dgColor').value === 0 && +$('#dgWbS').value === 0;
   const fixTC = { fix: 'Set Tone and Color to 1.00', act: dgFixTC };
   if (!nt) return tab === 'dg' && domTC ? { off: [{ why: 'Tone and Color are 0 (the next analysis will not de-grade)', ...fixTC }], weak: [] } : null;
-  const off = [], weak = [], f = v => v.toFixed(2), tone = nt.tone ?? 1, color = nt.color ?? 1, wb = !!(nt.wb && nt.wb !== 'off' && nt.wbGain), k = dgAmtK();
+  const off = [], weak = [], f = v => v.toFixed(2), tone = nt.tone ?? 1, color = nt.color ?? 1, wb = !!nt.wbGain && (nt.wbS ?? 1) > 0, k = dgAmtK();
   if (bypass) off.push({ why: 'Bypass is on (B)', fix: 'Turn Bypass off', act: () => setBypass(false) });
   if (k === 0) off.push({ why: 'DE-GRADE AMOUNT is 0', fix: 'Set DE-GRADE AMOUNT to 1.00', act: () => { state.dgAmt = 1; syncUI(); update(); saveHash(); saveSession(); } });
   if (tone === 0 && color === 0 && !wb) off.push({ why: 'Tone and Color are 0', ...fixTC });
   if (!off.length) {
     if (tone < 1) weak.push(`Tone ${f(tone)}`); if (color < 1) weak.push(`Color ${f(color)}`);
-    if (wb && (nt.wbS ?? 1) < 1) weak.push(`WB strength ${f(nt.wbS)}`); if (k < 1) weak.push(`DE-GRADE AMOUNT ${f(k)}`);
+    if (nt.wbGain && (nt.wbS ?? 1) < 1) weak.push(`WB strength ${f(nt.wbS)}`); if (k < 1) weak.push(`DE-GRADE AMOUNT ${f(k)}`);
   }
   return off.length || weak.length ? { off, weak } : null;
 }
@@ -2805,7 +2806,7 @@ for (const [id, key] of [['dgTone', 'tone'], ['dgColor', 'color'], ['dgWbS', 'wb
     const nt = state.neutral; if (!nt) return dgSync();
     nt[key] = id === 'dgWb' ? e.target.value : +e.target.value;
     if (id !== 'dgWbS') dgWb(); // トーン / 色味を変えると残る色被せも変わるので測り直す
-    if (nt.wb !== 'off' && !nt.wbGain) { nt.wb = 'off'; toast('Analyze a frame first: white balance is measured on it'); }
+    if (id === 'dgWb' && !DG.frames.length) toast('White balance is measured at the next Analyze frame'); // 保存から戻した解析 (フレーム無し) では測り直せない: 選択は残し、次の解析で測る
     dgSync(); update();
   });
 }
