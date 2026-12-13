@@ -178,7 +178,9 @@ function curveLUTs() { // カーブ (Y → R/G/B) をチャンネル別の 256 �
   return ['r', 'g', 'b'].map(ch => { const cc = spline(C[ch]); return Array.from({ length: N }, (_, i) => +clamp01(cc(clamp01(cm(i / (N - 1))))).toFixed(4)).join(' '); });
 }
 /* UE のホイールは 3D の変換 (トーンマッパーの逆 → 線形 AP1 → トーンマッパー) で、SVG フィルタには載らない。
- * そこで正確な計算 (UEG.compile) を「カーブ → 行列 → カーブ」に最小二乗で近似して映像に掛ける。LUT の書き出しや参照写真は正確な計算を使う。
+ * そこで正確な計算 (UEG.compile) を「行列 → カーブ」の 2 段に最小二乗で近似して映像に掛ける。LUT の書き出しや参照写真は正確な計算を使う。
+ * 以前は「カーブ (x^1.5 から) → 行列 → カーブ」の 3 段だった。SVG フィルタは段ごとに 8bit に丸めるので、最初のカーブで暗部が詰まり最後のカーブで広がって
+ * 暗いなだらかな階調に段 (バンディング) が出た。2 段なら段は正確な計算とほぼ同じ (3 段以上の跳び: 中央値 38 → 3、正確 2)。代わりに平均誤差は 0.7 → 1.0 / 255 ほど
  * 値が変わるたびに前回の近似から少しだけ進め、手が止まっている間に追い込む。GA.err = 近似の平均誤差 (0-255) */
 let ueReady = false;
 const GA = { key: '', ch: null, X: null, Y: null, err: 0, left: 0, timer: 0 };
@@ -195,7 +197,7 @@ function gradeApprox() {
   if (key !== GA.key) {
     GA.key = key; const f = UEG.compile(P), x = [0, 0, 0], o = [0, 0, 0];
     for (let i = 0; i < GA.X.length; i += 3) { x[0] = GA.X[i]; x[1] = GA.X[i + 1]; x[2] = GA.X[i + 2]; f(x, o); GA.Y[i] = o[0]; GA.Y[i + 1] = o[1]; GA.Y[i + 2] = o[2]; }
-    if (!GA.ch) { GA.ch = UEG.chainNew(3); const K = UEG.K; for (let c = 0; c < 3; c++) for (let i = 0; i < K; i++) { GA.ch.L[0].v[c * K + i] = (i / (K - 1)) ** 1.5; GA.ch.L[2].v[c * K + i] = (i / (K - 1)) ** (1 / 1.5); } GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.01); }
+    if (!GA.ch) { GA.ch = UEG.chainNew(3); GA.ch.L = GA.ch.L.slice(1); GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 300, 0.01); } // 行列 (恒等) → カーブ (恒等) から
     GA.ch.adam = null; GA.err = UEG.chainFit(GA.ch, GA.X, GA.Y, 100, 0.01); GA.left = 5;
     clearTimeout(GA.timer); GA.timer = setTimeout(gaRefine, 120);
   }
@@ -224,11 +226,19 @@ function buildFilter(splitInFilter, onlyDg) {
   const dgOut = cur; // Split の元の側を De-graded にするとき、SVG の中で切り分ける版はこれを元の側に使う
   const GR = curTab() === 'grade'; // De-grade タブの映像は逆グレードの結果だけ (レンズ・ホイール・カーブは Grade タブで掛かる)
   const ch = GR ? gradeApprox() : null;
-  if (ch) for (const l of ch.L) { // UE のホイール (近似): カーブ → 行列 → カーブ
-    if (l.t === 'c') { const K = UEG.K; cur = add('feComponentTransfer', `in="${cur}"`, ['R', 'G', 'B'].map((n, c) => `<feFunc${n} type="table" tableValues="${Array.from(l.v.subarray(c * K, c * K + K), v => Math.min(1, v + HALF).toFixed(4)).join(' ')}"/>`).join('')); }
-    else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
-  }
-  if (GR && !curvesId()) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
+  const UC = GR && !curvesId() ? curveLUTs().map(t => t.split(' ').map(Number)) : null; // 手で描いたカーブ (256 点)
+  const ucAt = (t, y) => { const f = clamp01(y) * (t.length - 1), i = Math.min(f | 0, t.length - 2), w = f - i; return t[i] + (t[i + 1] - t[i]) * w; };
+  let ucDone = false;
+  if (ch) ch.L.forEach((l, li) => { // UE のホイール (近似): 行列 → カーブ
+    if (l.t === 'c') {
+      const K = UEG.K, last = li === ch.L.length - 1 && UC; // 最後のカーブと手で描いたカーブを 1 枚の表にまとめる (8bit に丸める段を 1 つ減らす)
+      if (last) ucDone = true;
+      const tbl = c => last ? Array.from({ length: 256 }, (_, i) => { const x = i / 255 * (K - 1), j = Math.min(x | 0, K - 2), w = x - j, y = l.v[c * K + j] + (l.v[c * K + j + 1] - l.v[c * K + j]) * w; return Math.min(1, ucAt(UC[c], y) + HALF).toFixed(4); }).join(' ')
+        : Array.from(l.v.subarray(c * K, c * K + K), v => Math.min(1, v + HALF).toFixed(4)).join(' ');
+      cur = add('feComponentTransfer', `in="${cur}"`, ['R', 'G', 'B'].map((n, c) => `<feFunc${n} type="table" tableValues="${tbl(c)}"/>`).join(''));
+    } else { const v = l.v; cur = add('feColorMatrix', `in="${cur}" type="matrix" values="${[0, 1, 2].map(i => `${v[i * 4].toFixed(5)} ${v[i * 4 + 1].toFixed(5)} ${v[i * 4 + 2].toFixed(5)} 0 ${v[i * 4 + 3].toFixed(5)}`).join(' ')} 0 0 0 1 0"`); }
+  });
+  if (UC && !ucDone) { const L = curveLUTs(); cur = add('feComponentTransfer', `in="${cur}"`, `<feFuncR type="table" tableValues="${up(L[0])}"/><feFuncG type="table" tableValues="${up(L[1])}"/><feFuncB type="table" tableValues="${up(L[2])}"/>`); }
   if (splitInFilter) { // 境界の片側 (処理後) だけを残す。斜めの境界のため、多角形を描いた画像をマスクにする
     const w = stage.clientWidth, hgt = stage.clientHeight, poly = splitPoly(w, hgt).map(q => q.map(v => v.toFixed(1)).join(',')).join(' ');
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}"><polygon points="${poly}" fill="#fff"/></svg>`;
