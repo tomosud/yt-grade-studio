@@ -19,7 +19,7 @@ PROBE = """() => { const h = video ? (HIST.vids.get(video.id) || []) : [], med =
     kinds: h.reduce((o, c) => (o[c.kind] = (o[c.kind] || 0) + 1, o), {}), chips: h.slice(0, 40).map(c => [+c.t.toFixed(2), +c.e.toFixed(2), c.kind]),
     shown: !$('#hist').hidden, zoom: !$('#histZoom').hidden, span: histSpan(), tip: $('#histTip').hidden ? '' : $('#histTip').textContent,
     addMed: med(HIST.stats.add), addMax: Math.max(0, ...HIST.stats.add), drawMed: med(HIST.stats.draw), drawMax: Math.max(0, ...HIST.stats.draw),
-    liveMed: med(LIVE.stats.ms), steps: LIVE.stats.steps, cuts: LIVE.stats.cuts, st: [...document.querySelectorAll('.liveSt')].map(e => e.textContent) }; }"""
+    liveMed: med(LIVE.stats.ms), thumbs: HIST.thumbs, kb: +(HIST.bytes / 1024).toFixed(1), thMed: med(HIST.stats.thumb), thMax: Math.max(0, ...HIST.stats.thumb), worker: !!histW, tipImg: !$('#histTip').hidden && !$('#histTip img').hidden ? $('#histTip img').naturalWidth + 'x' + $('#histTip img').naturalHeight : '', steps: LIVE.stats.steps, cuts: LIVE.stats.cuts, st: [...document.querySelectorAll('.liveSt')].map(e => e.textContent) }; }"""
 
 
 def snap(p, out, name):

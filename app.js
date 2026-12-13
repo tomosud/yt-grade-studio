@@ -2225,7 +2225,7 @@ async function grRun() {
     const nt = await estimateNeutral([f], null);
     if (!video || video.id !== vid) return; // 推定の間に動画が替わった
     state.gnt = { ...nt, vid }; GRS.frame = f; GRS.vid = vid; update(); saveHash();
-    if (typeof histFix === 'function') histFix(state.gnt); // 再生した区間の帯 (hist.js) に確定の印
+    if (typeof histFix === 'function') histFix(state.gnt, c); // 再生した区間の帯 (hist.js) に確定の印 (c = 解析で読んだコマ。サムネイルにする)
   } catch (e) { console.error(e); GRS.err = 'De-grade estimate failed: ' + (e && e.message || e); }
   finally { DG.busy = false; GRS.msg = ''; rawView = false; tabUI(); if (typeof liveDrop === 'function') liveDrop(); } // 確定した: 再生中の仮の値をやめる
 }
@@ -2243,7 +2243,7 @@ async function dgRun(add) {
     DG.frames.push(f); if (DG.frames.length > 12) DG.frames.shift();
     $('#dgStatus').textContent = 'Estimating…';
     await dgEstimate();
-    if (typeof histFix === 'function') histFix(state.neutral); // 再生した区間の帯 (hist.js) に確定の印
+    if (typeof histFix === 'function') histFix(state.neutral, c); // 再生した区間の帯 (hist.js) に確定の印 (c = 解析で読んだコマ。サムネイルにする)
   } catch (e) { console.error(e); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); toast('De-grade failed'); }
   finally { DG.busy = false; rawView = false; if (typeof liveDrop === 'function') liveDrop(); } // 確定した: 再生中の仮の値をやめる
 }

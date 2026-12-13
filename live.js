@@ -88,7 +88,7 @@ async function liveStep() {
     if (nt.wb !== 'off') { ntWb(nt, [f]); L.g = fresh || !L.g ? nt.wbGain : lerpA(L.g, nt.wbGain, LIVE_EMA); nt.wbGain = L.g; }
     L.nt = nt; L.vid = vid; L.tab = tab; L.err = ''; L.frame = c;
     L.stats.steps++; done = true;
-    if (typeof histLive === 'function') histLive(tv, nt, fresh); // 再生した区間の帯 (hist.js): カットと数秒ごとにだけ足す
+    if (typeof histLive === 'function') histLive(tv, nt, fresh, c); // 再生した区間の帯 (hist.js): カットと数秒ごとにだけ足す (c = 読んだコマ。サムネイルにする)
     applyFilter();
     setTimeout(liveViews, 0); // 欄の描き直しは推定の時間 (負荷の守り) に数えない。別に測る
   } catch (e) { L.err = String(e && e.message || e); console.warn('live step failed', e); }
