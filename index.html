@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131130">
+<link rel="stylesheet" href="style.css?v=202612131216">
 </head>
 <body class="tab-dg">
 <header>
@@ -98,16 +98,15 @@
         <figure><canvas id="dgAfter" width="352" height="198"></canvas><figcaption>Neutral (estimated)</figcaption></figure>
       </div>
       <div class="phead sec"><b>LUT</b><span class="liveTag" title="Live: drawn from the de-grade that follows the video while it plays. Pause to analyze the frame and fix the values (only those are saved, sent and exported).">LIVE</span><small>left: gray curves · right: color shift · hover: the LUT</small></div>
-      <div class="lutrow">
-        <canvas id="lutLook" width="448" height="200" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-        <div class="lutinfo"><b>Look</b><small id="dgLookNote">neutral → this look</small>
-          <span><button id="dgLutUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
-          <span><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></span></div>
+      <div class="lutblk look">
+        <div class="luthead"><b>Look</b><small id="dgLookNote">neutral → this look</small></div>
+        <canvas id="lutLook" width="640" height="286" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
+        <div class="lutexp"><span class="lbl">Export look</span><button id="dgLutUE" title="Look LUT for Unreal Engine: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="Look LUT as a 33-point .cube (Resolve, Premiere, OBS…)">.cube</button><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></div>
       </div>
-      <div class="lutrow">
-        <canvas id="lutInv" width="448" height="200" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
-        <div class="lutinfo"><b>De-grade</b><small id="dgInvNote">original → neutral</small>
-          <span><button id="dgInvUE" title="Unreal Engine format: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="33-point .cube">.cube</button></span></div>
+      <div class="lutblk inv">
+        <div class="luthead"><b>De-grade</b><small id="dgInvNote">original → neutral</small></div>
+        <canvas id="lutInv" width="640" height="286" title="De-grade LUT: original video → neutral. Same plots as above. Hover to see the LUT itself."></canvas>
+        <div class="lutexp minor"><span class="lbl">Export de-grade (rarely needed)</span><button id="dgInvUE" title="De-grade LUT (original → neutral) for Unreal Engine: 256x16, 16-bit PNG">UE .png</button><button id="dgInvCube" title="De-grade LUT (original → neutral) as a 33-point .cube">.cube</button></div>
       </div>
       <p class="hint">The look LUT is the exact inverse of the de-grade.</p>
       <div class="sliders dgs">
@@ -245,9 +244,9 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131130"></script>
-<script src="uegrade.js?v=202612131130"></script>
-<script src="app.js?v=202612131130"></script>
-<script src="live.js?v=202612131130"></script>
+<script src="colorlab.js?v=202612131216"></script>
+<script src="uegrade.js?v=202612131216"></script>
+<script src="app.js?v=202612131216"></script>
+<script src="live.js?v=202612131216"></script>
 </body>
 </html>

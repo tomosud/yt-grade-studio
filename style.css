@@ -193,6 +193,20 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .lutinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lutinfo b { color: #fff; font-size: 11px; } .lutinfo small { color: var(--dim); }
 .lutinfo span { display: flex; gap: 4px; margin-top: 2px; } .lutinfo button { padding: 3px 8px; }
+/* ① De-grade の LUT: 図は列の幅いっぱい、書き出しは図の下。Look (黄) が主役、De-grade (青) は控えめ */
+.lutblk { --lc: #e0b23c; margin: 4px 0 10px; padding-left: 7px; border-left: 3px solid var(--lc); }
+.lutblk.inv { --lc: #4f86d9; }
+.luthead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
+.luthead b { color: var(--lc); font-size: 12px; letter-spacing: .02em; } .luthead small { color: var(--dim); }
+.lutblk canvas { display: block; width: 0; min-width: 100%; height: auto; aspect-ratio: 640 / 286; box-sizing: border-box; border: 1px solid var(--line); background: #000; }
+.lutexp { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.lutexp .lbl { flex: 0 0 auto; margin-right: 2px; font-size: 11px; font-weight: 600; color: #fff; }
+.lutexp button { flex: 1 1 0; min-width: 0; padding: 4px 6px; white-space: nowrap; }
+.lutexp:not(.minor) button:not(.primary) { border-color: #e0b23c99; }
+.lutexp.minor { margin-top: 3px; }
+.lutexp.minor .lbl { font-weight: 400; color: var(--dim); }
+.lutexp.minor button { flex: 0 0 auto; padding: 1px 8px; font-size: 11px; background: transparent; color: var(--dim); border-color: #4f86d966; }
+.lutexp.minor button:hover:not(:disabled) { color: var(--tx); border-color: #4f86d9; }
 #refsCol > .phead { position: sticky; top: 0; z-index: 2; background: var(--panel); padding-bottom: 4px; }
 #refs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px 4px; }
 #refs > .ref { grid-column: span 2; } /* + Image で足した写真は今までどおり 1 行に 2 枚 */
