@@ -33,8 +33,8 @@ function looksBGR(L, N) { // app.js の lutLooksBGR と同じ
     const t = Date.now(), im = await CL.decodePng(fs.readFileSync(f)), r = CL.lutFromStrip(im.rgb, im.w, im.h);
     const bgr = ueThumb || looksBGR(r.L, r.N); if (bgr) for (let i = 0; i < r.L.length; i += 3) { const v = r.L[i]; r.L[i] = r.L[i + 2]; r.L[i + 2] = v; }
     if (ueThumb) for (let i = 0; i < r.L.length; i++) r.L[i] = s2l(r.L[i]);
-    const T = c => CL.lutSample(r.L, r.N, c, [0, 0, 0]), fit = await LF.fitLut(T, fitOpt);
-    const row = { file: rel, bgr, stage: fit.stage, used: fit.used, grade: fit.grade, traits: fit.traits, dE: fit.dE, A: fit.stages.A.dE, B: fit.stages.B ? fit.stages.B.dE : null, C: fit.stages.C ? fit.stages.C.dE : null, P: fit.P, sec: (Date.now() - t) / 1000 };
+    const T = c => CL.lutSample(r.L, r.N, c, [0, 0, 0]), fit = await (fitOpt.v2 ? LF.fitLut2 : LF.fitLut)(T, fitOpt);
+    const row = { file: rel, bgr, stage: fit.stage, used: fit.used, grade: fit.grade, traits: fit.traits, dE: fit.dE, A: fit.stages.A ? fit.stages.A.dE : null, B: fit.stages.B ? fit.stages.B.dE : null, C: fit.stages.C ? fit.stages.C.dE : null, values: fit.values, valuesBefore: fit.valuesBefore, label: fit.label, dEfit: fit.dEfit, tried: fit.tried, P: fit.P, sec: (Date.now() - t) / 1000 };
     fs.appendFileSync(out, JSON.stringify(row) + '\n'); n++;
     fs.writeFileSync(out + '.progress.txt', `${done.size + n}/${todo.length} ${((Date.now() - t0) / n / 1000).toFixed(2)} s each, last ${rel} dE ${fit.dE.mean.toFixed(1)}\n`);
   }

@@ -19,22 +19,22 @@ const GRADES = {
 };
 (async () => {
   await UEG.ready;
-  { const t0 = Date.now(), f = await LF.fitLut(c => c.slice()); ok(f.used === 0 && f.dE.mean < 0.05 && UEG.isIdentity(f.P), `identity LUT → neutral wheels (used ${f.used}, ΔE ${f.dE.mean.toFixed(3)}, ${Date.now() - t0} ms)`); }
+  { const t0 = Date.now(), f = await LF.fitLut2(c => c.slice()); ok(f.used === 0 && f.dE.mean < 0.05 && UEG.isIdentity(f.P), `identity LUT → neutral wheels (values ${f.values}, ΔE ${f.dE.mean.toFixed(3)}, ${Date.now() - t0} ms)`); }
   for (const [nm, P0] of Object.entries(GRADES)) {
     const U = UEG.compile(P0), fn = c => U(c, [0, 0, 0]);
     for (const [fmt, N] of [['UE .png', 16], ['.cube', 33]]) {
       let L, n = N;
       if (N === 16) { const im = await CL.decodePng(await CL.lutToStripPng(CL.lutFromFn(fn, 16), 16)); ({ L, N: n } = CL.lutFromStrip(im.rgb, im.w, im.h)); }
       else ({ L, N: n } = CL.parseCube(CL.lutToCube(CL.lutFromFn(fn, 33), 33, 't')));
-      const t0 = Date.now(), f = await LF.fitLut(c => CL.lutSample(L, n, c, [0, 0, 0])), s = LF.stats(LF.gradeFn(f.P), c => fn(c));
-      ok(s.mean < 1.5 && f.grade === 'good', `${nm} via ${fmt}: back to the grade ΔE avg ${s.mean.toFixed(2)} max ${s.max.toFixed(1)}, ${f.used} values (${f.stage}), ${Date.now() - t0} ms`);
+      const t0 = Date.now(), f = await LF.fitLut2(c => CL.lutSample(L, n, c, [0, 0, 0])), s = LF.stats(LF.gradeFn(f.P), c => fn(c));
+      ok(s.mean < 1.5 && f.grade === 'good', `${nm} via ${fmt}: back to the grade ΔE avg ${s.mean.toFixed(2)} max ${s.max.toFixed(1)}, ${f.label}, ${Date.now() - t0} ms`);
     }
   }
   { // 色相のねじれ: 色相を明るさによらず 40 度ずつ回す向きが、色相ごとに逆 (赤寄りは +、青寄りは −)
     const twist = c => { const l = (c[0] + c[1] + c[2]) / 3, a = [c[0] - l, c[1] - l, c[2] - l], k = c[0] > c[2] ? 0.7 : -0.7, cs = Math.cos(k), sn = Math.sin(k);
       const u = (a[0] - a[1]) / Math.SQRT2, v = (a[0] + a[1] - 2 * a[2]) / Math.sqrt(6), u2 = u * cs - v * sn, v2 = u * sn + v * cs;
       const r = u2 / Math.SQRT2 + v2 / Math.sqrt(6), g = -u2 / Math.SQRT2 + v2 / Math.sqrt(6), b = -2 * v2 / Math.sqrt(6); return [r + l, g + l, b + l].map(x => Math.min(1, Math.max(0, x))); };
-    const f = await LF.fitLut(twist); ok(f.grade !== 'good' && f.traits.hueSd > 10, `hue twist LUT → ${f.grade} (ΔE ${f.dE.mean.toFixed(1)}), hue spread ${f.traits.hueSd.toFixed(0)}°`);
+    const f = await LF.fitLut2(twist); ok(f.grade !== 'good' && f.traits.hueSd > 10, `hue twist LUT → ${f.grade} (ΔE ${f.dE.mean.toFixed(1)}), hue spread ${f.traits.hueSd.toFixed(0)}°`);
   }
   console.log(fails ? `${fails} FAILED` : 'all ok'); process.exit(fails ? 1 : 0);
 })();

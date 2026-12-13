@@ -117,6 +117,81 @@
     if (opt.curves) { const f = gradeFn(res[pick].P), o = [0, 0, 0], ww = FIT_X.map((x, i) => (w ? w[i] : 1) / (1 + (dE(f(x, o), ys[i]) / 6) ** 2)), C = fitCurves(res[pick].P, T, ww); res.C = { P: res[pick].P, curves: C, dE: stats(gradeFn(res[pick].P, C), T) }; }
     return { P: res[pick].P, stage: pick, used: res[pick].used, dE: res[pick].dE, grade: grade(res[pick].dE), traits: traits(T), stages: res };
   }
+  /* ---------- 段階式の当てはめ (v2) ----------
+   * 値の名前 (uegrade.js の fitKeys と同じ): 'temp' 'tint' 'shMax' 'hiMin' 'hiMax'、ホイールは '範囲.行.成分' (成分 0..2 = R・G・B、3 = W)。
+   * 段: 0 = White Balance + Global の W → 1 = + Global の RGB → 2 = + 範囲の境 + S/M/H の W → 3 = + S/M/H の RGB。
+   * 次の段は、ずれ (ΔE 平均) が rel 以上かつ abs 以上減ったときだけ採る。そのあと値を減らす (RGB がほぼ同じなら W にまとめる・効かない値を既定に戻す・丸める) */
+  const ROWS5 = ['sat', 'con', 'gam', 'gain', 'off'], KEYS_ALL = (() => { const k = ['temp', 'tint', 'shMax', 'hiMin', 'hiMax']; for (const r of ['g', 's', 'm', 'h']) for (const w of ROWS5) for (let c = 0; c < 4; c++) k.push(`${r}.${w}.${c}`); return k; })();
+  const kGet = (P, k) => { const p = k.split('.'); return p.length === 1 ? P[k] : P[p[0]][p[1]][+p[2]]; };
+  const kSet = (P, k, v) => { const p = k.split('.'); if (p.length === 1) P[k] = v; else P[p[0]][p[1]][+p[2]] = v; };
+  const kTol = k => k === 'temp' ? 5 : k === 'tint' || k.length < 6 ? 5e-4 : 5e-4;
+  const moved = (P, D) => KEYS_ALL.filter(k => Math.abs(kGet(P, k) - kGet(D, k)) > kTol(k));
+  const STAGE_KEYS = [
+    ['temp', 'tint', ...ROWS5.map(w => `g.${w}.3`)],
+    ROWS5.flatMap(w => [0, 1, 2].map(c => `g.${w}.${c}`)),
+    ['shMax', 'hiMin', 'hiMax', ...['s', 'm', 'h'].flatMap(r => ROWS5.map(w => `${r}.${w}.3`))],
+    ['s', 'm', 'h'].flatMap(r => ROWS5.flatMap(w => [0, 1, 2].map(c => `${r}.${w}.${c}`))),
+  ];
+  const STAGE_NAME = ['WB + Global', 'Global RGB', 'Ranges', 'Ranges RGB'];
+  // ラベル: 動いた値の種類 → 「WB + Global + Shadows (6 values)」
+  function label(P, D) {
+    const m = moved(P, D), has = re => m.some(k => re.test(k)), parts = [];
+    if (has(/^(temp|tint)$/)) parts.push('WB'); if (has(/^g\./)) parts.push('Global');
+    for (const [r, n] of [['s', 'Shadows'], ['m', 'Midtones'], ['h', 'Highlights']]) if (has(new RegExp('^' + r + '\\.'))) parts.push(n);
+    if (has(/^(shMax|hiMin|hiMax)$/)) parts.push('Ranges');
+    return m.length ? `${parts.join(' + ')} (${m.length} value${m.length > 1 ? 's' : ''})` : 'No change';
+  }
+  async function fitLut2(T, opt = {}) {
+    const U = UEG(); await U.ready;
+    // opt.extra: 足す色 (Send: 映像のコマの色)。色の立方体と同じ重さの合計になるよう、extraW (既定 1) 倍で重みを付ける
+    const ex = opt.extra || [], X = ex.length ? FIT_X.concat(ex) : FIT_X, ys = X.map(x => T(x).slice()), D = opt.P0 ? U.validate(JSON.parse(JSON.stringify(opt.P0))) : U.DEF();
+    const cw = opt.weight === 'none' ? FIT_X.map(() => 1) : CHROMA_W, cs = cw.reduce((a, b) => a + b, 0);
+    const w0 = ex.length ? cw.concat(ex.map(() => cs / ex.length * (opt.extraW ?? 1))) : opt.weight === 'none' ? null : CHROMA_W, iters = opt.iters || 12, rel = opt.rel ?? 0.08, abs = opt.abs ?? 0.3, good = opt.goodEnough ?? 1;
+    const ev = P => { const e = stats(gradeFn(P), T); if (ex.length) e.extra = stats(gradeFn(P), T, ex); return e; }; // extra: 足した色 (コマ) でのずれ
+    const fitK = async (keys, P0, w) => (await U.fitKeys(X, ys, keys, { P0, w: w || undefined, iters, lamK: opt.lamK, onProgress: opt.onProgress && (it => opt.onProgress(stName, it)) })).P; // onProgress(段の名前, 回)
+    const robustW = P => { if (opt.robust === false) return w0; const f = gradeFn(P), o = [0, 0, 0], k = opt.robustK ?? 6; return X.map((x, i) => (w0 ? w0[i] : 1) / (1 + (dE(f(x, o), ys[i]) / k) ** 2)); };
+    const fitStage = async (keys, P0) => { let P = await fitK(keys, P0, w0); if (opt.robust !== false) P = await fitK(keys, P, robustW(P)); return P; };
+    const M = e => !e.extra ? e.mean : opt.focus === 'extra' ? e.extra.mean : (e.mean + e.extra.mean) / 2; // focus 'extra': コマの色だけで決める (Send) // 段を採るかの目安 (コマがあれば、コマと色の立方体の半々)
+    let best = { P: D, dE: ev(D), stage: -1, keys: [] }; const tried = [];
+    const t0 = Date.now(); let keys = [], stName = '';
+    const fixed = new Set(opt.fixed || []); // 動かさない値 (カーブ → ホイール: White Balance と範囲の境は今のまま)
+    if (opt.Pstart) best = { P: U.validate(JSON.parse(JSON.stringify(opt.Pstart))), dE: null, stage: 3, keys: [] }, best.dE = ev(best.P); // 当てはめ済みの値から値を減らすだけ (Send)
+    for (let st = 0; st < (opt.Pstart ? 0 : STAGE_KEYS.length); st++) {
+      if (M(best.dE) <= good) break;
+      keys = [...keys, ...STAGE_KEYS[st].filter(k => !fixed.has(k))]; stName = STAGE_NAME[st];
+      const P = await fitStage(keys, best.P), e = ev(P), gain = M(best.dE) - M(e);
+      const ok = gain >= abs && gain >= rel * M(best.dE);
+      tried.push({ stage: st, dE: e, ok, ms: Date.now() - t0 });
+      if (ok) best = { P, dE: e, stage: st, keys: keys.slice() };
+      else if (st >= 1 && opt.tryAll === false) break; // RGB や範囲で減らないなら、その先も減らないことが多い
+    }
+    const before = moved(best.P, D).length, Pfit = best.P;
+    const P = opt.sparse === false ? best.P : await simplify(best.P, T, D, opt, fitK, w0, ex);
+    const e = ev(P);
+    return { P, stage: best.stage, stageName: best.stage < 0 ? 'None' : STAGE_NAME[best.stage], used: usedCount(P), values: moved(P, D).length, valuesBefore: before, label: label(P, D), dE: e, dEfit: best.dE, grade: grade(e), traits: traits(T), tried, Pfit, stages: {} };
+  }
+  /* 値を減らす: ① RGB がほぼ同じ円盤は W にまとめる ② 効かない値を既定に戻す (動きの小さいものから。ずれの増えが tol 未満なら戻す)
+   * ③ 残った値だけで当てはめ直す ④ 丸める (Temp 10 K、ほかは 0.005 / 0.001) */
+  async function simplify(P0, T, D, opt, fitK, w0, ex = []) {
+    const tol = opt.sparseTol ?? 0.1, mergeTol = opt.mergeTol ?? 0.02, o = [0, 0, 0], U = UEG();
+    const SX = ex.length && opt.focus === 'extra' ? ex.filter((_, i) => i % Math.max(1, Math.ceil(ex.length / 400)) === 0) : ex.length ? SPARSE_X.concat(ex.filter((_, i) => i % Math.max(1, Math.ceil(ex.length / SPARSE_X.length)) === 0)) : SPARSE_X, ts = SX.map(x => T(x)); // コマの色も同じくらいの数だけ見る
+    const err = Q => { const f = U.compile(Q); let s = 0; for (let i = 0; i < SX.length; i++) s += dE(f(SX[i], o), ts[i]); return s / SX.length; };
+    let Q = JSON.parse(JSON.stringify(P0)), e0 = err(Q);
+    for (const r of ['g', 's', 'm', 'h']) for (const k of ROWS5) { // ①
+      const v = Q[r][k], add = k === 'off', rgb = v.slice(0, 3), m = rgb.reduce((a, b) => a + b, 0) / 3;
+      if (Math.max(...rgb) - Math.min(...rgb) > mergeTol || Math.abs(m - (add ? 0 : 1)) < 1e-6) continue;
+      const keep = v.slice(); Q[r][k] = add ? [0, 0, 0, v[3] + m] : [1, 1, 1, v[3] * m]; const e = err(Q); if (e - e0 < tol / 2) e0 = Math.min(e0, e); else Q[r][k] = keep;
+    }
+    const dev = k => Math.abs(kGet(Q, k) - kGet(D, k)) / (k === 'temp' ? 1000 : k === 'tint' ? 0.1 : k.length < 6 ? 0.1 : 0.2);
+    const cand = moved(Q, D).sort((a, b) => dev(a) - dev(b));
+    let tk = Date.now();
+    for (const k of cand) { const keep = kGet(Q, k); kSet(Q, k, kGet(D, k)); const e = err(Q); if (e - e0 < tol) e0 = Math.min(e0, e); else kSet(Q, k, keep); if (Date.now() - tk > 30) { await new Promise(r => setTimeout(r)); tk = Date.now(); } } // ② (30 ms ごとに画面へ返す)
+    const left = moved(Q, D);
+    if (left.length && opt.refit !== false) Q = await fitK(left, Q, w0); // ③
+    for (const k of moved(Q, D)) { const v = kGet(Q, k), st = k === 'temp' ? 10 : k.length < 6 ? 0.005 : 0.001; kSet(Q, k, Math.round(v / st) * st); }
+    for (const k of KEYS_ALL) if (Math.abs(kGet(Q, k) - kGet(D, k)) <= kTol(k)) kSet(Q, k, kGet(D, k)); // 既定にぴったり
+    return Q;
+  }
   /* LUT の性質 (ホイールで表せない動き): 彩度の高い 12 色相 (グレー 0.5 の周り) を通し、出力の色相のずれ (度) と彩度の比を見る。
    * hueSd: 色相のずれの色相ごとのばらつき (色相をねじる LUT ほど大きい)。satSd: 彩度の比のばらつき (特定の色だけ彩度を変える LUT ほど大きい)。
    * ホイールは色相によらず同じ動き (彩度・RGB 別の明るさ) しかできないので、どちらも大きい LUT は合わない */
@@ -138,6 +213,6 @@
     for (const r of UEG().RANGES) for (const k of UEG().ROWS) if (P[r][k].some((v, i) => Math.abs(v - D[r][k][i]) > 1e-3)) n++;
     return n;
   }
-  const api = { lab, dE, stats, traits, grade, samples, FIT_X, EVAL_X, fitLut, usedCount, gradeFn, spline, fitCurves, sparsify };
+  const api = { fitLut2, label, moved, KEYS_ALL, lab, dE, stats, traits, grade, samples, FIT_X, EVAL_X, fitLut, usedCount, gradeFn, spline, fitCurves, sparsify };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LutFit = api;
 })(typeof self !== 'undefined' ? self : globalThis);

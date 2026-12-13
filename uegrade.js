@@ -258,6 +258,69 @@
     for (let i = n - 1; i >= 0; i--) { let s = A[i * (n + 1) + n]; for (let j = i + 1; j < n; j++) s -= A[i * (n + 1) + j] * x[j]; x[i] = s / (A[i * (n + 1) + i] || 1e-12); }
     return x;
   }
+  /* ---------- 当てはめ (段階式): 値を選んで当てはめる ----------
+   * keys: 動かす値の名前。'temp' 'tint' 'shMax' 'hiMin' 'hiMax'、ホイールは '範囲.行.成分' (例 'g.sat.3' = Global Saturation の W、'm.gain.0' = Midtones Gain の R)。
+   * 損失: 表示の色を Oklab にした差 (見た目の差に近い。輝度と色味を同じ重さで)。opt.w: 色ごとの重み。opt.P0: 始めの値 (省くと既定)。
+   * White Balance を動かすときは、毎回シーン線形から作業色空間へ移し直す (遅くなるので、動かさないときは前もって計算)。
+   * 範囲の境は Shadows max < Highlights min − 0.05、Highlights max > Highlights min + 0.1 に保つ。返り値 { P, cost } */
+  const OK1 = [0.4122214708, 0.5363325363, 0.0514459929, 0.2119034982, 0.6806995451, 0.1073969566, 0.0883024619, 0.2817188376, 0.6299787005];
+  const OK2 = [0.2104542553, 0.7936177850, -0.0040720468, 1.9779984951, -2.4285922050, 0.4505937099, 0.0259040371, 0.7827717662, -0.8086757660];
+  const lut2l = new Float64Array(4097); for (let i = 0; i <= 4096; i++) lut2l[i] = s2l(i / 4096);
+  function oklab(c, o) { // 表示 sRGB (0..1) → Oklab
+    const l = [0, 1, 2].map(i => { const v = c[i] <= 0 ? 0 : c[i] >= 1 ? 1 : c[i], f = v * 4096, j = Math.min(f | 0, 4095); return lut2l[j] + (lut2l[j + 1] - lut2l[j]) * (f - j); });
+    const m = [0, 1, 2].map(i => Math.cbrt(OK1[i * 3] * l[0] + OK1[i * 3 + 1] * l[1] + OK1[i * 3 + 2] * l[2]));
+    for (let i = 0; i < 3; i++) o[i] = OK2[i * 3] * m[0] + OK2[i * 3 + 1] * m[1] + OK2[i * 3 + 2] * m[2];
+    return o;
+  }
+  const KLO = { temp: 2000, tint: -0.5, shMax: 0.01, hiMin: 0.1, hiMax: 1 }, KHI = { temp: 12000, tint: 0.5, shMax: 0.6, hiMin: 0.95, hiMax: 6 };
+  const KSC = { temp: 1000, tint: 0.1, shMax: 0.1, hiMin: 0.1, hiMax: 0.5 }; // 1 単位の大きさ (数値微分の刻みと罰の尺度)
+  function keyAcc(k) { // 値の名前 → { get, set, lo, hi, id, sc, lam }
+    if (k in KLO) return { get: P => P[k], set: (P, v) => { P[k] = v; }, lo: KLO[k], hi: KHI[k], id: DEF()[k], sc: KSC[k], lam: k === 'temp' || k === 'tint' ? 2e-8 : 1e-8 };
+    const [r, row, c] = k.split('.'), ci = +c;
+    return { get: P => P[r][row][ci], set: (P, v) => { P[r][row][ci] = v; }, lo: LO[row], hi: HI[row], id: row === 'off' ? 0 : 1, sc: row === 'off' ? 0.1 : 0.2, lam: r === 'g' ? 2e-8 : 1e-7 };
+  }
+  async function fitKeys(xs, ys, keys, opt = {}) {
+    await ready;
+    const N = xs.length, S = new Float64Array(N * 3), B0 = new Float64Array(N * 3), TL = new Float64Array(N * 3), X = new Float64Array(N * 3), W = new Float64Array(N).fill(1);
+    const s = [0, 0, 0], o = [0, 0, 0], t3 = [0, 0, 0];
+    for (let i = 0; i < N; i++) { toScene(xs[i], s); fwd(s, o); oklab(ys[i], t3); for (let c = 0; c < 3; c++) { S[i * 3 + c] = s[c]; B0[i * 3 + c] = o[c]; X[i * 3 + c] = xs[i][c]; TL[i * 3 + c] = t3[c]; } }
+    if (opt.w) { let m = 0; for (let i = 0; i < N; i++) m += opt.w[i]; for (let i = 0; i < N; i++) W[i] = Math.sqrt(opt.w[i] * N / m); }
+    const P = opt.P0 ? validate(JSON.parse(JSON.stringify(opt.P0))) : DEF(), acc = keys.map(keyAcc), wbFree = keys.some(k => k === 'temp' || k === 'tint');
+    const A = new Float64Array(N * 3), a = [0, 0, 0], b = [0, 0, 0], g = [0, 0, 0], q = [0, 0, 0], L = [0, 0, 0];
+    const prepA = () => { const M = m3(sRGB_2_AP1, wbMatrix(P.temp, P.tint)); for (let i = 0; i < N; i++) { s[0] = S[i * 3]; s[1] = S[i * 3 + 1]; s[2] = S[i * 3 + 2]; pre(s, M, a); A[i * 3] = a[0]; A[i * 3 + 1] = a[1]; A[i * 3 + 2] = a[2]; } };
+    if (!wbFree) prepA();
+    const forward = out => {
+      if (wbFree) prepA(); const C = compileCC(P); let e = 0;
+      for (let i = 0; i < N; i++) {
+        a[0] = A[i * 3]; a[1] = A[i * 3 + 1]; a[2] = A[i * 3 + 2]; ccAll(a, C, b); post(b, g);
+        for (let c = 0; c < 3; c++) { const v = X[i * 3 + c] + g[c] - B0[i * 3 + c]; q[c] = v < 0 ? 0 : v > 1 ? 1 : v; }
+        oklab(q, L); for (let c = 0; c < 3; c++) { const r = (L[c] - TL[i * 3 + c]) * W[i]; out[i * 3 + c] = r; e += r * r; }
+      }
+      return e / (N * 3);
+    };
+    const order = () => { P.shMax = Math.min(P.shMax, P.hiMin - 0.05); if (P.shMax < KLO.shMax) { P.shMax = KLO.shMax; P.hiMin = Math.max(P.hiMin, P.shMax + 0.05); } P.hiMax = Math.max(P.hiMax, P.hiMin + 0.1); };
+    const n = acc.length, get = () => acc.map(k => k.get(P) / k.sc), set = v => { acc.forEach((k, j) => k.set(P, Math.min(k.hi, Math.max(k.lo, v[j] * k.sc)))); order(); };
+    const id = acc.map(k => k.id / k.sc), lam = acc.map(k => k.lam * (opt.lamK ?? 1));
+    const pen = v => v.reduce((r, x, j) => r + lam[j] * (x - id[j]) ** 2, 0);
+    const res = new Float64Array(N * 3), r1 = new Float64Array(N * 3), J = new Float64Array(N * 3 * n), M = N * 3;
+    let v = get(), mu = 1e-3, cost = forward(res) + pen(v);
+    for (let it = 0; it < (opt.iters || 14); it++) {
+      for (let j = 0; j < n; j++) { const h = 1e-3, w = v.slice(); w[j] += h; set(w); forward(r1); for (let i = 0; i < M; i++) J[i * n + j] = (r1[i] - res[i]) / h; }
+      set(v);
+      const H = new Float64Array(n * n), gv = new Float64Array(n);
+      for (let i = 0; i < M; i++) { const ri = res[i], row = i * n; for (let p = 0; p < n; p++) { const jp = J[row + p]; if (jp === 0) continue; gv[p] += jp * ri; for (let k = p; k < n; k++) H[p * n + k] += jp * J[row + k]; } }
+      for (let p = 0; p < n; p++) { gv[p] = gv[p] / M + lam[p] * (v[p] - id[p]); for (let k = p; k < n; k++) { H[p * n + k] /= M; H[k * n + p] = H[p * n + k]; } H[p * n + p] += lam[p]; }
+      let dmax = 0; for (let p = 0; p < n; p++) dmax = Math.max(dmax, H[p * n + p]); for (let p = 0; p < n; p++) H[p * n + p] += 1e-6 * dmax; // ほとんど効かない値で解が飛ばないように
+      let ok = false;
+      for (let tries = 0; tries < 8 && !ok; tries++) {
+        const d = solve(H, gv, n, mu), w = v.map((x, j) => x - d[j]); set(w); const c1 = forward(r1) + pen(get());
+        if (c1 < cost) { v = get(); cost = c1; res.set(r1); mu = Math.max(mu / 3, 1e-7); ok = true; } else { mu *= 5; set(v); }
+      }
+      set(v); if (!ok) break;
+      if (opt.onProgress) opt.onProgress(it); await new Promise(r => setTimeout(r));
+    }
+    set(v); return { P, cost };
+  }
   // [R,G,B,W] を UE の画面と同じ見せ方に直す (効く値は変えない): 掛け算の値は最大の成分を W に移し、Offset は平均を W に移す
   function normalize(k, a) {
     const e = k === 'off' ? [a[0] + a[3], a[1] + a[3], a[2] + a[3]] : [a[0] * a[3], a[1] * a[3], a[2] * a[3]];
@@ -372,5 +435,5 @@ End Map
     return e / (N * 3) * 255;
   }
 
-  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, ready, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
+  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, fitKeys, oklab, ready, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
 })();

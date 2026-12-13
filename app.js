@@ -638,7 +638,7 @@ async function curvesFit() {
   if (LFIT.busy) { toast('Still fitting: wait a moment'); return null; }
   LFIT.busy = true; $('#curveFit').disabled = true; toast('Fitting the curves into the wheels…');
   try {
-    await UEG.ready; const f = gradeColorFn(), r = await LutFit.fitLut(c => f(c), { P0: JSON.parse(JSON.stringify(ueEff())) });
+    await UEG.ready; const f = gradeColorFn(), r = await LutFit.fitLut2(c => f(c), { P0: JSON.parse(JSON.stringify(ueEff())), fixed: ['temp', 'tint', 'shMax', 'hiMin', 'hiMax'] });
     setGrade({ ue: r.P, curves: DEF().curves, amt: 1, amtBase: null });
     const big = r.dE.mean > 2 || r.dE.max > 12;
     toastUndo(`Curves fitted into the wheels: color difference \u0394E avg ${r.dE.mean.toFixed(1)}, max ${r.dE.max.toFixed(0)}${big ? ' — part of the curve shape cannot be done with the wheels (small bends are smoothed out)' : ''}.`, () => hUndo());
@@ -2070,7 +2070,7 @@ addEventListener('keydown', e => {
 idb.keeps.all().then(a => { keeps = a.sort((p, q) => q.id - p.id); renderKeeps(); }).catch(e => { console.warn('IndexedDB keeps read failed', e); renderKeeps(); });
 /* ---------- Keep のファイル: 書き出し (全部 / 選んだもの / 1 件) と読み込み (全部 / 選んだもの) ----------
  * 形式: { format: "yt-grade-studio-keeps", version: 1, exported, keeps: [{ name, created, grade: { ue, curves, amt, amtBase }, thumb: "data:image/jpeg;base64,…", fit? }] }
- * fit: LUT から当てはめた Keep だけ。{ q: good | fair | poor, mean, max (ΔE), used, stage, why, from } (fitClean)。
+ * fit: LUT から当てはめた Keep だけ。{ q: good | fair | poor, mean, max (ΔE), label (動いた値 例 WB + Global (6 values)), why, from } (fitClean)。
  * グレードはパラメータ (LUT ではない。LUT のファイルを落とすと、ホイールの値に当てはめて入れる)。逆グレード・動画は入れない (Keep はグレードの設定だけ)。
  * 同じ内容 = グレードのパラメータが同じ (値を確かめ、既定で埋め、小数 4 桁に丸めて比べる。名前・サムネイル・日時は内容に入れない)。
  * 同じ内容は取り込まない (既にある Keep・組み込みのルック・同じファイルの前の項目)。内容が違って名前が同じなら、上書きせず名前に (2) を付けて足す */
@@ -2230,9 +2230,9 @@ function lutPaint(base, f, split) {
 const FIT_Q = { good: 'Close', fair: 'Approximate', poor: 'Rough' };
 function fitClean(f) {
   if (!f || typeof f !== 'object' || !FIT_Q[f.q]) return null; const num = v => typeof v === 'number' && Number.isFinite(v) ? Math.round(Math.min(Math.max(v, 0), 999) * 10) / 10 : 0;
-  return { q: f.q, mean: num(f.mean), max: num(f.max), used: Math.min(Math.max(Math.round(+f.used) || 0, 0), 99), stage: f.stage === 'B' ? 'B' : 'A', why: typeof f.why === 'string' ? f.why.slice(0, 160) : '', from: cleanName(f.from) };
+  return { q: f.q, mean: num(f.mean), max: num(f.max), label: typeof f.label === 'string' ? f.label.replace(/[^\w +()]/g, '').slice(0, 80) : '', why: typeof f.why === 'string' ? f.why.slice(0, 160) : '', from: cleanName(f.from) };
 }
-const fitText = f => `${FIT_Q[f.q]} match to the LUT${f.from ? ` "${f.from}"` : ''}: color difference ΔE avg ${f.mean.toFixed(1)}, max ${f.max.toFixed(0)} · ${f.used} wheel value${f.used === 1 ? '' : 's'} changed (${f.stage === 'A' ? 'Global only' : 'Global + Shadows / Midtones / Highlights'})${f.why ? ' · ' + f.why : ''}`;
+const fitText = f => `${FIT_Q[f.q]} match to the LUT${f.from ? ` "${f.from}"` : ''}: color difference \u0394E avg ${f.mean.toFixed(1)}, max ${f.max.toFixed(0)}${f.label ? ` \u00b7 ${f.label}` : ''}${f.why ? ` \u2014 ${f.why}` : ''}`; // label: 動いた値 (例 WB + Global (6 values))
 // 合わない理由 (LutFit.traits): 色相ごとに違う動きはホイールでは出せない
 function fitWhy(fit) {
   if (fit.grade === 'good') return '';
@@ -2252,8 +2252,8 @@ async function importLutFiles(fs) {
     for (const [i, f] of fs.entries()) {
       try {
         toast(fs.length > 1 ? `Fitting LUT ${i + 1} / ${fs.length} to the wheels: ${f.name}…` : `Fitting "${f.name}" to the wheels…`);
-        const r = await lutRead(f), T = c => CL.lutSample(r.L, r.N, c, [0, 0, 0]), fit = await LutFit.fitLut(T), name = cleanName(f.name.replace(/\.[^.]+$/, '')) || 'LUT';
-        const g = gradeClean({ ...gradeOf(DEF()), ue: fit.P }), fi = fitClean({ q: fit.grade, mean: fit.dE.mean, max: fit.dE.max, used: fit.used, stage: fit.stage, why: fitWhy(fit), from: name });
+        const r = await lutRead(f), T = c => CL.lutSample(r.L, r.N, c, [0, 0, 0]), fit = await LutFit.fitLut2(T), name = cleanName(f.name.replace(/\.[^.]+$/, '')) || 'LUT';
+        const g = gradeClean({ ...gradeOf(DEF()), ue: fit.P }), fi = fitClean({ q: fit.grade, mean: fit.dE.mean, max: fit.dE.max, label: fit.label, why: fitWhy(fit), from: name });
         const fg = withGrade(g, fullColorFn);
         out.push({ name, created: new Date().toISOString(), grade: g, fit: fi, thumb: await blobToURL(await lutPaint(base, fg)), preview: await blobToURL(await lutPaint(base, fg, T)), kind: r.kind + ' · ' + fitText({ ...fi, from: '' }) });
       } catch (e) { console.warn(f.name, e); bad.push(`${f.name}: ${e.message}`); }
@@ -2724,11 +2724,14 @@ async function dgToGrade() {
     for (const f of DG.frames) { const n = f.px.length / 3, step = Math.max(1, Math.floor(n / Math.ceil(900 / DG.frames.length))); for (let i = (step >> 1); i < n; i += step) add([f.px[i * 3], f.px[i * 3 + 1], f.px[i * 3 + 2]]); }
     if (!DG.frames.length) { let s = 3; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647; for (let i = 0; i < 700; i++) { const g = rnd(), k = 0.35 * rnd(); add([0, 1, 2].map(() => clamp01(g + (rnd() - 0.5) * k))); } }
     for (let i = 0; i <= 16; i++) { const x = [i / 16, i / 16, i / 16]; xs.push(x); ys.push([...look(x)]); }
-    const r = await UEG.fit(xs, ys, { onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
+    // 段階式 (LutFit.fitLut2): 少ない値から足し、効かない値は既定に戻す。コマの色を重く (extraW)、段を採るかはコマのずれで決める
+    const T = c => [...look(c)], fit = await LutFit.fitLut2(T, { extra: xs, extraW: 10, focus: 'extra', sparseTol: 0.03, rel: 0.05, abs: 0.1, onProgress: (lv, it) => { st.textContent = `Fitting UE wheels (${lv}, step ${it + 1})…`; } });
+    const mae = P => { const f = LutFit.gradeFn(P), o = [0, 0, 0]; let e = 0; xs.forEach((x, i) => { const y = f(x, o); for (let c = 0; c < 3; c++) e += Math.abs(y[c] - ys[i][c]); }); return e / (xs.length * 3) * 255; };
+    const r = { P: fit.P, mae: mae(fit.P), mae0: mae(UEG.DEF()), label: fit.label };
     // Grade の設定は「送ったルックだけ」にする: ホイール・ホワイトバランス・範囲 = 当てはめた値、カーブ = 対角線、全体の強さ = 1.00 (裏の元の値も消す)。
     // 前のグレードに手が入っていたら、数秒の Undo で戻せるようにする (Keep に入れたものは消えない)
     const g = { ...gradeOf(DEF()), ue: r.P }, had = !gradeIsDef() && JSON.stringify(gradeOf(state)) !== JSON.stringify(g);
-    const undo = had ? gradeUndoable(`Look sent: the previous grade (wheels, curves, amount) was replaced — fit error ${r.mae.toFixed(1)} / 255.`) : null;
+    const undo = had ? gradeUndoable(`Look sent: the previous grade (wheels, curves, amount) was replaced — fit error ${r.mae.toFixed(1)} / 255 · ${r.label}.`) : null;
     const src0 = video && !neutralForeign() ? { id: video.id, t: pOK() ? P().getCurrentTime() : null, f: DG.frames[DG.frames.length - 1] || null } : null;
     state.dgFirst = true; setGrade(g); TT.sent = ttGrade(); activeKeep = null; renderKeeps(); setTab('grade'); // Grade の絵 = 逆グレード → 当てはめたホイール = 元のルック
     if (src0 && video && video.id === src0.id) { // 同じ動画: ② の逆グレードも ① のこの値から始める (② で止めた次のコマから、そのコマで推定し直す)。同じコマを解析し直さない
@@ -2737,7 +2740,7 @@ async function dgToGrade() {
       update(); saveHash(); grUI();
     }
     DGS.sent = lookKey(); sendUI();
-    if (undo) undo(); else toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
+    if (undo) undo(); else toast(`Look sent to the wheels: ${r.label} · avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
     sentKeep(g, np, src0 && src0.f); // Send のたびに Keep に 1 件 (同じグレードがあれば足さずにそれを「最新」に)
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
