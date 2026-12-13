@@ -72,6 +72,13 @@ h1 span { color: var(--tx); font-weight: 400; }
 .keep { position: relative; flex: 0 0 auto; width: 96px; height: 54px; background: #111214; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; cursor: pointer; }
 .keep:hover { border-color: #888; }
 .keep.on { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc) inset; }
+/* Send で入った最新の Keep: NEW の札 + 縁 (入った直後は数回光る)。別の Keep・ルックに替えるまで */
+.keep.new { border-color: #7fd0ff; box-shadow: 0 0 0 1px #7fd0ff inset; }
+.keep .newTag { position: absolute; top: 2px; left: 2px; font-style: normal; font-size: 9px; font-weight: 700; letter-spacing: .05em; line-height: 13px; padding: 0 4px; border-radius: 3px; background: #7fd0ff; color: #08131a; }
+.keep.new:hover .newTag { display: none; }
+.keep.glow { animation: keepGlow 1s ease-in-out 3; }
+@keyframes keepGlow { 50% { box-shadow: 0 0 0 2px #7fd0ff inset, 0 0 12px 2px #7fd0ffaa; } }
+@media (prefers-reduced-motion: reduce) { .keep.glow { animation: none; } }
 .keep.pv { border: 1px dashed var(--acc); }
 #keepPv { position: absolute; z-index: 6; left: 50%; bottom: 10px; transform: translateX(-50%); pointer-events: none;
   background: #000b; color: var(--tx); border: 1px solid var(--acc); border-radius: 4px; padding: 3px 10px; font-size: 12px; white-space: nowrap; }
@@ -182,9 +189,21 @@ dialog .chk { margin: 4px 0; }
 #tabs em { font-style: normal; color: var(--dim); font-size: 16px; }
 #vidFor { color: var(--dim); font-size: 11px; white-space: nowrap; }
 #dgSend { position: sticky; bottom: -8px; z-index: 3; background: var(--panel); padding: 5px 0; margin: 4px 0; border-top: 1px solid var(--line); }
-#dgToGrade { width: 100%; padding: 9px 10px; display: flex; flex-direction: column; align-items: center; gap: 1px; white-space: normal; box-shadow: 0 0 0 2px #ff8c3a44; }
-#dgToGrade b { font-size: 14px; } #dgToGrade small { font-weight: 400; font-size: 10.5px; }
+#dgToGrade { width: 100%; padding: 8px 10px; display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; white-space: normal; box-shadow: 0 0 0 2px #ff8c3a44; }
+#dgToGrade b { font-size: 14px; }
+/* 丸 = タブの ① の丸と同じルックの色 (app.js の sendUI)。札: new look / ✓ sent */
+#dgToGrade .tsw { flex: none; width: 20px; height: 20px; border-radius: 50%; text-decoration: none; background: linear-gradient(90deg, #1a1a1a, #9e9e9e); box-shadow: 0 0 0 1.5px #0a0a0a, 0 0 0 3px #ffffffa6; }
+#dgToGrade .sst { font-weight: 600; font-size: 10px; letter-spacing: .03em; padding: 1px 6px; border-radius: 8px; }
+#dgToGrade .sst:empty { display: none; }
+#dgToGrade.unsent .sst { background: #1a1205; color: #ffc27a; }
+/* Send 済み: 落ち着いた見た目 (もう一度押すこともできる) */
+#dgToGrade.sent { background: #22252b; border-color: #ff8c3a66; color: var(--tx); box-shadow: none; font-weight: 400; }
+#dgToGrade.sent b { font-weight: 600; } #dgToGrade.sent .sst { color: #8fd18f; padding: 0; }
 #dgToGrade:disabled { opacity: .45; box-shadow: none; cursor: default; }
+/* 新しいルックが確定した直後: 3 回だけ脈打つ。動きを減らす設定では動かさず、色 (明るい縁) だけ */
+#dgToGrade.pulse { animation: sendPulse 1.1s ease-in-out 3; }
+@keyframes sendPulse { 0%, 100% { box-shadow: 0 0 0 2px #ff8c3a44; filter: none; } 50% { box-shadow: 0 0 0 4px #ffb066, 0 0 18px 4px #ff8c3acc; filter: brightness(1.15); } }
+@media (prefers-reduced-motion: reduce) { #dgToGrade.pulse { animation: none; } #dgToGrade.unsent { box-shadow: 0 0 0 3px #ffb066; } }
 #grSrc:empty { display: none; }
 #grSrc.warn { color: var(--acc); }
 body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
@@ -209,6 +228,15 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .luthead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 3px; }
 .luthead b { color: var(--lc); font-size: 12px; letter-spacing: .02em; } .luthead small { color: var(--dim); }
 .lutblk canvas { display: block; width: 0; min-width: 100%; height: auto; aspect-ratio: 640 / 286; box-sizing: border-box; border: 1px solid var(--line); background: #000; }
+/* De-grade (逆向き) の図は既定で畳む: 見出しの 1 行に小さい図だけ。開くと今の大きさの図と書き出し (app.js の lutDraw) */
+#invBlk > summary { list-style: none; cursor: pointer; align-items: center; margin-bottom: 0; }
+#invBlk > summary::-webkit-details-marker { display: none; }
+#invBlk > summary .more { margin-left: auto; font-size: 11px; color: var(--dim); }
+#invBlk > summary .more::after { content: 'show ▸'; } #invBlk[open] > summary .more::after { content: 'hide ▾'; }
+#invBlk > summary:hover .more { color: var(--tx); }
+#invBlk[open] > summary { margin-bottom: 3px; }
+.lutblk #lutInvMini { width: 88px; min-width: 0; height: 39px; aspect-ratio: auto; flex: none; }
+#invBlk[open] #lutInvMini { display: none; }
 .lutexp { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
 .lutexp .lbl { flex: 0 0 auto; margin-right: 2px; font-size: 11px; font-weight: 600; color: #fff; }
 .lutexp button { flex: 1 1 0; min-width: 0; padding: 4px 6px; white-space: nowrap; }

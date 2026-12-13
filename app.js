@@ -1737,7 +1737,7 @@ function drawScope() {
 
 /* ---------- keeps: グレードをサムネイル付きで IndexedDB に保存し、クリックで切り替える ---------- */
 const KEEP_MAX = 1000, keepBar = $('#keeps');
-let keeps = [], activeKeep = null, keepURLs = [];
+let keeps = [], activeKeep = null, keepURLs = []; let KEEPNEW = null; // Send で入った最新の Keep (sentKeep)
 function loadImg(src) {
   return new Promise((res, rej) => { const i = new Image(); i.crossOrigin = 'anonymous'; i.onload = () => res(i); i.onerror = rej; i.src = src; });
 }
@@ -1811,6 +1811,7 @@ async function builtinThumbsMake() {
 }
 function renderKeeps() {
   keepURLs.forEach(u => URL.revokeObjectURL(u)); keepURLs = [];
+  if (KEEPNEW != null && !sameId(activeKeep, KEEPNEW)) KEEPNEW = null; // NEW の札は、別の Keep・ルックに替えるまで
   const tile = k => {
     const d = document.createElement('div'); d.className = 'keep' + (k.builtin ? ' look' : '') + (sameId(k.id, activeKeep) ? ' on' : ''); d.dataset.id = k.id;
     if (k.builtin) {
@@ -1818,7 +1819,8 @@ function renderKeeps() {
       if (k.url) { const i = document.createElement('img'); i.alt = ''; i.src = k.url; d.append(i); }
       const n = document.createElement('span'); n.textContent = k.name; d.append(n); return d;
     }
-    d.title = `${k.name}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
+    d.title = `${k.name}${k.sent ? '\nKept automatically when the look was sent from ① De-grade' : ''}${sameId(k.id, KEEPNEW) ? ' (the latest)' : ''}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
+    if (sameId(k.id, KEEPNEW)) { d.classList.add('new'); const nb = document.createElement('em'); nb.className = 'newTag'; nb.textContent = 'NEW'; d.append(nb); }
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
     const acts = document.createElement('div'); acts.className = 'acts';
@@ -1885,6 +1887,36 @@ async function addKeep() {
   } catch (e) { console.error(e); toast(KEEP_DB[IDBK] || 'Could not save the keep'); }
 }
 $('#keepAdd').addEventListener('click', addKeep);
+/* Send のたびに、送ったルックを Keep に 1 件足す (sent: 'send' の印)。サムネイル = 解析したコマ (f.thumb) に、逆グレード → 送ったホイール (画面と同じ処理) を掛けた絵。
+ * 解析したコマが無い (保存から戻した) ときは見本の絵。名前 = "Sent 10:43 動画の題名"。同じグレード (取り込みと同じ gradeKey) が既にあれば足さず、それを「最新」にする。
+ * 最新の 1 件 (KEEPNEW) は NEW の札と光る縁: 一覧の先頭 (重複なら見える所までスクロール)。別の Keep・ルックに替えるまで。Send の Undo では Keep は消さない */
+async function sentKeep(g, np, f) {
+  try {
+    const key = gradeKey(g), same = keeps.find(k => gradeKey(keepGrade(k)) === key);
+    if (same) { KEEPNEW = activeKeep = same.id; renderKeeps(); keepShowNew(); return; }
+    if (keeps.length >= KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}): the sent look was not kept. Delete some Keeps`);
+    let thumb = null;
+    if (f && f.thumb) {
+      const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', { willReadFrequently: true });
+      const s = f.thumb, k = Math.max(W / s.width, H / s.height), tw = s.width * k, th = s.height * k; x.drawImage(s, (W - tw) / 2, (H - th) / 2, tw, th); // Keep と同じ 16:9 に (はみ出す分は切る)
+      const im = x.getImageData(0, 0, W, H), d = im.data, gf = withGrade(g, gradeColorFn);
+      for (let i = 0; i < d.length; i += 4) { const cc = gf(CL.cmcApply(np, [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255])); d[i] = cc[0] * 255; d[i + 1] = cc[1] * 255; d[i + 2] = cc[2] * 255; }
+      x.putImageData(im, 0, 0); thumb = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.82));
+    }
+    if (!thumb) thumb = await sampleThumb(g);
+    const t = new Date(), hm = `${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+    const r = video && !video.local ? recent.find(q => q.id === video.id) : null, title = video ? (video.local ? String(video.name || '').replace(/\.[^.]+$/, '') : r && (r.short || r.title) || '') : '';
+    const rec = { name: cleanName(`Sent ${hm}${title ? ' ' + title : ''}`), created: Date.now(), grade: g, thumb, sent: 'send' };
+    rec.id = await idb.keeps.put(rec); keeps.unshift(rec);
+    if (gradeKey(gradeOf(state)) === key) activeKeep = rec.id; // 保存の間にグレードを触っていなければ、今のグレード = この Keep
+    KEEPNEW = rec.id; renderKeeps(); keepShowNew();
+  } catch (e) { console.error(e); toast(KEEP_DB[IDBK] || 'Could not keep the sent look'); }
+}
+function keepShowNew() { // 最新の 1 件を見える所へ (先頭なら左端へ)
+  const el = KEEPNEW != null && keepBar.querySelector(`.keep[data-id="${KEEPNEW}"]`); if (!el) return;
+  if (el === keepBar.firstElementChild) keepBar.scrollLeft = 0; else el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  el.classList.remove('glow'); void el.offsetWidth; el.classList.add('glow');
+}
 // Keep のグレード。古い Keep (state を丸ごと保存していた) は、グレードの部分だけを取り出す (無い項目は既定)
 const keepGrade = k => gradeFrom(k.grade || k.state || {});
 /* Keep の名前をその場で変える: ✎ か、名前の上のダブルクリック。Enter = 確定、Esc = やめる、外を押す = 確定、空 = 元の名前のまま。
@@ -1924,6 +1956,7 @@ keepBar.addEventListener('click', async e => {
       setGrade(keepGrade(k)); activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
       // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
       for (const c of keepBar.children) c.classList.toggle('on', sameId(c.dataset.id, k.id));
+      if (KEEPNEW != null && !sameId(k.id, KEEPNEW)) { KEEPNEW = null; for (const c of keepBar.querySelectorAll('.keep.new')) { c.classList.remove('new', 'glow'); c.querySelector('.newTag')?.remove(); } } // NEW の札は別の Keep・ルックに替えたら外す
       { const rn = keepBar.querySelector('.rndName'); if (rn) rn.classList.add('old'); } // Random の札: 今のグレードはもう引いたルックではない
     }
   } catch (err) { console.error(err); toast('Keep operation failed'); }
@@ -2199,7 +2232,21 @@ async function estimateNeutral(frames, prev) {
   const method = $('#dgMethod').value, nt = ntUI(method, await framesP(frames, method), prev ? prev.wbGain : null);
   ntWb(nt, frames); return nt;
 }
-async function dgEstimate() { state.neutral = await estimateNeutral(DG.frames, state.neutral); dgSync(); update(); }
+async function dgEstimate() { state.neutral = await estimateNeutral(DG.frames, state.neutral); dgSync(); update(); sendUI(true); }
+/* "Send the look to ② Grade" のボタン: 解析で新しいルックが確定して、まだ Send していないとき (unsent) は目立たせ、確定した直後だけ数回脈打つ (pulse)。
+ * Send 済み (sent) は落ち着いた見た目。ボタンの丸 = タブの ① の丸と同じルックの色 (確定した値。再生中の仮の値は使わない: Send するのは確定の値) */
+const DGS = { sent: '', fresh: '' }; // sent: 最後に Send したルックの鍵、fresh: このページで解析して確定したルックの鍵 (どちらも保存しない。保存から戻したルックには new look の札を付けない)
+const lookKey = () => { const nt = state.neutral; return nt && nt.p ? JSON.stringify([nt.p, nt.tone, nt.color, nt.wb, nt.wbS, nt.wbGain]) : ''; };
+function sendUI(fresh) {
+  const b = $('#dgToGrade'), k = lookKey(), unsent = !!k && k !== DGS.sent, sent = !!k && !unsent;
+  b.classList.toggle('primary', !sent); b.classList.toggle('unsent', unsent); b.classList.toggle('sent', sent);
+  if (fresh) DGS.fresh = k;
+  b.querySelector('.sst').textContent = sent ? '✓ sent' : unsent && k === DGS.fresh ? 'new look' : '';
+  if (TT.grad.look) b.querySelector('.tsw').style.background = TT.grad.look;
+  if (fresh && unsent) { b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); } // 確定した直後: 数回だけ脈打つ (アニメーションを最初から)
+  if (!unsent) b.classList.remove('pulse');
+}
+$('#dgToGrade').addEventListener('animationend', e => e.currentTarget.classList.remove('pulse'));
 // ホワイトバランスのゲインを、推定器の補正 (いまのトーン / 色味の強さ) を掛けた後のフレームから測り直す
 function ntWb(nt, frames) {
   if (!nt || !nt.p || nt.wb === 'off' || !frames.length) return;
@@ -2296,7 +2343,9 @@ function lutSlices(cv, fn) { // LUT そのもの: 16 枚の青スライス (赤 
   }
   tx.putImageData(im, 0, 0); const x = cv.getContext('2d'); x.clearRect(0, 0, cv.width, cv.height); x.imageSmoothingEnabled = false; x.drawImage(t, 0, (cv.height - cv.width / 4) / 2, cv.width, cv.width / 4);
 }
-function lutDraw(cv, fn) { cv._fn = fn; (cv._hover ? lutSlices : lutViz)(cv, fn); }
+// De-grade の図 (#lutInv) は既定で畳む: 畳んでいる間は大きい図を描かず、見出しの小さい図 (#lutInvMini) だけを描く (再生中の追従の描き直しも小さい図だけ)
+function lutDraw(cv, fn) { cv._fn = fn; if (cv.id === 'lutInv' && !$('#invBlk').open) return lutViz($('#lutInvMini'), fn); (cv._hover ? lutSlices : lutViz)(cv, fn); }
+$('#invBlk').addEventListener('toggle', () => { const cv = $('#lutInv'); lutDraw(cv, cv._fn); });
 for (const id of ['#lutLook', '#lutInv', '#lutGrade']) { const cv = $(id); cv.addEventListener('pointerenter', () => { cv._hover = true; lutDraw(cv, cv._fn); }); cv.addEventListener('pointerleave', () => { cv._hover = false; lutDraw(cv, cv._fn); }); }
 function dgSync() { // パネルを state.neutral に合わせる
   const nt = state.neutral, has = !!(nt && nt.p), np = has ? neutralEff(nt) : null;
@@ -2488,7 +2537,9 @@ async function dgToGrade() {
       if (src0.t != null) DGA.done.grade = src0.id + '@' + src0.t;
       update(); saveHash(); grUI();
     }
+    DGS.sent = lookKey(); sendUI();
     if (undo) undo(); else toast(`Look sent to the wheels: avg error ${r.mae.toFixed(1)} / 255 (the look itself changes colors by ${r.mae0.toFixed(1)})`);
+    sentKeep(g, np, src0 && src0.f); // Send のたびに Keep に 1 件 (同じグレードがあれば足さずにそれを「最新」に)
   } catch (e) { console.error(e); toast('Could not fit the wheels'); } finally { DG.busy = false; dgSync(); }
 }
 $('#dgToGrade').addEventListener('click', dgToGrade);
@@ -2741,7 +2792,7 @@ function tabTint() {
       sw.title = t === 'dg' ? (fn ? 'Look extracted in ① De-grade' : 'No look extracted yet')
         : !fn ? 'No grade yet' : !TT.sent ? 'Current grade' : TT.sent === ttGrade() ? 'Current grade — same as the look sent from ①' : 'Current grade — changed since Send';
     }
-    flowDraw(); update(); // 流れの図と Split のラベルの丸も同じ色に
+    flowDraw(); update(); sendUI(); // 流れの図と Split のラベルの丸・Send のボタンの丸も同じ色に
   }, 120); // 待つ間に変わった値も、描くときに読むので取りこぼさない
 }
 function tabUI() {
