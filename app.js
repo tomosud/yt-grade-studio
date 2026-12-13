@@ -915,6 +915,7 @@ const LP = {
   ok: false,
   getPlayerState() { if (!LP.ok) return -1; if (isStill()) return 2; if (lv.ended) return 0; return lv.paused ? 2 : 1; }, // 静止画は常に一時停止として扱う
   getCurrentTime() { return lv.currentTime; },
+  getDuration() { return lv.duration; },
   seekTo(t) { const d = lv.duration; lv.currentTime = Math.max(0, Number.isFinite(d) ? Math.min(t, d - 0.001) : t); },
   playVideo() { if (isStill()) return; lv.play().catch(e => console.warn('play failed', e)); }, // 静止画は再生しない (live.js も動かない)
   pauseVideo() { if (!isStill()) lv.pause(); },
@@ -1234,12 +1235,23 @@ function stepFrame(dir) {
   stepT = t; stepAt = performance.now();
   P().seekTo(t, true);
 }
+// 秒で戻す・送る (±1 / ±5 秒)。一時停止中なら止まったまま、移動後のコマはコマ送りと同じ口 (stepT → 止まったコマの解析) に乗る。再生中なら再生を続ける。端で止まる
+function seekBy(sec) {
+  if (!pOK()) return toast('The player is not ready yet');
+  if (isStill()) return;
+  const fps = +$('#fps').value, d = P().getDuration ? P().getDuration() : NaN;
+  let t = Math.max(0, (curTime() || 0) + sec);
+  if (Number.isFinite(d) && d > 0) t = Math.min(t, Math.max(0, d - 1 / fps)); // 最後のコマ
+  stepT = t; stepAt = performance.now();
+  P().seekTo(t, true);
+}
 function togglePlay() {
   if (!pOK()) return toast('The player is not ready yet');
   P().getPlayerState() === 1 ? P().pauseVideo() : P().playVideo();
 }
 $('#stepB').addEventListener('click', () => stepFrame(-1));
 $('#stepF').addEventListener('click', () => stepFrame(1));
+for (const [id, s] of [['#back5', -5], ['#back1', -1], ['#fwd1', 1], ['#fwd5', 5]]) $(id).addEventListener('click', () => seekBy(s));
 $('#playBtn').addEventListener('click', togglePlay);
 setInterval(() => {
   const t = curTime(); if (t == null) return;
@@ -1511,6 +1523,7 @@ addEventListener('keydown', e => {
   else if (k === ',') stepFrame(-1);
   else if (k === '.') stepFrame(1);
   else if (k === 'k') togglePlay();
+  else if ((k === 'arrowleft' || k === 'arrowright') && !e.target.matches('input, [contenteditable]')) { e.preventDefault(); seekBy((k === 'arrowleft' ? -1 : 1) * (e.shiftKey ? 5 : 1)); } // ← / → = 1 秒、Shift = 5 秒 (つまみにフォーカスがあるときはつまみの矢印)
 });
 
 /* ---------- scopes (任意: タブキャプチャでグレーディング後の映像を解析) ---------- */

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131318">
+<link rel="stylesheet" href="style.css?v=202612131322">
 </head>
 <body class="tab-dg">
 <header>
@@ -161,9 +161,13 @@
     </div>
   </div>
   <div id="transport">
+    <span class="tbtns">
+    <button id="back5" class="sec" title="Back 5 seconds (Shift + ←)">−5s</button><button id="back1" class="sec" title="Back 1 second (←)">−1s</button>
     <button id="stepB" title="Step back one frame ( , )">◀ Frame</button>
     <button id="playBtn" title="Play / Pause (K)">▶ / ❚❚</button>
     <button id="stepF" title="Step forward one frame ( . )">Frame ▶</button>
+    <button id="fwd1" class="sec" title="Forward 1 second (→)">+1s</button><button id="fwd5" class="sec" title="Forward 5 seconds (Shift + →)">+5s</button>
+    </span>
     <select id="fps" title="Frame rate used for frame stepping">
       <option value="23.976">23.976 fps</option><option value="24">24 fps</option><option value="25">25 fps</option>
       <option value="29.97">29.97 fps</option><option value="30" selected>30 fps</option><option value="50">50 fps</option>
@@ -244,9 +248,9 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131318"></script>
-<script src="uegrade.js?v=202612131318"></script>
-<script src="app.js?v=202612131318"></script>
-<script src="live.js?v=202612131318"></script>
+<script src="colorlab.js?v=202612131322"></script>
+<script src="uegrade.js?v=202612131322"></script>
+<script src="app.js?v=202612131322"></script>
+<script src="live.js?v=202612131322"></script>
 </body>
 </html>
