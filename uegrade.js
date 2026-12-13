@@ -274,6 +274,14 @@
   }
   const KLO = { temp: 2000, tint: -0.5, shMax: 0.01, hiMin: 0.1, hiMax: 1 }, KHI = { temp: 12000, tint: 0.5, shMax: 0.6, hiMin: 0.95, hiMax: 6 };
   const KSC = { temp: 1000, tint: 0.1, shMax: 0.1, hiMin: 0.1, hiMax: 0.5 }; // 1 単位の大きさ (数値微分の刻みと罰の尺度)
+  /* opt.scale 'log': 中で解く変数の尺度をそろえる。掛け算の値 (Saturation / Contrast / Gamma / Gain) は対数 (0.15 = 1 単位)、
+   * Offset は 0.05、色温度はミレッド (1e6 / K、20 = 1 単位)、Tint 0.05。数値微分の刻みと罰が、どの値でも同じくらいの効きになる */
+  function keyAccLog(k) {
+    const a = keyAcc(k), row = k.split('.')[1];
+    const tf = k === 'temp' ? [v => 1e6 / v / 20, u => 1e6 / (u * 20)] : k === 'tint' ? [v => v / 0.05, u => u * 0.05] : k in KLO ? [v => v / a.sc, u => u * a.sc]
+      : row === 'off' ? [v => v / 0.05, u => u * 0.05] : [v => Math.log(Math.max(v, 1e-3)) / 0.15, u => Math.exp(u * 0.15)];
+    return { ...a, to: tf[0], from: tf[1] };
+  }
   function keyAcc(k) { // 値の名前 → { get, set, lo, hi, id, sc, lam }
     if (k in KLO) return { get: P => P[k], set: (P, v) => { P[k] = v; }, lo: KLO[k], hi: KHI[k], id: DEF()[k], sc: KSC[k], lam: k === 'temp' || k === 'tint' ? 2e-8 : 1e-8 };
     const [r, row, c] = k.split('.'), ci = +c;
@@ -285,7 +293,7 @@
     const s = [0, 0, 0], o = [0, 0, 0], t3 = [0, 0, 0];
     for (let i = 0; i < N; i++) { toScene(xs[i], s); fwd(s, o); oklab(ys[i], t3); for (let c = 0; c < 3; c++) { S[i * 3 + c] = s[c]; B0[i * 3 + c] = o[c]; X[i * 3 + c] = xs[i][c]; TL[i * 3 + c] = t3[c]; } }
     if (opt.w) { let m = 0; for (let i = 0; i < N; i++) m += opt.w[i]; for (let i = 0; i < N; i++) W[i] = Math.sqrt(opt.w[i] * N / m); }
-    const P = opt.P0 ? validate(JSON.parse(JSON.stringify(opt.P0))) : DEF(), acc = keys.map(keyAcc), wbFree = keys.some(k => k === 'temp' || k === 'tint');
+    const P = opt.P0 ? validate(JSON.parse(JSON.stringify(opt.P0))) : DEF(), acc = keys.map(opt.scale === 'log' ? keyAccLog : keyAcc), wbFree = keys.some(k => k === 'temp' || k === 'tint');
     const A = new Float64Array(N * 3), a = [0, 0, 0], b = [0, 0, 0], g = [0, 0, 0], q = [0, 0, 0], L = [0, 0, 0];
     const prepA = () => { const M = m3(sRGB_2_AP1, wbMatrix(P.temp, P.tint)); for (let i = 0; i < N; i++) { s[0] = S[i * 3]; s[1] = S[i * 3 + 1]; s[2] = S[i * 3 + 2]; pre(s, M, a); A[i * 3] = a[0]; A[i * 3 + 1] = a[1]; A[i * 3 + 2] = a[2]; } };
     if (!wbFree) prepA();
@@ -299,8 +307,9 @@
       return e / (N * 3);
     };
     const order = () => { P.shMax = Math.min(P.shMax, P.hiMin - 0.05); if (P.shMax < KLO.shMax) { P.shMax = KLO.shMax; P.hiMin = Math.max(P.hiMin, P.shMax + 0.05); } P.hiMax = Math.max(P.hiMax, P.hiMin + 0.1); };
-    const n = acc.length, get = () => acc.map(k => k.get(P) / k.sc), set = v => { acc.forEach((k, j) => k.set(P, Math.min(k.hi, Math.max(k.lo, v[j] * k.sc)))); order(); };
-    const id = acc.map(k => k.id / k.sc), lam = acc.map(k => k.lam * (opt.lamK ?? 1));
+    const to = (k, v) => k.to ? k.to(v) : v / k.sc, from = (k, u) => k.from ? k.from(u) : u * k.sc;
+    const n = acc.length, get = () => acc.map(k => to(k, k.get(P))), set = v => { acc.forEach((k, j) => k.set(P, Math.min(k.hi, Math.max(k.lo, from(k, v[j]))))); order(); };
+    const id = acc.map(k => to(k, k.id)), lam = acc.map(k => k.lam * (opt.lamK ?? 1));
     const pen = v => v.reduce((r, x, j) => r + lam[j] * (x - id[j]) ** 2, 0);
     const res = new Float64Array(N * 3), r1 = new Float64Array(N * 3), J = new Float64Array(N * 3 * n), M = N * 3;
     let v = get(), mu = 1e-3, cost = forward(res) + pen(v);

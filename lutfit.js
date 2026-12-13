@@ -124,14 +124,81 @@
   const ROWS5 = ['sat', 'con', 'gam', 'gain', 'off'], KEYS_ALL = (() => { const k = ['temp', 'tint', 'shMax', 'hiMin', 'hiMax']; for (const r of ['g', 's', 'm', 'h']) for (const w of ROWS5) for (let c = 0; c < 4; c++) k.push(`${r}.${w}.${c}`); return k; })();
   const kGet = (P, k) => { const p = k.split('.'); return p.length === 1 ? P[k] : P[p[0]][p[1]][+p[2]]; };
   const kSet = (P, k, v) => { const p = k.split('.'); if (p.length === 1) P[k] = v; else P[p[0]][p[1]][+p[2]] = v; };
-  const kTol = k => k === 'temp' ? 5 : k === 'tint' || k.length < 6 ? 5e-4 : 5e-4;
+  const kTol = k => k === 'temp' ? 5 : k.includes('.off.') ? 5e-5 : 5e-4; // Offset は暗部で効くので細かく
   const moved = (P, D) => KEYS_ALL.filter(k => Math.abs(kGet(P, k) - kGet(D, k)) > kTol(k));
+  const countValues = (P, D) => moved(D ? P : canon(P), D || UEG().DEF()).length; // 既定から動いた値の数 (R・G・B・W・Temp などを 1 つずつ)
   const STAGE_KEYS = [
     ['temp', 'tint', ...ROWS5.map(w => `g.${w}.3`)],
     ROWS5.flatMap(w => [0, 1, 2].map(c => `g.${w}.${c}`)),
     ['shMax', 'hiMin', 'hiMax', ...['s', 'm', 'h'].flatMap(r => ROWS5.map(w => `${r}.${w}.3`))],
     ['s', 'm', 'h'].flatMap(r => ROWS5.flatMap(w => [0, 1, 2].map(c => `${r}.${w}.${c}`))),
   ];
+  /* ---------- 同じ変換のまま、動く値がいちばん少ない表し方に直す ----------
+   * ① Contrast・Gamma・Gain は 1 チャンネルで y = A·x^B + O の (A, B) しか作らない (A = Gain·0.18^((1−C)/γ)、B = C/γ)。
+   *    帯ごとの (A, B) を、Gamma = 1 (Contrast と Gain) / Contrast = 1 (Gamma と Gain) / Gain = 1 (Contrast と Gamma) / 今のまま のどれかで表す。
+   * ② S/M/H を使うとき、効く値は Global × 帯 (Offset は Global + 帯)。チャンネルごとに Global を「3 帯に共通の値」か既定にして、帯は残りだけにする。
+   * ③ 円盤ごとに R・G・B・W を、既定から動く値が少なくなるよう分ける (W = 既定 か R・G・B のどれか)。
+   * 動く値の数がいちばん少ない表し方を採る (同じなら動きの小さい方)。変換は変わらない (近い値をそろえる分 tol だけ) */
+  const LN18 = Math.log(0.18);
+  function canon(P0, tol = 5e-4) {
+    const U = UEG(), P = U.validate(JSON.parse(JSON.stringify(P0))), D = U.DEF(), R5 = ROWS5;
+    const smh = !['s', 'm', 'h'].every(b => U.regIdentity(P[b])), bands = smh ? ['s', 'm', 'h'] : ['g'];
+    // 帯ごとの効く値 e[b][row][i]
+    const e = {}; for (const b of bands) { e[b] = {}; for (const k of R5) { const G = U.eff(P.g, k), B = smh ? U.eff(P[b], k) : null; e[b][k] = [0, 1, 2].map(i => k === 'off' ? G[i] + (B ? B[i] : 0) : G[i] * (B ? B[i] : 1)); } }
+    const same = (a, b, k) => k === 'off' ? Math.abs(a - b) <= tol / 5 : Math.abs(Math.log(Math.max(a, 1e-6) / Math.max(b, 1e-6))) <= tol;
+    const def = k => k === 'off' ? 0 : 1, dev = (a, b, k) => k === 'off' ? Math.abs(a - b) : Math.abs(Math.log(Math.max(a, 1e-6) / Math.max(b, 1e-6)));
+    // ③: 3 つの値 → [R, G, B, W] と動く値の数
+    const rgbw = (v, k) => {
+      let best = null;
+      for (const W of [def(k), ...v]) {
+        const rgb = v.map(x => k === 'off' ? x - W : x / (W || 1e-9)), q = [...rgb, W];
+        const n = (same(W, def(k), k) ? 0 : 1) + rgb.filter(x => !same(x, def(k), k)).length, m = q.reduce((a, x) => a + dev(x, def(k), k), 0);
+        if (!best || n < best.n || (n === best.n && m < best.m - 1e-9)) best = { q, n, m };
+      }
+      return best;
+    };
+    let best = null;
+    for (const mode of ['keep', 'gam1', 'con1', 'gain1']) {
+      // ①: 帯・チャンネルごとに (C, γ, G) を選び直す
+      const ee = {}; let okR = true;
+      for (const b of bands) {
+        ee[b] = { sat: e[b].sat, off: e[b].off, con: [], gam: [], gain: [] };
+        for (let i = 0; i < 3; i++) {
+          const C = e[b].con[i], g = e[b].gam[i], G = e[b].gain[i], Bx = C / g, A = G * Math.pow(0.18, (1 - C) / g);
+          let c2 = C, g2 = g, G2 = G;
+          if (mode === 'gam1') { g2 = 1; c2 = Bx; G2 = A / Math.pow(0.18, 1 - Bx); }
+          else if (mode === 'con1') { c2 = 1; g2 = 1 / Bx; G2 = A; }
+          else if (mode === 'gain1') { if (!(A > 0)) { okR = false; break; } const ig = Bx + Math.log(A) / LN18; if (!(ig > 0)) { okR = false; break; } g2 = 1 / ig; c2 = Bx * g2; G2 = 1; }
+          for (const [k, v] of [['con', c2], ['gam', g2], ['gain', G2]]) { if (!(v >= 0.02 && v <= 8)) okR = false; ee[b][k].push(v); }
+        }
+      }
+      if (!okR) continue;
+      // ②: Global と帯に分ける
+      const Q = U.DEF(); Q.temp = P.temp; Q.tint = P.tint; Q.shMax = P.shMax; Q.hiMin = P.hiMin; Q.hiMax = P.hiMax; let n = 0, m = 0;
+      for (const k of R5) {
+        const gv = [0, 0, 0], bv = {}; for (const b of bands) bv[b] = [0, 0, 0];
+        for (let i = 0; i < 3; i++) {
+          const vs = bands.map(b => ee[b][k][i]);
+          if (!smh) { gv[i] = vs[0]; continue; }
+          let bc = null;
+          for (const g of [def(k), ...vs]) {
+            const r = vs.map(v => k === 'off' ? v - g : v / g), c = (same(g, def(k), k) ? 0 : 1) + r.filter(x => !same(x, def(k), k)).length, mm = dev(g, def(k), k) + r.reduce((a, x) => a + dev(x, def(k), k), 0);
+            if (!bc || c < bc.c || (c === bc.c && mm < bc.mm - 1e-9)) bc = { g, r, c, mm };
+          }
+          gv[i] = bc.g; bands.forEach((b, j) => { bv[b][i] = bc.r[j]; });
+        }
+        const rg = rgbw(gv, k); Q.g[k] = rg.q; n += rg.n; m += rg.m;
+        if (smh) for (const b of bands) { const rb = rgbw(bv[b], k); Q[b][k] = rb.q; n += rb.n; m += rb.m; }
+      }
+      if (!best || n < best.n || (n === best.n && m < best.m - 1e-9)) best = { Q, n, m, mode };
+    }
+    const orig = moved(P, D).length; // 元の表し方の方が少なければそのまま
+    if (orig < best.n || (orig === best.n && best.mode !== 'keep' && false)) best = { Q: P, n: orig, m: 0, mode: 'orig' };
+    const Q = best.Q;
+    if (!['s', 'm', 'h'].some(b => !U.regIdentity(Q[b]))) { Q.shMax = D.shMax; Q.hiMin = D.hiMin; Q.hiMax = D.hiMax; } // 帯を使わないなら境は効かない
+    for (const k of KEYS_ALL) if (Math.abs(kGet(Q, k) - kGet(D, k)) <= kTol(k)) kSet(Q, k, kGet(D, k));
+    Q._mode = best.mode; return Q;
+  }
   const STAGE_NAME = ['WB + Global', 'Global RGB', 'Ranges', 'Ranges RGB'];
   // ラベル: 動いた値の種類 → 「WB + Global + Shadows (6 values)」
   function label(P, D) {
@@ -146,9 +213,9 @@
     // opt.extra: 足す色 (Send: 映像のコマの色)。色の立方体と同じ重さの合計になるよう、extraW (既定 1) 倍で重みを付ける
     const ex = opt.extra || [], X = ex.length ? FIT_X.concat(ex) : FIT_X, ys = X.map(x => T(x).slice()), D = opt.P0 ? U.validate(JSON.parse(JSON.stringify(opt.P0))) : U.DEF();
     const cw = opt.weight === 'none' ? FIT_X.map(() => 1) : CHROMA_W, cs = cw.reduce((a, b) => a + b, 0);
-    const w0 = ex.length ? cw.concat(ex.map(() => cs / ex.length * (opt.extraW ?? 1))) : opt.weight === 'none' ? null : CHROMA_W, iters = opt.iters || 12, rel = opt.rel ?? 0.08, abs = opt.abs ?? 0.3, good = opt.goodEnough ?? 1;
+    const w0 = ex.length ? cw.concat(ex.map(() => cs / ex.length * (opt.extraW ?? 1))) : opt.weight === 'none' ? null : CHROMA_W, iters = opt.iters || 12, rel = opt.rel ?? 0.08, abs = opt.abs ?? 0.3, good = opt.goodEnough ?? 0.5;
     const ev = P => { const e = stats(gradeFn(P), T); if (ex.length) e.extra = stats(gradeFn(P), T, ex); return e; }; // extra: 足した色 (コマ) でのずれ
-    const fitK = async (keys, P0, w) => (await U.fitKeys(X, ys, keys, { P0, w: w || undefined, iters, lamK: opt.lamK, onProgress: opt.onProgress && (it => opt.onProgress(stName, it)) })).P; // onProgress(段の名前, 回)
+    const fitK = async (keys, P0, w) => (await U.fitKeys(X, ys, keys, { P0, w: w || undefined, iters, lamK: opt.lamK, scale: opt.scale, onProgress: opt.onProgress && (it => opt.onProgress(stName, it)) })).P; // onProgress(段の名前, 回)
     const robustW = P => { if (opt.robust === false) return w0; const f = gradeFn(P), o = [0, 0, 0], k = opt.robustK ?? 6; return X.map((x, i) => (w0 ? w0[i] : 1) / (1 + (dE(f(x, o), ys[i]) / k) ** 2)); };
     const fitStage = async (keys, P0) => { let P = await fitK(keys, P0, w0); if (opt.robust !== false) P = await fitK(keys, P, robustW(P)); return P; };
     const M = e => !e.extra ? e.mean : opt.focus === 'extra' ? e.extra.mean : (e.mean + e.extra.mean) / 2; // focus 'extra': コマの色だけで決める (Send) // 段を採るかの目安 (コマがあれば、コマと色の立方体の半々)
@@ -172,25 +239,36 @@
   }
   /* 値を減らす: ① RGB がほぼ同じ円盤は W にまとめる ② 効かない値を既定に戻す (動きの小さいものから。ずれの増えが tol 未満なら戻す)
    * ③ 残った値だけで当てはめ直す ④ 丸める (Temp 10 K、ほかは 0.005 / 0.001) */
+  /* 値を減らす: ① 動く値がいちばん少ない表し方に直す (canon。変換は変わらない) ② 値を 1 つずつ既定に戻してみる。
+   * 戻した直後のずれの増えが tol 未満なら戻す。そうでなくても 5 倍未満なら、残りの値を当てはめ直してから比べる (重なった値は、ほかの値が引き受けられる)。
+   * 削る順: 範囲の境 → 帯の色の差 → 帯の W → Global の色の差 → WB → Global の W (同じ組の中は動きの小さい順)
+   * ③ 残った値だけで当てはめ直す ④ もう一度 ① → 丸める (Temp 10 K、Offset 0.0001、ほか 0.001) */
+  const PRIO = k => /^(shMax|hiMin|hiMax)$/.test(k) ? 0 : /^[smh]\.\w+\.[012]$/.test(k) ? 1 : /^[smh]\./.test(k) ? 2 : /^g\.\w+\.[012]$/.test(k) ? 3 : /^(temp|tint)$/.test(k) ? 4 : 5;
   async function simplify(P0, T, D, opt, fitK, w0, ex = []) {
-    const tol = opt.sparseTol ?? 0.1, mergeTol = opt.mergeTol ?? 0.02, o = [0, 0, 0], U = UEG();
-    const SX = ex.length && opt.focus === 'extra' ? ex.filter((_, i) => i % Math.max(1, Math.ceil(ex.length / 400)) === 0) : ex.length ? SPARSE_X.concat(ex.filter((_, i) => i % Math.max(1, Math.ceil(ex.length / SPARSE_X.length)) === 0)) : SPARSE_X, ts = SX.map(x => T(x)); // コマの色も同じくらいの数だけ見る
+    const tol = opt.sparseTol ?? 0.1, o = [0, 0, 0], U = UEG(), useCanon = !opt.P0 && opt.canon !== false;
+    const SX = ex.length && opt.focus === 'extra' ? ex.filter((_, i) => i % Math.max(1, Math.ceil(ex.length / 400)) === 0) : ex.length ? SPARSE_X.concat(ex.filter((_, i) => i % Math.max(1, Math.ceil(ex.length / SPARSE_X.length)) === 0)) : SPARSE_X, ts = SX.map(x => T(x));
     const err = Q => { const f = U.compile(Q); let s = 0; for (let i = 0; i < SX.length; i++) s += dE(f(SX[i], o), ts[i]); return s / SX.length; };
-    let Q = JSON.parse(JSON.stringify(P0)), e0 = err(Q);
-    for (const r of ['g', 's', 'm', 'h']) for (const k of ROWS5) { // ①
-      const v = Q[r][k], add = k === 'off', rgb = v.slice(0, 3), m = rgb.reduce((a, b) => a + b, 0) / 3;
-      if (Math.max(...rgb) - Math.min(...rgb) > mergeTol || Math.abs(m - (add ? 0 : 1)) < 1e-6) continue;
-      const keep = v.slice(); Q[r][k] = add ? [0, 0, 0, v[3] + m] : [1, 1, 1, v[3] * m]; const e = err(Q); if (e - e0 < tol / 2) e0 = Math.min(e0, e); else Q[r][k] = keep;
-    }
-    const dev = k => Math.abs(kGet(Q, k) - kGet(D, k)) / (k === 'temp' ? 1000 : k === 'tint' ? 0.1 : k.length < 6 ? 0.1 : 0.2);
-    const cand = moved(Q, D).sort((a, b) => dev(a) - dev(b));
+    const refitSub = async (keys, Q) => keys.length ? (await U.fitKeys(SX, ts, keys, { P0: Q, iters: opt.subIters || 5 })).P : Q;
+    let Q = JSON.parse(JSON.stringify(P0)); if (useCanon) Q = canon(Q);
+    let e0 = err(Q), refits = 0;
+    const dev = k => Math.abs(kGet(Q, k) - kGet(D, k)) / (k === 'temp' ? 1000 : k === 'tint' ? 0.1 : k.length < 6 ? 0.1 : k.includes('.off.') ? 0.05 : 0.2);
+    const cand = moved(Q, D).sort((a, b) => PRIO(a) - PRIO(b) || dev(a) - dev(b));
     let tk = Date.now();
-    for (const k of cand) { const keep = kGet(Q, k); kSet(Q, k, kGet(D, k)); const e = err(Q); if (e - e0 < tol) e0 = Math.min(e0, e); else kSet(Q, k, keep); if (Date.now() - tk > 30) { await new Promise(r => setTimeout(r)); tk = Date.now(); } } // ② (30 ms ごとに画面へ返す)
+    for (const k of cand) {
+      if (Math.abs(kGet(Q, k) - kGet(D, k)) <= kTol(k)) continue;
+      const keep = JSON.parse(JSON.stringify(Q)); kSet(Q, k, kGet(D, k)); let e = err(Q);
+      if (e - e0 >= tol && e - e0 < 5 * tol && opt.refitDrop !== false && refits < (opt.maxRefits ?? 6)) { // 残りを当てはめ直して比べる
+        refits++; const R = await refitSub(moved(Q, D), Q), e2 = err(R); if (e2 < e) { Q = R; e = e2; }
+      }
+      if (e - e0 < tol) e0 = Math.min(e0, e); else Q = keep;
+      if (Date.now() - tk > 30) { await new Promise(r => setTimeout(r)); tk = Date.now(); } // 30 ms ごとに画面へ返す
+    }
     const left = moved(Q, D);
-    if (left.length && opt.refit !== false) Q = await fitK(left, Q, w0); // ③
-    for (const k of moved(Q, D)) { const v = kGet(Q, k), st = k === 'temp' ? 10 : k.length < 6 ? 0.005 : 0.001; kSet(Q, k, Math.round(v / st) * st); }
+    if (left.length && opt.refit !== false) { const R = await fitK(left, Q, w0); if (err(R) <= err(Q) + 1e-6) Q = R; } // ③
+    if (useCanon) Q = canon(Q); // ④
+    for (const k of moved(Q, D)) { const v = kGet(Q, k), st = k === 'temp' ? 10 : k.length < 6 ? 0.005 : k.includes('.off.') ? 1e-4 : 0.001; kSet(Q, k, Math.round(v / st) * st); }
     for (const k of KEYS_ALL) if (Math.abs(kGet(Q, k) - kGet(D, k)) <= kTol(k)) kSet(Q, k, kGet(D, k)); // 既定にぴったり
-    return Q;
+    delete Q._mode; return Q;
   }
   /* LUT の性質 (ホイールで表せない動き): 彩度の高い 12 色相 (グレー 0.5 の周り) を通し、出力の色相のずれ (度) と彩度の比を見る。
    * hueSd: 色相のずれの色相ごとのばらつき (色相をねじる LUT ほど大きい)。satSd: 彩度の比のばらつき (特定の色だけ彩度を変える LUT ほど大きい)。
@@ -213,6 +291,6 @@
     for (const r of UEG().RANGES) for (const k of UEG().ROWS) if (P[r][k].some((v, i) => Math.abs(v - D[r][k][i]) > 1e-3)) n++;
     return n;
   }
-  const api = { fitLut2, label, moved, KEYS_ALL, lab, dE, stats, traits, grade, samples, FIT_X, EVAL_X, fitLut, usedCount, gradeFn, spline, fitCurves, sparsify };
+  const api = { fitLut2, canon, label, moved, countValues, KEYS_ALL, lab, dE, stats, traits, grade, samples, FIT_X, EVAL_X, fitLut, usedCount, gradeFn, spline, fitCurves, sparsify };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.LutFit = api;
 })(typeof self !== 'undefined' ? self : globalThis);
