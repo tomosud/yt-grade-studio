@@ -2580,6 +2580,23 @@ function refsZoomPaint(L = refsLut()) {
   const gr = curTab() === 'grade';
   z.lastElementChild.textContent = REFS.hoverRaw ? `Original — release to show the ${gr ? 'grade' : 'look'}` : L ? `${gr ? 'Grade (wheels + curves)' : 'Look LUT'} applied — hold the mouse button to see the original` : gr ? 'Original — the grade is neutral' : 'Original — no look yet (analyze a frame first)';
   z.classList.toggle('raw', raw);
+  refsOrig();
+}
+// ① De-grade で拡大表示が動画を隠している間、左上に動画の元の絵 (何も掛けていない今のコマ) を小さく出す。② Grade では出さない。
+// 絵の元: ローカルの動画・画像は <video> を直接。YouTube は、再生中は追従が最後に読んだコマ (LIVE.frame)、止めているときは解析で読んだコマ (流れ図の Original と同じ)。
+// まだ一度も読めていなければ出さない (黒い箱を出さない)
+function refsOrig() {
+  const o = $('#refZoom .orig'); let src = null, w = 0, h = 0;
+  if (curTab() === 'dg' && video) {
+    if (isLocal()) { if (LP.ok && lv.readyState >= 2 && lv.videoWidth) { src = lv; w = lv.videoWidth; h = lv.videoHeight; } }
+    else {
+      const lf = typeof LIVE !== 'undefined' && LIVE.frame && LIVE.vid === video.id ? LIVE.frame : null, df = DG.frames[DG.frames.length - 1], dt = df && df.thumb;
+      const c = (pOK() && P().getPlayerState() === 1 ? lf || dt : dt || lf); if (c && c.width) { src = c; w = c.width; h = c.height; }
+    }
+  }
+  o.hidden = !src; if (!src) return;
+  const cv = o.firstElementChild, W = Math.round(Math.max(120, $('#refZoom').clientWidth * 0.22)); // 拡大表示の幅の 2 割ほど
+  cv.width = W; cv.height = Math.max(1, Math.round(W * h / w)); cv.getContext('2d').drawImage(src, 0, 0, cv.width, cv.height);
 }
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
 // REFERENCES の欄に画像を落とすと参照画像に足す (動画の枠に落とした画像は、動画の代わりに開く)
