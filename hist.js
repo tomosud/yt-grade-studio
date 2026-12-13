@@ -10,7 +10,11 @@
  * - クリック: その時刻へ (チップの上ならチップの時刻へ)。±1s のボタンと同じ口 (再生中は再生を続け、一時停止中は止まったコマで解析)。
  * - 長い動画 (1px が 1/HIST_ZMIN 秒より粗い) では、帯の上にマウスを載せると、カーソルの周りを拡大した帯を上に出す (時刻の目盛り付き。クリックで飛ぶ)。
  * - 保存しない (state・URL・Keep・Undo に入れない)。動画ごとにメモリに持ち、動画を読み直したら消す (タブの切り替えでは消さない)。
- *   ① と ② が同じ動画なら同じ帯。1 本あたり HIST_MAX 枚まで (超えたら古く足したものから捨てる) */
+ *   ① と ② が同じ動画なら同じ帯。1 本あたり HIST_MAX 枚まで (超えたら古く足したものから捨てる)
+ * - 事前の帯 (HIST_PRE): 自分たちで作った固定の動画 (Recent の Reference reels と Full collection) は、カットごとのチップとサムネイルを
+ *   前もって作って hist/ に置いてある (tools/hist_build.py)。その動画を選ぶと読み込んで、帯を動画の全長ぶん埋める。
+ *   事前の帯がある動画では、再生中の追従のチップは足さない (置き換えもしない)。一時停止で確定した値 (fix) は今まで通り別の層で足す
+ *   (事前のチップは消さない)。読み込みに失敗したら今まで通り (再生で貯める) */
 const HIST = {
   vids: new Map(), cur: null, seq: 0, // 動画 id → チップ (時刻の順)。持つのは ① と ② の動画の分だけ (histVideo)。cur: 今の再生で伸ばしているチップ
   vidNow: null, chAt: -1e9, // 帯が今持っている動画の id・動画が替わった時刻 (performance.now)
@@ -30,7 +34,7 @@ function histList(vid, make) { let h = HIST.vids.get(vid); if (!h && make) { h =
 // タブの切り替え (sw) では消さない: 戻ればそのタブの動画の分がまた出る。prev: 入れ替える前にこのタブが持っていた動画の id
 function histVideo(vid, sw, prev) {
   if (!sw && prev) { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (prev === vid || !(o && o.id === prev)) histForget(prev); }
-  histKeep();
+  histKeep(); histPreApply(vid);
   if (vid === HIST.vidNow && sw) return;
   HIST.vidNow = vid; HIST.chAt = performance.now(); HIST.cur = null; HIST.hov = null; HIST.ht = -1;
   if (typeof $ === 'function' && $('#histTip')) { histTip(''); histZoomHide(true); histDraw(); }
@@ -90,7 +94,7 @@ function histAdd(vid, t, nt, kind, src) {
   for (let i = h.length - 1; i >= 0; i--) { const q = h[i]; if ((q.kind === 'fix') === fix && Math.abs(q.t - t) <= HIST_NEAR) { h.splice(i, 1); histDrop(q); if (q === HIST.cur) HIST.cur = null; } } // 重なる位置は新しいもので置き換え (追従と確定は別々に)
   const c = { t, e: t, kind, cols: histCols(nt), seq: ++HIST.seq };
   let lo = 0, hi = h.length; while (lo < hi) { const m = (lo + hi) >> 1; if (h[m].t <= t) lo = m + 1; else hi = m; } h.splice(lo, 0, c);
-  if (h.length > HIST_MAX) { let k = 0; for (let i = 1; i < h.length; i++) if (h[i].seq < h[k].seq) k = i; if (h[k] === HIST.cur) HIST.cur = null; histDrop(h[k]); h.splice(k, 1); }
+  if (h.length - (h.preN || 0) > HIST_MAX) { let k = -1; for (let i = 0; i < h.length; i++) if (h[i].kind !== 'pre' && (k < 0 || h[i].seq < h[k].seq)) k = i; if (h[k] === HIST.cur) HIST.cur = null; histDrop(h[k]); h.splice(k, 1); } // 事前のチップは数えず、捨てない
   if (!fix) { HIST.cur = c; c.vid = vid; }
   histThumb(c, src);
   HIST.stats.add.push(+(performance.now() - t0).toFixed(2)); if (HIST.stats.add.length > 400) HIST.stats.add.shift();
@@ -99,6 +103,7 @@ function histAdd(vid, t, nt, kind, src) {
 // live.js の推定のたびに呼ぶ (t = 読んだコマの時刻)。カットと、同じ場面が続くなら HIST_DT 秒ごとにだけ足す
 function histLive(t, nt, cut, src) {
   if (!video || t == null) return; const c = HIST.cur, vid = video.id;
+  if (histList(vid).pre) return; // 事前の帯がある動画: 追従のチップは足さない
   if (!cut && c && c.vid === vid && t >= c.t && t - c.t < HIST_DT && t <= c.e + HIST_JUMP) return;
   histAdd(vid, t, nt, cut ? 'cut' : 'live', src);
 }
@@ -228,6 +233,7 @@ function histSeek(t) {
 }
 // 札: 時刻と種類。チップの上なら、そのコマのサムネイルを上に添える (帯の幅の中に収める)
 function histTipImg(c) {
+  if (c && c.kind === 'pre' && !c.tc) histPreThumb(c); // 事前のチップ: まとめた画像から切り出す (まだ読んでいなければ読み始め、届いたら札を出し直す)
   const im = $('#histTip img'), ok = !!(c && (c.thumb || c.tc));
   if (ok && !c.url) c.url = c.thumb ? URL.createObjectURL(c.thumb) : c.tc.toDataURL('image/jpeg', HIST_TQ); // JPEG になる前: canvas の絵 (この 1 枚だけ)
   if (ok && c.thumb && c.url.startsWith('data:')) c.url = URL.createObjectURL(c.thumb);
@@ -235,7 +241,7 @@ function histTipImg(c) {
   im.hidden = !ok;
 }
 function histTip(text, xCss, zoom, c) {
-  const tip = $('#histTip'); tip.hidden = !text; if (!text) return;
+  const tip = $('#histTip'); tip.hidden = !text; HIST.tipA = text ? [text, xCss, zoom, c] : null; if (!text) return;
   tip.querySelector('b').textContent = text; histTipImg(c); const w = $('#hist').clientWidth; tip.style.left = clamp(xCss - tip.offsetWidth / 2, 0, w - tip.offsetWidth) + 'px';
   tip.style.bottom = (zoom ? $('#histZoom').offsetHeight + HIST_GAP + 24 : 22) + 'px';
 }
@@ -292,4 +298,58 @@ function histPrevGot(t, c) {
   HP.url = c.toDataURL('image/jpeg', 0.8); HP.shown = t; histPrevImg(HP.url);
   HP.stats.seek.push(+(performance.now() - HP.at).toFixed(0)); if (HP.stats.seek.length > 200) HP.stats.seek.shift();
   const tip = $('#histTip'), w = $('#hist').clientWidth, x = parseFloat(tip.style.left) + tip.offsetWidth / 2; tip.style.left = clamp(x - tip.offsetWidth / 2, 0, w - tip.offsetWidth) + 'px'; // 幅が変わった: 真ん中を保って置き直す
+}
+
+/* ---------- 事前の帯 (自分たちで作った固定の動画) ----------
+ * hist/shots.json (12 段・サムネイルの大きさ)、hist/shots.bin (ショットごとに 12 段 x RGB)、hist/<id>.json (カットの開始コマの差 dt とショット番号 shot)、
+ * hist/t/NNN.webp (サムネイル 10x10 枚を 1 枚に)。固定の動画を選んだときだけ読む (最初の表示を遅くしない)。サムネイルは札に出すときに、その 1 枚の分だけ読む。
+ * URL には models/ と同じ ?v= を付ける (VER)。Full collection の 4 本は同じショットの並べ替えなので、ショットの色とサムネイルは共有 */
+const HIST_PRE = new Set(['JvvNQRHczp8', 'fLV68MUtQQo', 'QgLiP4N8eyU', 'ifHlbZCW2vM', 'GocnrJFA4gs', 'wZm0GOJwWKs']);
+const HPRE = { shots: null, vids: new Map(), sheets: new Map(), stats: { load: [] } };
+const histPreURL = f => 'hist/' + f + (typeof VER === 'string' ? VER : '');
+const histJSON = u => fetch(u).then(r => { if (!r.ok) throw new Error(u + ' ' + r.status); return r; });
+function histPreGet(vid) {
+  if (!HIST_PRE.has(vid) || window.HIST_NO_PRE) return Promise.resolve(null); // HIST_NO_PRE: 試験 (tests/hist_check.py) で再生で貯める側を確かめるとき
+  if (!HPRE.vids.has(vid)) {
+    const t0 = performance.now();
+    if (!HPRE.shots) HPRE.shots = Promise.all([histJSON(histPreURL('shots.json')).then(r => r.json()), histJSON(histPreURL('shots.bin')).then(r => r.arrayBuffer())])
+      .then(([m, b]) => ({ m, cols: new Uint8Array(b) })).catch(e => { HPRE.shots = null; throw e; });
+    HPRE.vids.set(vid, Promise.all([HPRE.shots, histJSON(histPreURL(vid + '.json')).then(r => r.json())]).then(([S, v]) => {
+      const n = v.shot.length, t = new Float64Array(n + 1); let f = 0;
+      for (let i = 0; i <= n; i++) { f += v.dt[i]; t[i] = f / v.fps; } // t[n] = おわり
+      HPRE.stats.load.push(+(performance.now() - t0).toFixed(0));
+      return { S, t, shot: v.shot };
+    }).catch(e => { console.warn('pre-made strip failed, falling back to collecting while playing', e); HPRE.vids.delete(vid); return null; }));
+  }
+  return HPRE.vids.get(vid);
+}
+// 事前の帯をその動画の帯に入れる (追従で足したチップは除く。確定の fix は残す)
+function histPreApply(vid) {
+  if (!HIST_PRE.has(vid) || window.HIST_NO_PRE || histList(vid).pre) return;
+  histPreGet(vid).then(d => {
+    if (!d) return;
+    const ids = new Set(['dg', 'grade'].map(k => tabVid[k] && tabVid[k].id)); if (video) ids.add(video.id);
+    if (!ids.has(vid)) return; // 読む間にどのタブからも外れた
+    const h = histList(vid, true); if (h.pre) return;
+    const K = d.S.m.k * 3, keep = [];
+    for (const c of h) { if (c.kind === 'fix') keep.push(c); else { if (c === HIST.cur) HIST.cur = null; histDrop(c); } }
+    h.length = 0; h.push(...keep);
+    for (let i = 0; i < d.shot.length; i++) { const s = d.shot[i]; h.push({ t: d.t[i], e: d.t[i + 1], kind: 'pre', shot: s, cols: d.S.cols.subarray(s * K, s * K + K), seq: 0 }); }
+    h.sort((a, b) => a.t - b.t); h.pre = true; h.preN = d.shot.length;
+    if (vid === HIST.vidNow) histDraw();
+  });
+}
+// 事前のチップのサムネイル: まとめた画像 (sheet 枚四方) から切り出して canvas にする
+function histPreThumb(c) {
+  HPRE.shots && HPRE.shots.then(({ m }) => {
+    const per = m.sheet * m.sheet, n = Math.floor(c.shot / per), j = c.shot % per;
+    let g = HPRE.sheets.get(n);
+    if (!g) { g = histJSON(histPreURL(`t/${String(n).padStart(3, '0')}.webp`)).then(r => r.blob()).then(b => createImageBitmap(b)).catch(e => { HPRE.sheets.delete(n); throw e; }); HPRE.sheets.set(n, g); }
+    return g.then(bmp => {
+      if (c.dead || c.tc) return;
+      const [tc, x] = histCanvas(m.tw, m.th); x.drawImage(bmp, (j % m.sheet) * m.tw, Math.floor(j / m.sheet) * m.th, m.tw, m.th, 0, 0, m.tw, m.th);
+      c.tc = tc; c.tw = m.tw; c.th = m.th;
+      if (HIST.hov === c && HIST.tipA) histTip(...HIST.tipA); // 届いた: 札を出し直す
+    });
+  }).catch(e => console.warn('pre-made thumbnail failed', e));
 }

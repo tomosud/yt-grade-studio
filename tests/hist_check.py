@@ -10,7 +10,9 @@
 - ① と ② が同じ動画なら同じ帯。動画を読み直すと消える
 - 動画を替えると、そのタブの分が空になる (swap): ローカル 2 本・"Opened this session"・共有リンク・URL・YouTube 2 本・Recent・同じ動画の読み直し・再読み込み。
   タブの切り替えでは消えず、戻ればそのタブの帯が戻る。止めた直後 (解析の途中) に替えても前の動画の確定の印が入らない
-- 追従の 1 回あたりの時間に上乗せが無いか (チップを足す・帯を描く時間)"""
+- 追従の 1 回あたりの時間に上乗せが無いか (チップを足す・帯を描く時間)
+- pre: 事前の帯がある動画 (--yt2) は、読み込んだだけで帯が全長ぶん埋まり、再生しても追従のチップが足されず事前のチップが変わらない。
+  一時停止の確定 (fix) は別の 1 枚として足される。ほかの場面は事前の帯を切って (HIST_NO_PRE) 再生で貯める側を確かめる"""
 import argparse, json, os, sys, tempfile
 from playwright.sync_api import sync_playwright
 
@@ -180,9 +182,25 @@ def swap(ctx, url, args, r):
     p.reload(); p.wait_for_timeout(5000); st["s0"] = 0; check("reload"); snap(p, out, "swap_6_reload")
 
 
+PRE = """() => { const h = histList(video.id); return { pre: !!h.pre, n: h.length, kinds: h.reduce((o, c) => (o[c.kind] = (o[c.kind] || 0) + 1, o), {}), end: h.length ? +h[h.length - 1].e.toFixed(2) : 0, dur: histDur(),
+  sig: h.filter(c => c.kind === 'pre').map(c => c.t.toFixed(3) + ':' + Array.from(c.cols).join(',')).join('|').length, steps: LIVE.stats.steps }; }"""
+
+
+def pre(ctx, url, args, r):
+    p = ctx.pages[0]
+    p.goto(f"{url}/#v={args.yt2}&tab=dg"); p.wait_for_timeout(5000)
+    p.click("#capGo"); p.wait_for_function("() => !!capStream && playerOK", timeout=20000)
+    p.wait_for_function("() => histList(video.id).pre", timeout=20000); a = r["loaded"] = p.evaluate(PRE)
+    p.evaluate("() => { P().mute(); P().seekTo(20, true); P().playVideo(); }"); p.wait_for_timeout(15000); b = r["played"] = p.evaluate(PRE)
+    p.evaluate("() => { P().pauseVideo(); P().seekTo(40.5, true); }"); p.wait_for_timeout(3000); p.evaluate("() => $('#dgAnalyze').click()"); p.wait_for_timeout(5000)
+    c = r["paused"] = p.evaluate(PRE); snap(p, args.out, "pre_1")
+    r["ok"] = bool(a["pre"] and a["n"] > 0 and abs(a["end"] - a["dur"]) < 1.5 and b["steps"] > 0 and b["n"] == a["n"] and b["sig"] == a["sig"]
+                   and c["kinds"].get("fix") == 1 and c["kinds"].get("pre") == a["n"] and c["sig"] == a["sig"])
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument("url"); ap.add_argument("out")
-    ap.add_argument("--clip", default="proto/media/clip.mp4"); ap.add_argument("--yt", default="ifHlbZCW2vM"); ap.add_argument("--clip2", default=""); ap.add_argument("--yt2", default="JvvNQRHczp8"); ap.add_argument("--only", default="local,yt,swap")
+    ap.add_argument("--clip", default="proto/media/clip.mp4"); ap.add_argument("--yt", default="ifHlbZCW2vM"); ap.add_argument("--clip2", default=""); ap.add_argument("--yt2", default="JvvNQRHczp8"); ap.add_argument("--only", default="local,yt,swap,pre")
     args = ap.parse_args(); os.makedirs(args.out, exist_ok=True); res = {}
     with sync_playwright() as pw:
         for kind in args.only.split(","):
@@ -190,9 +208,10 @@ def main():
                 ctx = pw.chromium.launch_persistent_context(prof, executable_path=CHROME, headless=False, viewport={"width": 1280, "height": 860}, args=ARGS)
                 p = ctx.pages[0]; p.set_viewport_size({"width": 1280, "height": 860})
                 p.add_init_script("window.addEventListener('load', () => setTimeout(" + QUIET + ", 0))")
+                if kind != "pre": p.add_init_script("window.HIST_NO_PRE = true")  # 事前の帯を切って、再生で貯める側を確かめる
                 errs = []; p.on("pageerror", lambda e: errs.append(str(e)[:200]))
                 r = res[kind] = {}
-                try: {"local": local, "yt": yt, "swap": swap}[kind](ctx, args.url, args, r)
+                try: {"local": local, "yt": yt, "swap": swap, "pre": pre}[kind](ctx, args.url, args, r)
                 except Exception as e:
                     r["error"] = str(e)[:300]
                     try: snap(p, args.out, f"{kind}_error")
