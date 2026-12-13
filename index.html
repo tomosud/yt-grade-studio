@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131510">
+<link rel="stylesheet" href="style.css?v=202612131513">
 </head>
 <body class="tab-dg">
 <header>
   <h1>YT <span>Grade Studio</span></h1>
   <nav id="tabs" title="Work from left to right: 1 extract the look of a video, 2 adjust it with the wheels and take it to Unreal Engine. Each tab can show its own video.">
-    <button data-tab="dg" class="on"><i>1</i><span><b>De-grade</b><small>extract the look</small></span><s class="tsw"></s></button><em>→</em><button data-tab="grade"><i>2</i><span><b>Grade</b><small>adjust · export to UE</small></span><s class="tsw"></s></button>
+    <button data-tab="dg" class="on"><i>1</i><span><b>Capture</b><small>capture the look from a video</small></span><s class="tsw"></s></button><em>→</em><button data-tab="grade"><i>2</i><span><b>Adjust</b><small>adjust · export to UE</small></span><s class="tsw"></s></button>
   </nav>
   <form id="urlForm">
     <span id="vidFor" title="Each tab keeps its own video. A tab that has never loaded one shows the video of the other tab. Pick the same video from Recent to make them the same again."></span>
@@ -35,17 +35,17 @@
 <div id="work">
   <aside id="wheelsCol" class="side gonly">
     <div class="phead"><b>SOURCE</b><small>what the grade starts from</small></div>
-    <div class="lockNote" hidden><span></span><button class="primary">Allow tab capture</button></div>
-    <div id="grAutoBar" class="on" title="De-grade the video first: show it neutral, then the grade. Uses the look analyzed in ① De-grade when it is the same video; otherwise each paused frame is analyzed here automatically. LUT export and UE values contain the grade only (wheels + curves), never the de-grade.">
+    <div class="lockNote" hidden><span></span><button class="primary">Allow tab sharing</button></div>
+    <div id="grAutoBar" class="on" title="De-grade the video first: show it neutral, then the grade. Uses the look analyzed in ① Capture when it is the same video; otherwise each paused frame is analyzed here automatically. LUT export and UE values contain the grade only (wheels + curves), never the de-grade.">
       <div class="autohead"><b>DE-GRADE FIRST</b><span id="grAutoState">ON</span><button id="grAutoBtn">Turn off</button></div>
       <div id="grFlow" class="flow"></div>
       <div class="srcrow" id="grRow">
         <div id="grPrev" hidden><figure><canvas id="grBefore" width="160" height="90"></canvas><figcaption>Original</figcaption></figure><figure><canvas id="grAfter" width="160" height="90"></canvas><figcaption>De-graded</figcaption></figure><small id="grPrevCap"></small></div>
-        <div class="srcinfo"><div class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often."><span class="liveSt"></span></div><span id="grFix" class="stTag"></span><span id="grWeak" class="stTag weak" hidden></span></div>
+        <div class="srcinfo"><div class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab sharing; video files always work. On a slow computer it estimates less often."><span class="liveSt"></span></div><span id="grFix" class="stTag"></span><span id="grWeak" class="stTag weak" hidden></span></div>
       </div>
       <p id="grSrc"></p>
       <p id="grNone" hidden></p>
-      <button id="grCapBtn" class="primary" hidden>Allow tab capture</button>
+      <button id="grCapBtn" class="primary" hidden>Allow tab sharing</button>
     </div>
     <div id="amtRow" class="sliders amtRow" title="How much of the grade is applied: moving it moves the wheels, sliders and curves themselves toward default (0 = all default, 1 = as set). The settings at 1.00 are kept behind the scenes; a value that hits a slider limit stops there (orange). Editing a wheel or curve below 1.00 works back from what you set, so returning to that amount gives the same value. Below 0.10 an edit keeps what you see and sets this back to 1.00. Double-click: back to 1.00. Hover: enlarge"></div>
     <div class="phead sec"><b>LUT</b><small>wheels + curves · left: gray curves · right: color shift · hover: the LUT</small></div>
@@ -71,14 +71,14 @@
   </aside>
 
   <aside id="dgCol" class="side donly">
-    <div class="phead"><b>DE-GRADE</b><small>estimate the ungraded picture and extract the look</small></div>
-    <div class="lockNote" hidden><span></span><button class="primary">Allow tab capture</button></div>
+    <div class="phead"><b>CAPTURE</b><small>estimate the ungraded picture and extract the look</small></div>
+    <div class="lockNote" hidden><span></span><button class="primary">Allow tab sharing</button></div>
     <div id="dg">
-      <div id="dgAutoBar" title="Auto analyze: whenever the paused video shows a new frame (pause, frame step, or moving the time slider while paused), that frame is analyzed and the look LUT is updated. It reads the frame through tab capture, which the browser asks you to allow once.">
+      <div id="dgAutoBar" title="Auto analyze: whenever the paused video shows a new frame (pause, frame step, or moving the time slider while paused), that frame is analyzed and the look LUT is updated. It reads the frame through tab sharing, which the browser asks you to allow once.">
         <div class="autohead"><b>AUTO ANALYZE</b><span id="dgAutoState">ON</span></div>
         <p id="dgAutoMsg"></p>
-        <div class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab capture; video files always work. On a slow computer it estimates less often."><span class="liveSt"></span></div>
-        <button id="dgCapBtn" class="primary" hidden>Allow tab capture</button>
+        <div class="liveRow" title="While the video plays, the de-grade is estimated again about 4 times a second and shown as a preview, smoothed and reset at scene cuts. Pausing analyzes the paused frame exactly as before and fixes the values: only those are saved, sent, kept and exported. YouTube needs Chrome 132 or later (Element Capture) and tab sharing; video files always work. On a slow computer it estimates less often."><span class="liveSt"></span></div>
+        <button id="dgCapBtn" class="primary" hidden>Allow tab sharing</button>
         <input type="checkbox" id="dgAuto" checked hidden>
       </div>
       <div id="dgAmtRow" class="sliders amtRow" title="How strongly the whole de-grade acts (tone, color and white balance together): 0 = the original picture, 1 = as estimated. It scales Tone / Color / WB strength. The look LUT and Send follow it. Double-click: back to 1.00. Hover: enlarge"></div>
@@ -101,7 +101,7 @@
       <div class="lutblk look">
         <div class="luthead"><b>Look</b><small id="dgLookNote">neutral → this look</small></div>
         <canvas id="lutLook" width="640" height="286" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-        <div class="lutexp"><span class="lbl">Export look</span><button id="dgLutUE" title="Look LUT for Unreal Engine: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="Look LUT as a 33-point .cube (Resolve, Premiere, OBS…)">.cube</button><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Grade tab are replaced) and show them as text that can be pasted into UE">UE values</button></div>
+        <div class="lutexp"><span class="lbl">Export look</span><button id="dgLutUE" title="Look LUT for Unreal Engine: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="Look LUT as a 33-point .cube (Resolve, Premiere, OBS…)">.cube</button><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Adjust tab are replaced) and show them as text that can be pasted into UE">UE values</button></div>
       </div>
       <details class="lutblk inv" id="invBlk">
         <summary class="luthead" title="The de-grade LUT (original video → neutral), the inverse of the look. Rarely needed: click to show it in full and export it"><b>De-grade</b><small id="dgInvNote">original → neutral</small><canvas id="lutInvMini" width="176" height="78"></canvas><span class="more"></span></summary>
@@ -123,7 +123,7 @@
       </div>
       <p class="hint" id="dgStatus">Load a video and pause on a representative frame.</p>
       <p id="dgNone" hidden></p>
-      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Grade tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Grade tab shows: neutral picture + wheels. Sending replaces the whole grade in ② Grade: anything that is not part of the look (curves, amount) goes back to default; if ② had changes of its own, Undo brings them back for a few seconds."><s class="tsw"></s><b>Send the look to ② Grade →</b><small class="sst"></small></button></div>
+      <div id="dgSend"><button id="dgToGrade" class="primary" title="Fit Unreal Engine color wheel values to the look of this video and open the Adjust tab with them. There you can adjust the look with the wheels and copy the values to UE. The de-grade stays applied to the video, so the Adjust tab shows: neutral picture + wheels. Sending replaces the whole grade in ② Adjust: anything that is not part of the look (curves, amount) goes back to default; if ② had changes of its own, Undo brings them back for a few seconds."><s class="tsw"></s><b>Send the look to ② Adjust →</b><small class="sst"></small></button></div>
     </div>
   </aside>
 
@@ -239,7 +239,7 @@
 </dialog>
 <dialog id="ueDlg">
   <h3>Unreal Engine values</h3>
-  <p class="hint">These are the color wheel values of the Grade tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
+  <p class="hint">These are the color wheel values of the Adjust tab, in Unreal Engine's own format (Post Process Volume → Color Grading). They assume UE defaults: Filmic tone mapper, sRGB working color space.</p>
   <div class="row"><select id="ueFmt"><option value="py" selected>Python (Output Log) — sets the override checkboxes, repeatable</option><option value="pyreset">Python: reset color grading</option><option value="d:all">Details panel: Color Grading category (all wheels at once)</option><option value="d:g">Details panel: Global group</option><option value="d:s">Details panel: Shadows group</option><option value="d:m">Details panel: Midtones group</option><option value="d:h">Details panel: Highlights group</option><option value="d:temp">Details panel: Temperature group</option><option value="t3d">New Post Process Volume (paste into the level viewport)</option><option value="settings">Settings struct (one line)</option><option value="list">Property list</option></select></div>
   <textarea id="ueText" readonly rows="12" spellcheck="false"></textarea>
   <div class="hint" id="ueNote"></div>
@@ -253,10 +253,10 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131510"></script>
-<script src="uegrade.js?v=202612131510"></script>
-<script src="app.js?v=202612131510"></script>
-<script src="live.js?v=202612131510"></script>
-<script src="hist.js?v=202612131510"></script>
+<script src="colorlab.js?v=202612131513"></script>
+<script src="uegrade.js?v=202612131513"></script>
+<script src="app.js?v=202612131513"></script>
+<script src="live.js?v=202612131513"></script>
+<script src="hist.js?v=202612131513"></script>
 </body>
 </html>

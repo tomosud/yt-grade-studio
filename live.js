@@ -184,7 +184,7 @@ function liveSync() {
   if (shown !== L.shown) { L.shown = shown; const off = applyFilter(); splitDraw(!off); flowDraw(); } // Split のラベルと流れの図も、画面に掛かっているものに合わせる
   if (L.view && !(shown && L.playing)) liveViewsOff(); // 止めた (確定を待つ間も欄は確定の値)・オフ・タブ替え
   const why = liveOn() && video ? liveWhyNot() : '';
-  const st = !liveOn() ? '' : why ? why : !liveReadable() ? (isLocal() || capStream ? 'not available in this browser' : 'needs tab capture')
+  const st = !liveOn() ? '' : why ? why : !liveReadable() ? (isLocal() || capStream ? 'not available in this browser' : 'needs tab sharing')
     : L.playing ? (L.nt && shown ? 'following' : 'starting…') : '';
   for (const e of document.querySelectorAll('.liveSt')) if (e.textContent !== st) e.textContent = st;
   for (const e of document.querySelectorAll('.liveRow')) e.classList.toggle('act', shown && L.playing);

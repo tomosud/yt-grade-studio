@@ -999,7 +999,7 @@ addEventListener('paste', e => {
   if (document.querySelector('dialog[open]')) return;
   e.preventDefault();
   if (ptrEl && ptrEl.closest && ptrEl.closest('#refsCol')) return refsAddFiles(files);
-  openImage(files[0], files[0].name && files[0].name !== 'image.png' ? files[0].name : 'Pasted image').then(ok => { if (ok) toast(`Pasted image opened in ${curTab() === 'dg' ? '① De-grade' : '② Grade'} (point at REFERENCES and paste to add it there instead)`); });
+  openImage(files[0], files[0].name && files[0].name !== 'image.png' ? files[0].name : 'Pasted image').then(ok => { if (ok) toast(`Pasted image opened in ${curTab() === 'dg' ? '① Capture' : '② Adjust'} (point at REFERENCES and paste to add it there instead)`); });
 });
 async function pickLocal() {
   if (window.showOpenFilePicker) {
@@ -1571,11 +1571,11 @@ function lockUI() {
   for (const c of $('#wheelsCol').children) { if (c.classList.contains('lockNote')) continue; if (c.querySelector && c.querySelector('#grLutUE') || (c.nextElementSibling && c.nextElementSibling.querySelector && c.nextElementSibling.querySelector('#grLutUE'))) continue; /* LUT の節 (見出しと図) は止めない */ if (!c.classList.contains('phead') || c !== $('#wheelsCol').firstElementChild) els.push(c); }
   for (const e of els) if (e) { e.inert = lk; e.classList.toggle('vlock', lk); }
   for (const s of LOCK_DG) { const e = $(s); if (e && pin && !lk) { e.inert = true; e.classList.add('vlock'); e.title = e.title.replace(/ \(off while a reference image is pinned\)$/, '') + ' (off while a reference image is pinned)'; } else if (e) e.title = e.title.replace(/ \(off while a reference image is pinned\)$/, ''); } // 固定した参照画像は ① の解析の入力にしない
-  const msg = sup ? 'Tab capture is off: the video is shown as it is and these tools are off (without it the video cannot be read, so the picture would not match the values). Allow it to continue with the same values.'
+  const msg = sup ? 'Tab sharing is off: the video is shown as it is and these tools are off (without it the video cannot be read, so the picture would not match the values). Allow it to continue with the same values.'
     : 'This browser cannot share a tab (use Chrome or Edge on a computer), so the tools are off on the video. Reference images (click one in REFERENCES) and still images (Image…) still work.';
   for (const n of document.querySelectorAll('.lockNote')) { n.hidden = !lk; n.querySelector('span').textContent = msg; n.querySelector('button').hidden = !sup; }
 }
-const CAPG = { err: '', closed: false, ui: '' }; // De-grade の開始ボタン: err = 断られた理由、closed = 閉じた (帯の Allow tab capture で許可する)
+const CAPG = { err: '', closed: false, ui: '' }; // De-grade の開始ボタン: err = 断られた理由、closed = 閉じた (帯の Allow tab sharing で許可する)
 function drawScopeIdle() {
   $('#scopeArea').textContent = '';
   sg.fillStyle = '#000'; sg.fillRect(0, 0, scopeCv.width, scopeCv.height);
@@ -1597,7 +1597,7 @@ async function startScopes() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) { CAPG.err = 'This browser cannot share a tab. Use Chrome or Edge on a computer.'; dgAutoUI(); toast('This browser does not support screen capture'); return false; }
   try {
     capStream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' });
-  } catch (e) { CAPG.err = capErrText(e); dgAutoUI(); toast('Capture was not allowed'); return false; }
+  } catch (e) { CAPG.err = capErrText(e); dgAutoUI(); toast('Tab sharing was not allowed'); return false; }
   const track = capStream.getVideoTracks()[0];
   let cropped = false, canCrop = !!(window.CropTarget && track.cropTo);
   try { if (canCrop) { await track.cropTo(await CropTarget.fromElement(stage)); cropped = true; } } catch (e) { console.warn('cropTo failed', e); }
@@ -1819,7 +1819,7 @@ function renderKeeps() {
       if (k.url) { const i = document.createElement('img'); i.alt = ''; i.src = k.url; d.append(i); }
       const n = document.createElement('span'); n.textContent = k.name; d.append(n); return d;
     }
-    d.title = `${k.name}${k.sent ? '\nKept automatically when the look was sent from ① De-grade' : ''}${sameId(k.id, KEEPNEW) ? ' (the latest)' : ''}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
+    d.title = `${k.name}${k.sent ? '\nKept automatically when the look was sent from ① Capture' : ''}${sameId(k.id, KEEPNEW) ? ' (the latest)' : ''}\nHover: preview this grade (moving away puts yours back)\nClick: apply it · double-click the name: rename`;
     if (sameId(k.id, KEEPNEW)) { d.classList.add('new'); const nb = document.createElement('em'); nb.className = 'newTag'; nb.textContent = 'NEW'; d.append(nb); }
     if (k.thumb) { const i = document.createElement('img'); i.loading = 'lazy'; i.alt = ''; i.src = URL.createObjectURL(k.thumb); keepURLs.push(i.src); d.append(i); }
     const n = document.createElement('span'); n.textContent = k.name; d.append(n);
@@ -2265,7 +2265,7 @@ async function grRun() {
   if (DG.busy || !video) return; const vid = video.id;
   DG.busy = true; GRS.err = ''; GRS.msg = 'Reading the frame…'; tabUI();
   try {
-    const c = await grabRawFrame(); if (!c) { GRS.err = CAPG.err || 'Tab capture is needed to read the frame.'; return; }
+    const c = await grabRawFrame(); if (!c) { GRS.err = CAPG.err || 'Tab sharing is needed to read the frame.'; return; }
     const f = dgMakeFrame(c);
     if (f.mean < 0.02) { GRS.err = 'The frame was black: play a little and pause on another frame.'; return; }
     GRS.msg = 'Estimating the de-grade…'; tabUI();
@@ -2283,7 +2283,7 @@ async function dgRun(add) {
   if (!video) return toast('Load a video first');
   DG.busy = true; $('#dgStatus').textContent = 'Grabbing the frame…';
   try {
-    const c = await grabRawFrame(); if (!c) { $('#dgStatus').textContent = 'Tab capture is needed to read the frame.'; return; }
+    const c = await grabRawFrame(); if (!c) { $('#dgStatus').textContent = 'Tab sharing is needed to read the frame.'; return; }
     const f = dgMakeFrame(c);
     if (f.mean < 0.02) { toast('The frame is black: start the video or pick another frame'); $('#dgStatus').textContent = 'The grabbed frame was black.'; return; }
     if (!add) DG.frames = [];
@@ -2462,7 +2462,7 @@ function dgAutoUI() {
   if (!sup && !CAPG.err) CAPG.err = 'This browser cannot share a tab (use Chrome or Edge on a computer). Reference images and still images (Image…) still work.';
   const key = [on, cap, dg, vid, CAPG.closed, CAPG.err, gate, PIN.it].join('|'); if (DGA.ui === key) return; DGA.ui = key;
   $('#dgAutoBar').className = on ? (cap ? 'on' : 'wait') : 'off';
-  $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab capture') : 'OFF';
+  $('#dgAutoState').textContent = on ? (cap ? 'ON' : 'ON — waiting for tab sharing') : 'OFF';
   $('#dgCapBtn').hidden = !on || cap || gateDg || !vid;
   $('#dgAutoMsg').textContent = !on ? 'Off: press “Analyze frame” to analyze the current frame.'
     : cap ? 'Pause the video: the paused frame is analyzed.'
@@ -2479,7 +2479,7 @@ $('#capGo').addEventListener('click', async () => {
   if (pOK() && P().getPlayerState() !== 1) P().playVideo();
   const b = $(curTab() === 'dg' ? '#dgAutoBar' : '#grAutoBar'); b.classList.remove('flash'); void b.offsetWidth; b.classList.add('flash'); // 次にすること (一時停止) を目立たせる
 });
-$('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとも処理は止まったまま。左の列の Allow tab capture で許可できる
+$('#capClose').addEventListener('click', () => { CAPG.closed = true; dgAutoUI(); }); // 閉じたあとも処理は止まったまま。左の列の Allow tab sharing で許可できる
 for (const n of document.querySelectorAll('.lockNote button')) n.addEventListener('click', () => $('#capGo').click());
 setInterval(() => {
   dgAutoUI();
@@ -2500,7 +2500,7 @@ function playHintText() {
   if (liveNp()) return 'Live preview: the de-grade follows the video while it plays — pause to analyze and fix it for that frame'; // 再生中の追従 (live.js)
   if (curTab() === 'dg') return $('#dgAuto').checked ? 'Playing: the de-grade fits the last paused frame — pause to analyze this one' : '';
   if (!state.dgFirst) return '';
-  return grSource() === 'dg' ? 'Playing: the de-grade fits the frame analyzed in ① De-grade — pause to de-grade and grade this one'
+  return grSource() === 'dg' ? 'Playing: the de-grade fits the frame analyzed in ① Capture — pause to de-grade and grade this one'
     : 'Playing: the de-grade fits the last paused frame — pause to de-grade and grade this one';
 }
 function playHint() {
@@ -2789,7 +2789,7 @@ function tabTint() {
     const vn = vidNeutral(); TT.grad = { orig: swGrad(null), look: swGrad(fns.dg), dg: swGrad(vn ? c => CL.cmcApply(vn, c) : null), grade: swGrad(fns.grade) };
     for (const [t, fn] of Object.entries(fns)) {
       const sw = $(`#tabs [data-tab=${t}] .tsw`); sw.style.background = t === 'dg' ? TT.grad.look : TT.grad.grade;
-      sw.title = t === 'dg' ? (fn ? 'Look extracted in ① De-grade' : 'No look extracted yet')
+      sw.title = t === 'dg' ? (fn ? 'Look extracted in ① Capture' : 'No look extracted yet')
         : !fn ? 'No grade yet' : !TT.sent ? 'Current grade' : TT.sent === ttGrade() ? 'Current grade — same as the look sent from ①' : 'Current grade — changed since Send';
     }
     flowDraw(); update(); sendUI(); // 流れの図と Split のラベルの丸・Send のボタンの丸も同じ色に
@@ -2798,7 +2798,7 @@ function tabTint() {
 function tabUI() {
   const t = curTab(), nt = state.neutral, has = !!(nt && nt.p);
   const ot = tabVid[t === 'dg' ? 'grade' : 'dg'], diff = !!(ot && video && ot.id !== video.id);
-  $('#vidFor').textContent = (t === 'dg' ? 'Video for ① De-grade' : 'Video for ② Grade') + (diff ? ` (${t === 'dg' ? 'Grade' : 'De-grade'} has another)` : ' (same in both tabs)') + ':';
+  $('#vidFor').textContent = (t === 'dg' ? 'Video for ① Capture' : 'Video for ② Adjust') + (diff ? ` (${t === 'dg' ? 'Adjust' : 'Capture'} has another)` : ' (same in both tabs)') + ':';
   $('#refsWhat').textContent = (t === 'dg' ? 'with the extracted look' : 'with your grade') + ' · click: show on the video · hover: enlarge · hold click: original';
   if (t === 'grade') grUI();
   sampDraw();
@@ -2815,7 +2815,7 @@ function flowDraw() {
   const parts = [chip('orig' + (has ? ' sel' : ''), G.orig, PIN.it ? 'Pinned image' : 'Original', (PIN.it ? 'The pinned reference image (neutral material).' : 'The video as it is.') + pickTip, !aDg)];
   if (on) parts.push(chip(has ? 'dg sel' : 'dg waiting', has ? G.dg : '', has ? 'De-grade' : 'De-grade (waiting)', has ? 'De-grade: removes the look of the video (same color as the de-grade LUT). The grade starts from this picture.' + pickTip + ' Turn off: the button above.' : 'De-grade: no estimate yet — the video is shown as it is until it is estimated.', split && aDg));
   else if (!PIN.it && video) parts.push(chip('dg off', '', 'De-grade off', 'De-grade first is off. Click: turn on'));
-  parts.push(chip('', G.grade, 'Grade', 'The wheels, white balance and curves (the color in the ② Grade tab)'));
+  parts.push(chip('', G.grade, 'Grade', 'The wheels, white balance and curves (the color in the ② Adjust tab)'));
   const h = parts.join('<b>→</b>'); if (el.innerHTML !== h) el.innerHTML = h;
 }
 $('#grFlow').addEventListener('click', e => { // Original / De-grade のチップ: Split の比較元を選ぶ (Split がオフならオンにする)。De-grade off のチップ: オンに戻す
@@ -2836,20 +2836,20 @@ function grUI() {
   const long = !video ? 'Load a video. Its de-grade is estimated automatically, then the wheels act on the neutral picture.'
     : !on ? 'Off: the video is graded as it is. Turn on to de-grade it first (estimated automatically each time you pause).'
     : PIN.it ? 'Pinned reference image: neutral material, so it is not de-graded.'
-    : src === 'dg' ? 'De-grade: the look analyzed in ① De-grade for now. ' + (cap ? 'Pausing here (frame step and the time slider too) estimates it for the paused frame.' : 'To estimate it for the paused frame here, allow tab capture.')
-    : src === 'gr' ? `De-grade: estimated here for this video (${M[g.method] || g.method}) on the paused frame. Pausing on another frame (frame step and the time slider too) estimates it again.` + (cap ? '' : ' To estimate again when you pause, allow tab capture.')
+    : src === 'dg' ? 'De-grade: the look analyzed in ① Capture for now. ' + (cap ? 'Pausing here (frame step and the time slider too) estimates it for the paused frame.' : 'To estimate it for the paused frame here, allow tab sharing.')
+    : src === 'gr' ? `De-grade: estimated here for this video (${M[g.method] || g.method}) on the paused frame. Pausing on another frame (frame step and the time slider too) estimates it again.` + (cap ? '' : ' To estimate again when you pause, allow tab sharing.')
     : cap ? 'Next: pause the video. The paused frame is analyzed automatically; until then the video is shown as it is.'
     : 'Press Start on the video (it asks to share this tab), then pause: the paused frame is analyzed automatically. Until then the video is shown as it is.';
   const short = !video ? 'Load a video: it is de-graded automatically.'
     : !on ? 'Off: graded as it is.'
     : PIN.it ? 'Pinned image: not de-graded (neutral material).'
     : GRS.msg ? GRS.msg
-    : (GRS.err ? GRS.err + ' ' : '') + (src === 'dg' ? (cap ? '' : 'Allow tab capture to estimate here.') : src === 'gr' ? (cap ? '' : 'Allow tab capture to estimate again.')
+    : (GRS.err ? GRS.err + ' ' : '') + (src === 'dg' ? (cap ? '' : 'Allow tab sharing to estimate here.') : src === 'gr' ? (cap ? '' : 'Allow tab sharing to estimate again.')
       : cap ? 'Pause the video to estimate it.' : 'Press Start, then pause: the paused frame is estimated.');
   const e = $('#grSrc'); e.textContent = short; e.title = long; e.classList.toggle('warn', on && !!video && !PIN.it && !src);
   $('#grAutoBar').classList.toggle('pin', !!PIN.it); $('#grAutoBar').classList.toggle('novid', !video);
   $('#grRow').hidden = !auto; // サムネイルと札は、動画にデグレードを掛けているときだけ
-  const fx = $('#grFix'); fx.hidden = !src; fx.textContent = src === 'gr' ? 'Fixed' : src === 'dg' ? '① De-grade' : ''; fx.className = 'stTag fix'; fx.title = long; // 推定が無いときは流れ図の De-grade (waiting) と文で足りる
+  const fx = $('#grFix'); fx.hidden = !src; fx.textContent = src === 'gr' ? 'Fixed' : src === 'dg' ? '① Capture' : ''; fx.className = 'stTag fix'; fx.title = long; // 推定が無いときは流れ図の De-grade (waiting) と文で足りる
   flowDraw();
   grThumbs(on && !!video && !PIN.it, src);
 }
@@ -2863,7 +2863,7 @@ function grThumbs(show, src) {
   const key = f ? (f.uid || (f.uid = Math.random())) + JSON.stringify(np) : ''; if (key === GRS.pv) return; GRS.pv = key;
   const bc = $('#grBefore'), ac = $('#grAfter'), bx = bc.getContext('2d'), ax = ac.getContext('2d'), W = bc.width, H = bc.height;
   bx.clearRect(0, 0, W, H); ax.clearRect(0, 0, W, H);
-  $('#grPrevCap').textContent = !f ? (src === 'dg' ? 'The frame analyzed in ① De-grade is shown after it is analyzed again there.' : src ? 'Pause the video: the frame used for the estimate is shown here.' : 'No estimate yet.') : f.part ? 'Analyzed: the sample area set in ① De-grade.' : '';
+  $('#grPrevCap').textContent = !f ? (src === 'dg' ? 'The frame analyzed in ① Capture is shown after it is analyzed again there.' : src ? 'Pause the video: the frame used for the estimate is shown here.' : 'No estimate yet.') : f.part ? 'Analyzed: the sample area set in ① Capture.' : '';
   box.title = $('#grPrevCap').textContent; // 説明は title に (画面には小さいサムネイルだけ)
   if (!f || !np) return;
   const k = Math.min(W / f.thumb.width, H / f.thumb.height), tw = Math.max(1, Math.round(f.thumb.width * k)), th = Math.max(1, Math.round(f.thumb.height * k)), ox = (W - tw) >> 1, oy = (H - th) >> 1; // 縦横比のまま中央に
