@@ -1804,7 +1804,7 @@ function renderKeeps() {
     d.append(acts); return d;
   };
   const sep = document.createElement('div'); sep.className = 'keepSep'; sep.textContent = 'LOOKS'; sep.title = 'Built-in looks: hover to preview, click to apply';
-  keepBar.replaceChildren(...keeps.map(tile), sep, rndTile(), ...BUILTIN.map(tile));
+  keepBar.replaceChildren(...keeps.map(tile), sep, ...rndTile(), ...BUILTIN.map(tile));
   builtinThumbsMake();
   $('#keepAdd').title = `Keep the current grade with a thumbnail (${keeps.length}/${KEEP_MAX}, stored in this browser). Import… / Export… move Keeps to and from a file`;
   $('#keepExp').disabled = !keeps.length;
@@ -1814,7 +1814,7 @@ function renderKeeps() {
  * 傾向を重みで選ぶ → その中の実在のルック 1 個と近いもの 1〜2 個を混ぜる (random_looks.js)。値の範囲で振るのではないので、平均的・変な値にならない。
  * 押すたびに新しいルック (組み込みのルックと同じく、今のグレードを置き換え、Undo の 1 手になる)。↻ = 同じ傾向でもう 1 回。
  * 試し見は無し (押すまで分からない)。データは最初に押したときに読む */
-const RND = { data: null, last: null, url: '', busy: false };
+const RND = { data: null, last: null, busy: false };
 async function rndLoad() {
   if (RND.data) return RND.data;
   if (!window.RandomLooks) await new Promise((ok, ng) => { const sc = document.createElement('script'); sc.src = 'random_looks.js' + VER; sc.onload = ok; sc.onerror = () => ng(new Error('random_looks.js')); document.head.append(sc); });
@@ -1829,21 +1829,22 @@ async function rndRoll(cluster) {
     for (const r of ['g', 's', 'm', 'h']) for (const k of ['sat', 'con', 'gam', 'gain', 'off']) ue[r][k] = UEG.normalize(k, ue[r][k]); // UE の画面と同じ見せ方 (効き目は同じ)
     const g = gradeClean({ ...gradeOf(DEF()), ue });
     setGrade(g); activeKeep = 'rnd'; RND.last = { name: look.name, cluster: look.cluster, g: JSON.stringify(gradeOf(state)) };
-    if (RND.url) URL.revokeObjectURL(RND.url); RND.url = ''; renderKeeps();
-    toast(`Random look: ${look.name} — press again for another, ↻ for the same trend, Undo to go back`);
-    sampleThumb(g).then(b => { if (b && RND.last && RND.last.g === JSON.stringify(gradeOf(g))) { RND.url = URL.createObjectURL(b); renderKeeps(); } }).catch(() => {});
+    renderKeeps();
+    toast(`Random: ${look.name} — press Random again for another, ↻ for the same trend, Undo to go back`);
   } catch (e) { console.error(e); toast('Could not load the random looks'); }
   finally { RND.busy = false; }
 }
 const rndNow = () => !!(RND.last && activeKeep === 'rnd' && RND.last.g === JSON.stringify(gradeOf(realState()))); // 今のグレードが最後に引いたルックのまま
-function rndTile() {
+function rndTile() { // ボタンは常に "Random" の専用の見た目 (写真のサムネイルにしない: 組み込みのルックと見分ける)。引いた傾向の名前と ↻ はボタンの外の小さな札に
   const d = document.createElement('div'); d.className = 'keep look rnd' + (activeKeep === 'rnd' ? ' on' : ''); d.dataset.id = 'rnd';
-  d.title = 'Random look: a film look picked from one of 22 trends found in movie frames (not random values).\\nClick: a new look (replaces the current grade; Undo goes back)' + (RND.last ? `\\n↻: another look of the same trend (${RND.last.name})` : '');
-  if (RND.url && activeKeep === 'rnd') { const i = document.createElement('img'); i.alt = ''; i.src = RND.url; d.append(i); }
+  d.title = 'Random look: a film look picked from one of 22 trends found in movie frames (not random values).\nClick: a new look (replaces the current grade; Undo goes back)' + (RND.last ? `\nLast: ${RND.last.name}` : '');
   const die = document.createElement('b'); die.className = 'die'; die.textContent = '\u2684'; d.append(die);
-  const n = document.createElement('span'); n.textContent = RND.last && activeKeep === 'rnd' ? RND.last.name : 'Random'; d.append(n);
-  if (RND.last) { const b = document.createElement('button'); b.className = 're'; b.textContent = '\u21BB'; b.title = `Same trend again: ${RND.last.name}`; d.append(b); }
-  return d;
+  const n = document.createElement('span'); n.textContent = 'Random'; d.append(n);
+  if (!RND.last) return [d];
+  const t = document.createElement('div'); t.className = 'rndName' + (activeKeep === 'rnd' ? '' : ' old'); t.title = activeKeep === 'rnd' ? `The current grade is the random look "${RND.last.name}"` : `Last random look: ${RND.last.name} (the grade has changed since)`;
+  const b = document.createElement('button'); b.className = 're'; b.textContent = '\u21BB'; b.title = `Another look of the same trend (${RND.last.name})`;
+  const tx = document.createElement('small'); tx.textContent = RND.last.name; t.append(b, tx);
+  return [d, t];
 }
 async function addKeep() {
   if (keeps.length >= KEEP_MAX) return toast(`Keep limit reached (${KEEP_MAX}). Delete some to add more`);
@@ -1878,8 +1879,9 @@ function keepRename(el, k) {
 keepBar.addEventListener('dblclick', e => { const sp = e.target.closest('.keep:not(.look) > span'); if (sp) keepRename(sp.parentNode, keepById(sp.parentNode.dataset.id)); });
 keepBar.addEventListener('click', async e => {
   if (e.target.closest('input.kname')) return; // 名前の入力中
+  if (e.target.closest('.rndName .re') && RND.last) return rndRoll(RND.last.cluster); // ↻ = 同じ傾向でもう 1 回
   const el = e.target.closest('.keep'); if (!el) return;
-  if (el.dataset.id === 'rnd') return rndRoll(e.target.closest('.re') && RND.last ? RND.last.cluster : null);
+  if (el.dataset.id === 'rnd') return rndRoll(null);
   const k = keepById(el.dataset.id); if (!k) return;
   const act = k.builtin ? null : e.target.dataset.act;
   try {
@@ -1895,6 +1897,7 @@ keepBar.addEventListener('click', async e => {
       setGrade(keepGrade(k)); activeKeep = k.id; if (changed) toast(`"${k.name}" applied.`);
       // 動画は替えない: 今見ている動画にそのグレードを当てるだけ (古い Keep に入っている動画の情報は使わない)
       for (const c of keepBar.children) c.classList.toggle('on', sameId(c.dataset.id, k.id));
+      { const rn = keepBar.querySelector('.rndName'); if (rn) rn.classList.add('old'); } // Random の札: 今のグレードはもう引いたルックではない
     }
   } catch (err) { console.error(err); toast('Keep operation failed'); }
 });
