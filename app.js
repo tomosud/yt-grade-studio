@@ -1305,7 +1305,7 @@ async function seekWork() { // 裏で 1 枚ずつ。プレビューが待って�
       else { const n = seekSlots(); for (let i = 0; i < n; i++) { const key = n + ':' + i; if (!SEEK.thumbs.has(key)) { job = { t: (i + 0.5) * dur / n, key }; break; } } }
       if (!job) break;
       const c = await seekGrab(job.t); if (gen !== SEEK.gen) return;
-      if (c) { if (job.hov) { SEEK.hov = { t: job.t, c }; seekPrevDraw(); } else { SEEK.thumbs.set(job.key, c); seekEvict(); } }
+      if (c) { if (job.hov) { SEEK.hov = { t: job.t, c }; seekPrevDraw(); if (typeof histPrevGot === 'function') histPrevGot(job.t, c); } else { SEEK.thumbs.set(job.key, c); seekEvict(); } }
       else if (!job.hov) SEEK.thumbs.set(job.key, null); // 読めない時刻は飛ばす
       await sleep(lv.paused ? 30 : 200); // 再生中は間を広く
     }

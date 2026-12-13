@@ -243,12 +243,12 @@ const HIST_GAP = 18; // 拡大の帯と元の帯の間 (つなぎの台形の高
 const histKind = c => !c ? '' : c.kind === 'fix' ? ' · paused (analyzed)' : c.kind === 'cut' ? ' · new scene' : '';
 function histZoomHide(now) {
   clearTimeout(HIST.hideT);
-  const go = () => { if (HIST.onStrip || HIST.zIn) return; $('#histZoom').hidden = true; HIST.zc = -1; HIST.ht = -1; HIST.hov = null; histTip(''); histDraw(); };
+  const go = () => { if (HIST.onStrip || HIST.zIn) return; $('#histZoom').hidden = true; HIST.zc = -1; HIST.ht = -1; HIST.hov = null; histTip(''); histPrev(-1); histDraw(); };
   if (now) { HIST.onStrip = HIST.zIn = false; go(); } else HIST.hideT = setTimeout(go, 400);
 }
 {
   const cv = $('#histCv'), zc = $('#histZc'), lk = $('#histLink'), zoom = $('#histZoom'), off = (e, el) => e.clientX - el.getBoundingClientRect().left;
-  const hover = (t, c, xCss, z) => { HIST.ht = t; HIST.hov = c; histTip(histFmt(c ? c.t : t) + histKind(c), xCss, z, c); histDraw(); };
+  const hover = (t, c, xCss, z) => { HIST.ht = t; HIST.hov = c; histTip(histFmt(c ? c.t : t) + histKind(c), xCss, z, c); histPrev(c ? -1 : t); histDraw(); }; // チップが無い所: まだ再生していない所のプレビュー (試作)
   cv.addEventListener('pointermove', e => {
     const dur = histDur(); if (!dur) return; HIST.onStrip = true; clearTimeout(HIST.hideT);
     const mx = off(e, cv), w = cv.clientWidth, t = clamp(mx / w, 0, 1) * dur, S = histSpan();
@@ -272,4 +272,24 @@ function histZoomHide(now) {
   });
   zc.addEventListener('click', e => { const S = histSpan(); if (!S || HIST.zc < 0) return; const w = zc.clientWidth, t = HIST.zc - S / 2 + clamp(off(e, zc) / w, 0, 1) * S, c = histPick(t, S / w, 4); histSeek(c ? c.t : t); });
   window.addEventListener('resize', () => histDraw());
+}
+
+/* ---------- 帯のまだ再生していない所のプレビュー (チップが無い位置にホバーしたとき。ローカルの動画だけ) ----------
+ * 裏の <video> (SEEK、シークバーのプレビューと同じ) をその時刻へ動かしたコマを札に出す。カーソルが止まって HP_WAIT ms で 1 回だけ読む。
+ * YouTube は出さない (時刻だけ): 2 つ目の小さいプレイヤーで試したが、止めたコマに題名・再生ボタン・シークバー・ロゴ・「その他の動画」が
+ * 重なって絵の大半が隠れ、埋め込みの最小の大きさ (200x200) と、プレイヤーの表示を隠さない決まりもあるので見送った */
+const HP_WAIT = 180;
+const HP = { t: -1, timer: 0, at: 0, url: '', shown: -1, stats: { seek: [] } };
+function histPrev(t) { // t < 0: 出さない
+  clearTimeout(HP.timer); HP.t = t; if (t < 0 || !isLocal()) return;
+  if (HP.shown >= 0 && Math.abs(HP.shown - t) < 0.5 && HP.url) histPrevImg(HP.url); else $('#histTip img').hidden = true;
+  HP.timer = setTimeout(() => { SEEK.want = t; HP.at = performance.now(); seekWork(); }, HP_WAIT);
+}
+function histPrevImg(url) { const im = $('#histTip img'); if (im.getAttribute('src') !== url) im.src = url; im.style.width = '160px'; im.style.height = '90px'; im.hidden = false; }
+// seekWork (app.js) がホバーの時刻のコマを読んだ
+function histPrevGot(t, c) {
+  if (HP.t < 0 || Math.abs(HP.t - t) > 0.01 || $('#histTip').hidden) return;
+  HP.url = c.toDataURL('image/jpeg', 0.8); HP.shown = t; histPrevImg(HP.url);
+  HP.stats.seek.push(+(performance.now() - HP.at).toFixed(0)); if (HP.stats.seek.length > 200) HP.stats.seek.shift();
+  const tip = $('#histTip'), w = $('#hist').clientWidth, x = parseFloat(tip.style.left) + tip.offsetWidth / 2; tip.style.left = clamp(x - tip.offsetWidth / 2, 0, w - tip.offsetWidth) + 'px'; // 幅が変わった: 真ん中を保って置き直す
 }
