@@ -85,6 +85,10 @@ h1 span { color: var(--tx); font-weight: 400; }
 .keepSep { flex: 0 0 auto; align-self: center; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 9px; letter-spacing: 1px; color: var(--dim); padding: 0 2px; border-left: 1px solid var(--line); }
 .keep.look { width: 64px; height: 40px; align-self: center; border-style: dotted; } /* 組み込みのルック: 小さく、点線の枠 (自分の Keep と見分ける) */
 .keep.look span { font-size: 9px; padding: 0 3px; }
+.keep.rnd { width: 72px; border-style: solid; border-color: #e0b23c99; background: linear-gradient(135deg, #2a2418, #12161f); } /* LOOKS の Random: サイコロの印 */
+.keep.rnd .die { position: absolute; left: 0; right: 0; top: 0; text-align: center; font-size: 20px; line-height: 26px; color: #ffd98a; text-shadow: 0 1px 3px #000; }
+.keep.rnd img + .die { left: 2px; right: auto; font-size: 13px; line-height: 15px; }
+.keep.rnd .re { position: absolute; top: 1px; right: 1px; padding: 0 3px; font-size: 11px; line-height: 13px; background: #000c; border-color: #666; }
 #kioDlg { width: min(640px, 92vw); }
 #kioList { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; margin-top: 8px; }
 .kioRow { display: grid; grid-template-columns: auto 64px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid #ffffff10; cursor: pointer; }
