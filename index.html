@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131621">
+<link rel="stylesheet" href="style.css?v=202612131642">
 </head>
 <body class="tab-dg">
 <header>
@@ -29,7 +29,7 @@
   <button id="undo" class="gonly hbtn" title="Undo the last change to the grade (Ctrl+Z): a drag, a typed value, Send, a Keep or a built-in look, Reset is one step each. The history lasts until the page is reloaded" disabled>↶</button><button id="redo" class="gonly hbtn" title="Redo (Ctrl+Shift+Z or Ctrl+Y)" disabled>↷</button>
   <button id="reset" class="gonly">Reset</button>
   <button id="share">Share</button>
-  <input type="file" id="file" accept=".json,application/json" hidden>
+  <input type="file" id="file" accept=".json,application/json,.cube,.3dl,.lut,.png" multiple hidden>
 </header>
 
 <div id="work">
@@ -53,6 +53,7 @@
       <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input, on the color each gray turns into (cast magnified 2.5x). Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
       <div class="lutinfo"><b>Grade</b><small>wheels + curves only (no de-grade)</small>
         <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Wheels + curves only: the de-grade is not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
+        <span id="grLutIn" hidden><i>LUT</i> <b id="grLutName"></b><button id="grLutFit" title="Turn the imported LUT into UE wheel values (approximate: the error is shown) and remove the LUT, so that UE values can carry the look. Undo puts the LUT back">Fit to wheels</button><button id="grLutDrop" title="Remove the imported LUT (the wheels and curves stay)">&times;</button></span>
         <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button></span></div>
     </div>
     <div class="phead sec"><b>COLOR WHEELS</b><small>UE values · hover: enlarge · double-click: reset</small></div>
@@ -185,7 +186,7 @@
   <div id="keepWrap" class="gonly">
     <div id="keepCtl">
       <button id="keepAdd" class="primary">+ Keep</button>
-      <div class="kio"><button id="keepImp" title="Import Keeps: from a .json file (Open file…) or from text copied with Export… → Copy as text (Paste text). You choose which ones; the same grade is never added twice. You can also drop a .json file here">Import…</button><button id="keepExp" title="Export Keeps (all or the ones you choose) to one .json file with their thumbnails, or copy them to the clipboard as one line of text (Copy as text). The ⇩ on a Keep exports just that one">Export…</button></div>
+      <div class="kio"><button id="keepImp" title="Import Keeps: from a .json file or LUT files (Open file…), or from text copied with Export… → Copy as text (Paste text). You choose which ones; the same grade is never added twice. You can also drop a .json file or LUT files (.cube, .3dl, Unreal LUT .png) here: each LUT becomes a Keep">Import…</button><button id="keepExp" title="Export Keeps (all or the ones you choose) to one .json file with their thumbnails, or copy them to the clipboard as one line of text (Copy as text). The ⇩ on a Keep exports just that one">Export…</button></div>
     </div>
     <div id="keepDb" hidden><span></span><button class="reload primary">Reload</button></div>
     <div id="keeps"></div>
@@ -226,6 +227,7 @@
   <h3>Share link</h3>
   <p class="hint">This URL contains the video and the grade. Opening it reproduces the same look.</p>
   <input id="shareUrl" readonly>
+  <p class="hint warn" id="shareLut" hidden></p>
   <label class="chk"><input type="checkbox" id="shareT" checked>Start at the current playback position</label>
   <label class="chk"><input type="checkbox" id="shareBig">Open in theater mode</label>
   <div class="row"><button id="shareCopy" class="primary">Copy</button><button id="shareClose">Close</button></div>
@@ -239,7 +241,7 @@
 </dialog>
 <dialog id="kpDlg">
   <h3 id="kpT">Import Keeps</h3>
-  <div class="row" id="kpSrc"><button id="kpFile" class="primary" title="Choose a Keeps .json file">Open file…</button><button id="kpClip" class="primary" title="Read the Keeps text (YTGK1.…) copied with Export… → Copy as text from the clipboard">Paste text</button></div>
+  <div class="row" id="kpSrc"><button id="kpFile" class="primary" title="Choose a Keeps .json file, or LUT files (.cube, .3dl, .lut, Unreal LUT .png 256x16 / 1024x32): each LUT becomes a Keep">Open file…</button><button id="kpClip" class="primary" title="Read the Keeps text (YTGK1.…) copied with Export… → Copy as text from the clipboard">Paste text</button></div>
   <p class="hint" id="kpHint"></p>
   <textarea id="kpText" rows="5" spellcheck="false" placeholder="YTGK1.…"></textarea>
   <div class="row"><button id="kpGo" class="primary">Read</button><button id="kpCancel">Cancel</button></div>
@@ -260,10 +262,10 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131621"></script>
-<script src="uegrade.js?v=202612131621"></script>
-<script src="app.js?v=202612131621"></script>
-<script src="live.js?v=202612131621"></script>
-<script src="hist.js?v=202612131621"></script>
+<script src="colorlab.js?v=202612131642"></script>
+<script src="uegrade.js?v=202612131642"></script>
+<script src="app.js?v=202612131642"></script>
+<script src="live.js?v=202612131642"></script>
+<script src="hist.js?v=202612131642"></script>
 </body>
 </html>

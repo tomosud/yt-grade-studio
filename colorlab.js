@@ -68,6 +68,123 @@
     return rows.join('\n') + '\n';
   }
 
+  /* ---------- LUT の読み込み (Keep に取り込む) ----------
+   * どれも { L, N, kind } を返す (L は上の並び = .cube と同じ r が最も速い、0..1 に切る)。読めない・壊れているときは Error (message は人向けの英語)。
+   * 1D の LUT と範囲 (DOMAIN) が 0..1 でない 3D は、33^3 の 3D に作り直す */
+  const LUT_IN_MAX = 129; // 読む 3D の大きさの上限 (129^3 = 2.1M 点)
+  function lutFromRows(rows, N, order) { // order 'rgb': r が最も速い (.cube) / 'bgr': b が最も速い (.3dl)
+    const L = new Float32Array(N * N * N * 3);
+    for (let i = 0; i < N * N * N; i++) {
+      let j = i; if (order === 'bgr') { const b = i % N, g = ((i / N) | 0) % N, r = (i / (N * N)) | 0; j = (b * N + g) * N + r; }
+      for (let k = 0; k < 3; k++) L[j * 3 + k] = clamp01(rows[i * 3 + k]);
+    }
+    return L;
+  }
+  function parseCube(text) {
+    let N3 = 0, N1 = 0, dmin = [0, 0, 0], dmax = [1, 1, 1]; const v = [];
+    for (const raw of String(text).split(/\r?\n/)) {
+      const t = raw.replace(/#.*/, '').trim(); if (!t) continue;
+      const w = t.split(/\s+/), k = w[0].toUpperCase();
+      if (k === 'TITLE') continue;
+      if (k === 'LUT_3D_SIZE') { N3 = parseInt(w[1]); continue; }
+      if (k === 'LUT_1D_SIZE') { N1 = parseInt(w[1]); continue; }
+      if (k === 'DOMAIN_MIN') { dmin = w.slice(1, 4).map(Number); continue; }
+      if (k === 'DOMAIN_MAX') { dmax = w.slice(1, 4).map(Number); continue; }
+      if (k === 'LUT_1D_INPUT_RANGE' || k === 'LUT_3D_INPUT_RANGE') { const a = +w[1], b = +w[2]; dmin = [a, a, a]; dmax = [b, b, b]; continue; }
+      if (/^[A-Z_]+$/.test(k)) continue; // 知らない見出し (LUT_IN_VIDEO_RANGE など) は飛ばす
+      if (w.length !== 3) throw new Error('This .cube file is broken (a data line does not have 3 numbers)');
+      for (const x of w) { const n = Number(x); if (!Number.isFinite(n)) throw new Error('This .cube file is broken (not a number: ' + x.slice(0, 20) + ')'); v.push(n); }
+    }
+    if (![...dmin, ...dmax].every(Number.isFinite) || dmin.some((a, i) => !(dmax[i] > a))) throw new Error('This .cube file has a broken DOMAIN_MIN / DOMAIN_MAX');
+    const dom = c => [0, 1, 2].map(i => (c[i] - dmin[i]) / (dmax[i] - dmin[i])), plain = dmin.every(x => x === 0) && dmax.every(x => x === 1);
+    if (N3) {
+      if (!(N3 >= 2 && N3 <= LUT_IN_MAX)) throw new Error(`LUT_3D_SIZE ${N3} is not supported (2 to ${LUT_IN_MAX})`);
+      if (v.length !== N3 ** 3 * 3) throw new Error(`This .cube file is cut off or broken: ${v.length / 3 | 0} of ${N3 ** 3} entries`);
+      const L = lutFromRows(v, N3, 'rgb');
+      // DOMAIN が 0..1 でないときは、入力 0..1 を DOMAIN へ写す形で 33^3 に作り直す (範囲の外は端の値)
+      return plain ? { L, N: N3, kind: '3D .cube' } : { L: lutFromFn(c => lutSample(L, N3, dom(c)), 33), N: 33, kind: '3D .cube (domain)' };
+    }
+    if (N1) {
+      if (!(N1 >= 2 && N1 <= 65536)) throw new Error(`LUT_1D_SIZE ${N1} is not supported`);
+      if (v.length !== N1 * 3) throw new Error(`This .cube file is cut off or broken: ${v.length / 3 | 0} of ${N1} entries`);
+      const at = (ch, x) => { const f = clamp01(x) * (N1 - 1), i = Math.min(f | 0, N1 - 2), t = f - i; return clamp01(v[i * 3 + ch] + (v[(i + 1) * 3 + ch] - v[i * 3 + ch]) * t); };
+      return { L: lutFromFn(c => { const d = dom(c); return [at(0, d[0]), at(1, d[1]), at(2, d[2])]; }, 33), N: 33, kind: '1D .cube' };
+    }
+    throw new Error('This file has no LUT_3D_SIZE or LUT_1D_SIZE: not a .cube LUT');
+  }
+  // .3dl (Lustre / Nuke / Flame): 先頭に入力の刻み (0 64 … 1023) の行があってもよい。各行は整数 3 つ (10 / 12 / 16 bit)、b が最も速く回る
+  function parse3dl(text) {
+    const rows = []; let mesh = 0;
+    for (const raw of String(text).split(/\r?\n/)) {
+      const t = raw.replace(/#.*/, '').trim(); if (!t) continue;
+      const w = t.split(/\s+/);
+      if (/^[A-Za-z]/.test(w[0])) continue; // 3DMESH / Mesh などの見出し
+      if (!w.every(x => /^-?\d+(\.\d+)?$/.test(x))) throw new Error('This .3dl file is broken (not a number)');
+      if (w.length !== 3) { if (!rows.length && !mesh && w.length >= 2) { mesh = w.length; continue; } throw new Error('This .3dl file is broken (a data line does not have 3 numbers)'); }
+      rows.push(+w[0], +w[1], +w[2]);
+    }
+    const n = rows.length / 3, N = mesh || Math.round(Math.cbrt(n));
+    if (!(N >= 2 && N <= LUT_IN_MAX) || N ** 3 !== n) throw new Error(`This .3dl file is cut off or broken: ${n} entries${mesh ? ` for a ${mesh}-point mesh` : ''}`);
+    const mx = rows.reduce((a, x) => x > a ? x : a, 0), depth = [1, 255, 1023, 4095, 65535].find(d => mx <= d) || mx; // 値の最大から出力のビット深度を決める
+    return { L: lutFromRows(rows.map(x => x / depth), N, 'bgr'), N, kind: '.3dl' };
+  }
+  /* ---------- PNG を自前で読む (色の管理も 8bit への丸めもしない: 16bit の LUT をそのまま読むため)。インターレースは読まない ---------- */
+  async function inflate(bytes) {
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer());
+  }
+  async function decodePng(buf) {
+    const b = new Uint8Array(buf), dv = new DataView(b.buffer, b.byteOffset, b.byteLength), sig = [137, 80, 78, 71, 13, 10, 26, 10];
+    if (b.length < 33 || sig.some((x, i) => b[i] !== x)) throw new Error('Not a PNG file');
+    let p = 8, w = 0, h = 0, bits = 0, ct = 0, il = 0, pal = null; const idat = [];
+    while (p + 8 <= b.length) {
+      const len = dv.getUint32(p), type = String.fromCharCode(b[p + 4], b[p + 5], b[p + 6], b[p + 7]), d = b.subarray(p + 8, p + 8 + len);
+      if (p + 12 + len > b.length) throw new Error('This PNG file is cut off');
+      if (type === 'IHDR') { w = dv.getUint32(p + 8); h = dv.getUint32(p + 12); bits = b[p + 16]; ct = b[p + 17]; il = b[p + 20]; }
+      else if (type === 'PLTE') pal = d;
+      else if (type === 'IDAT') idat.push(d);
+      else if (type === 'IEND') break;
+      p += 12 + len;
+    }
+    if (!w || !h || !idat.length) throw new Error('This PNG file is broken');
+    if (il) throw new Error('Interlaced PNG');
+    const ch = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[ct]; if (!ch || ![1, 2, 4, 8, 16].includes(bits) || (bits < 8 && ct !== 0 && ct !== 3)) throw new Error('This PNG color format is not supported');
+    if (w * h > 4096 * 4096) throw new Error('This image is too large');
+    const all = new Uint8Array(idat.reduce((s, x) => s + x.length, 0)); { let o = 0; for (const x of idat) { all.set(x, o); o += x.length; } }
+    let raw; try { raw = await inflate(all); } catch (e) { throw new Error('This PNG file is broken (the image data does not unpack)'); }
+    const bpp = Math.max(1, ch * bits / 8), stride = Math.ceil(w * ch * bits / 8);
+    if (raw.length < h * (stride + 1)) throw new Error('This PNG file is cut off');
+    const cur = new Uint8Array(stride), prev = new Uint8Array(stride), out = new Float32Array(w * h * 3), mx = (1 << bits) - 1;
+    for (let y = 0; y < h; y++) {
+      const f = raw[y * (stride + 1)], s = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+      for (let i = 0; i < stride; i++) {
+        const a = i >= bpp ? cur[i - bpp] : 0, up = prev[i], c = i >= bpp ? prev[i - bpp] : 0; let v = s[i];
+        if (f === 1) v += a; else if (f === 2) v += up; else if (f === 3) v += (a + up) >> 1;
+        else if (f === 4) { const q = a + up - c, pa = Math.abs(q - a), pb = Math.abs(q - up), pc = Math.abs(q - c); v += pa <= pb && pa <= pc ? a : pb <= pc ? up : c; }
+        else if (f !== 0) throw new Error('This PNG file is broken (bad filter)');
+        cur[i] = v;
+      }
+      const smp = i => bits === 16 ? (cur[i * 2] << 8 | cur[i * 2 + 1]) / 65535 : bits === 8 ? cur[i] / 255 : ((cur[(i * bits) >> 3] >> (8 - bits - ((i * bits) & 7))) & mx) / mx;
+      for (let x = 0; x < w; x++) {
+        const o = (y * w + x) * 3;
+        if (ct === 3) { const k = Math.round(smp(x) * mx) * 3; if (!pal || k + 2 >= pal.length) throw new Error('This PNG file is broken (palette)'); out[o] = pal[k] / 255; out[o + 1] = pal[k + 1] / 255; out[o + 2] = pal[k + 2] / 255; }
+        else if (ch <= 2) out[o] = out[o + 1] = out[o + 2] = smp(x * ch);
+        else for (let k = 0; k < 3; k++) out[o + k] = smp(x * ch + k);
+      }
+      prev.set(cur);
+    }
+    return { w, h, rgb: out, bits };
+  }
+  // Unreal Engine の LUT の絵 (N*N x N: 横に N 枚のスライス = 青、スライスの中は x = 赤、y = 緑 (上が 0))。256x16 (16^3) と 1024x32 (32^3) など
+  const isStripSize = (w, h) => h >= 2 && h <= 64 && w === h * h;
+  function lutFromStrip(rgb, w, h) {
+    if (!isStripSize(w, h)) throw new Error(`A ${w}x${h} image is not a LUT (the Unreal Engine LUT is 256x16 or 1024x32)`);
+    const N = h, L = new Float32Array(N * N * N * 3);
+    for (let g = 0; g < N; g++) for (let b = 0; b < N; b++) for (let r = 0; r < N; r++) {
+      const i = (g * w + b * N + r) * 3, o = ((b * N + g) * N + r) * 3; L[o] = rgb[i]; L[o + 1] = rgb[i + 1]; L[o + 2] = rgb[i + 2];
+    }
+    return { L, N, kind: `Unreal LUT ${w}x${h}` };
+  }
+
   /* ---------- CMC: カーブ → 3x3 行列 + オフセット → カーブ ----------
    * 逆グレード (グレーディング済み → 素) をこの形で持つ。SVG フィルタ 3 段
    * (feComponentTransfer → feColorMatrix → feComponentTransfer) と同じ計算なので、映像にそのまま掛けられ、
@@ -251,7 +368,7 @@
     return { c1, m, b: [0, 0, 0], c2: [ramp(K), ramp(K), ramp(K)] };
   }
 
-  const api = { clamp01, lutFromFn, lutSample, lutFn, lutToStripPng, lutToCube,
+  const api = { clamp01, lutFromFn, lutSample, lutFn, lutToStripPng, lutToCube, parseCube, parse3dl, decodePng, isStripSize, lutFromStrip,
     cmcIdentity, pwl, pwlInv, cmcApply, cmcInverseFn, cmcBlend, cmcMean, cmcFromParams, cmcValidate, estimateStat, cmcTone, cmcCompose, wbGains };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ColorLab = api;
 })(typeof self !== 'undefined' ? self : globalThis);
