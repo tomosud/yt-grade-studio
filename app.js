@@ -1180,6 +1180,7 @@ function attachPlayer(i) {
   } catch (e) { console.warn('YT API attach failed', e); }
 }
 function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動画に戻すだけ
+  const prevTab = tabVid[curTab()] ? tabVid[curTab()].id : video ? video.id : null; // このタブが持っていた動画 (再生した区間の帯で、その分だけ消す)
   const lf = v.local ? LFILES.get(v.id) : null;
   if (v.local && !lf) { tabVid[curTab()] = v; lvResumeUI(true); return; } // そのタブのローカルの動画がまだ開き直されていない: 「開き直す」ボタンを出す
   if (lf) Object.assign(LOCAL, { url: lf.url, name: lf.name, size: lf.size, mod: lf.mod, handle: lf.handle }); // <video> に出すファイル
@@ -1189,7 +1190,7 @@ function loadVideo(v, sw) { // sw: タブの切り替えで、そのタブの動
   }
   if (PIN.it) pinRef(null);
   video = v; tabVid[curTab()] = v; stepT = null; if (!sw) lfPrune(); // 指されなくなったローカルのファイルを手放す
-  if (!sw && typeof histClear === 'function') histClear(v.id); // 読み直した: 再生した区間の帯を消す (タブの切り替えでは消さない)
+  if (typeof histVideo === 'function') histVideo(v.id, !!sw, prevTab); // 再生した区間の帯: このタブの動画を入れ替えた・読み直したら、このタブの分を消す (タブの切り替えでは消さない)
   if (v.local) { // ローカルの動画: <video> で再生 (YouTube のプレイヤーは止めて隠す)
     if (playerOK) try { player.pauseVideo(); } catch (e) {}
     for (const e of ytEls) e.style.visibility = 'hidden'; lv.hidden = false; $('#url').value = '';
@@ -2269,7 +2270,7 @@ const grNeedsEst = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!v
 // 自動で推定し直す: オンで、動画 (固定した参照画像ではない) を見ていて、① の解析 (同じ動画) を使っていないとき。一時停止・コマ送り・シークのたび
 const grAuto = () => curTab() === 'grade' && state.dgFirst && !PIN.it && !!video; // ① の解析があっても、② で止めたコマで推定し直す
 async function grRun() {
-  if (DG.busy || !video) return; const vid = video.id;
+  if (DG.busy || !video) return; const vid = video.id, ft = curTime(); // ft: 読むコマの時刻 (再生した区間の帯に使う)
   DG.busy = true; GRS.err = ''; GRS.msg = 'Reading the frame…'; tabUI();
   try {
     const c = await grabRawFrame(); if (!c) { GRS.err = CAPG.err || 'Tab sharing is needed to read the frame.'; return; }
@@ -2279,7 +2280,7 @@ async function grRun() {
     const nt = await estimateNeutral([f], null);
     if (!video || video.id !== vid) return; // 推定の間に動画が替わった
     state.gnt = { ...nt, vid }; GRS.frame = f; GRS.vid = vid; update(); saveHash();
-    if (typeof histFix === 'function') histFix(state.gnt, c); // 再生した区間の帯 (hist.js) に確定の印 (c = 解析で読んだコマ。サムネイルにする)
+    if (typeof histFix === 'function') histFix(state.gnt, c, vid, ft); // 再生した区間の帯 (hist.js) に確定の印 (c = 解析で読んだコマ。サムネイルにする)
   } catch (e) { console.error(e); GRS.err = 'De-grade estimate failed: ' + (e && e.message || e); }
   finally { DG.busy = false; GRS.msg = ''; rawView = false; tabUI(); if (typeof liveDrop === 'function') liveDrop(); } // 確定した: 再生中の仮の値をやめる
 }
@@ -2288,7 +2289,7 @@ async function dgRun(add) {
   if (PIN.it) return toast('A reference image is pinned: the analysis reads the video only. Back to the video first (click outside the image, or Esc).');
   DG.fromImg = false;
   if (!video) return toast('Load a video first');
-  DG.busy = true; $('#dgStatus').textContent = 'Grabbing the frame…';
+  DG.busy = true; $('#dgStatus').textContent = 'Grabbing the frame…'; const vid = video.id, ft = curTime(); // 読む動画とコマの時刻 (再生した区間の帯に使う)
   try {
     const c = await grabRawFrame(); if (!c) { $('#dgStatus').textContent = 'Tab sharing is needed to read the frame.'; return; }
     const f = dgMakeFrame(c);
@@ -2297,7 +2298,7 @@ async function dgRun(add) {
     DG.frames.push(f); if (DG.frames.length > 12) DG.frames.shift();
     $('#dgStatus').textContent = 'Estimating…';
     await dgEstimate();
-    if (typeof histFix === 'function') histFix(state.neutral, c); // 再生した区間の帯 (hist.js) に確定の印 (c = 解析で読んだコマ。サムネイルにする)
+    if (typeof histFix === 'function') histFix(state.neutral, c, vid, ft); // 再生した区間の帯 (hist.js) に確定の印 (c = 解析で読んだコマ。サムネイルにする)
   } catch (e) { console.error(e); $('#dgStatus').textContent = 'De-grade failed: ' + (e && e.message || e); toast('De-grade failed'); }
   finally { DG.busy = false; rawView = false; if (typeof liveDrop === 'function') liveDrop(); } // 確定した: 再生中の仮の値をやめる
 }

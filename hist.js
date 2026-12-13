@@ -12,23 +12,33 @@
  * - 保存しない (state・URL・Keep・Undo に入れない)。動画ごとにメモリに持ち、動画を読み直したら消す (タブの切り替えでは消さない)。
  *   ① と ② が同じ動画なら同じ帯。1 本あたり HIST_MAX 枚まで (超えたら古く足したものから捨てる) */
 const HIST = {
-  vids: new Map(), cur: null, seq: 0, // 動画 id → チップ (時刻の順)。cur: 今の再生で伸ばしているチップ
+  vids: new Map(), cur: null, seq: 0, // 動画 id → チップ (時刻の順)。持つのは ① と ② の動画の分だけ (histVideo)。cur: 今の再生で伸ばしているチップ
+  vidNow: null, chAt: -1e9, // 帯が今持っている動画の id・動画が替わった時刻 (performance.now)
   zc: -1, zIn: false, onStrip: false, hideT: 0, ht: -1, hov: null, // 拡大の帯の中心の時刻・拡大の帯 (とつなぎ) の上にいるか・帯の上にいるか・カーソルの時刻・ホバー中のチップ
   stats: { add: [], draw: [], thumb: [] }, // 試験・調べもの用: チップを足す時間 (ms、サムネイルを描くのを含む)・帯を描く時間・サムネイルを描く時間
   bytes: 0, thumbs: 0, // 持っているサムネイル (JPEG) の合計の大きさと枚数
 };
 const HIST_TW = 112, HIST_TQ = 0.7; // サムネイルの幅 (px) と JPEG の質。1 枚 3〜5KB ほど
+const HIST_SETTLE = 700; // 動画が替わってから、追従のチップを足し始めるまでの間 (ms)
 const HIST_DT = 2, HIST_NEAR = 0.5, HIST_MAX = 4000, HIST_K = 12, HIST_ZPX = 10, HIST_ZMIN = 4, HIST_JUMP = 1.5;
 const histOn = () => !!video && !isStill();
 const histDur = () => { if (!pOK()) return 0; const d = P().getDuration ? P().getDuration() : NaN; return Number.isFinite(d) && d > 0 ? d : 0; };
 function histList(vid, make) { let h = HIST.vids.get(vid); if (!h && make) { h = []; HIST.vids.set(vid, h); } return h || []; }
-// 動画を読み直した (タブの切り替えではない): その動画の帯を消し、どのタブも指していない動画の帯も捨てる。
-// もう一方のタブが同じ動画を持っているなら消さない (① と ② で同じ帯を共有している: ② で ① の動画を開いた、など)
-function histClear(vid) {
-  const ot = tabVid[curTab() === 'dg' ? 'grade' : 'dg'];
-  if (!(ot && ot.id === vid)) histForget(vid); HIST.cur = null;
-  for (const k of [...HIST.vids.keys()]) if (!Object.values(tabVid).some(v => v && v.id === k)) histForget(k);
-  histDraw();
+// 帯が持つのは、① の動画の分と ② の動画の分だけ (同じ動画なら 1 つを共有)。
+// 今のタブで動画を入れ替えた (URL・Recent・ファイル・ドロップ・貼り付け・"Opened this session"・共有リンク・再読み込み): そのタブが持っていた動画の分を消す
+// (もう一方のタブが同じ動画を持っていれば残す)。同じ動画を読み直したときもその分を消す。
+// タブの切り替え (sw) では消さない: 戻ればそのタブの動画の分がまた出る。prev: 入れ替える前にこのタブが持っていた動画の id
+function histVideo(vid, sw, prev) {
+  if (!sw && prev) { const o = tabVid[curTab() === 'dg' ? 'grade' : 'dg']; if (prev === vid || !(o && o.id === prev)) histForget(prev); }
+  histKeep();
+  if (vid === HIST.vidNow && sw) return;
+  HIST.vidNow = vid; HIST.chAt = performance.now(); HIST.cur = null; HIST.hov = null; HIST.ht = -1;
+  if (typeof $ === 'function' && $('#histTip')) { histTip(''); histZoomHide(true); histDraw(); }
+}
+// どのタブも指していない動画の分を捨てる (今出ている動画の分は残す)
+function histKeep() {
+  const ids = new Set(['dg', 'grade'].map(k => tabVid[k] && tabVid[k].id)); if (video) ids.add(video.id);
+  for (const k of [...HIST.vids.keys()]) if (!ids.has(k)) histForget(k);
 }
 function histForget(vid) { for (const c of histList(vid)) histDrop(c); HIST.vids.delete(vid); }
 // チップを捨てる: サムネイル (JPEG と表示用の URL) も手放す
@@ -74,6 +84,8 @@ function histCols(nt) {
   return o;
 }
 function histAdd(vid, t, nt, kind, src) {
+  if (vid !== HIST.vidNow) return null; // 前の動画のコマ
+  if (kind !== 'fix' && performance.now() - HIST.chAt < HIST_SETTLE) return null; // 替わった直後の追従: タブ共有の絵が前の動画のままのことがある (確定は解析を始めたときの動画で見る: histFix)
   const t0 = performance.now(), h = histList(vid, true), fix = kind === 'fix';
   for (let i = h.length - 1; i >= 0; i--) { const q = h[i]; if ((q.kind === 'fix') === fix && Math.abs(q.t - t) <= HIST_NEAR) { h.splice(i, 1); histDrop(q); if (q === HIST.cur) HIST.cur = null; } } // 重なる位置は新しいもので置き換え (追従と確定は別々に)
   const c = { t, e: t, kind, cols: histCols(nt), seq: ++HIST.seq };
@@ -91,13 +103,14 @@ function histLive(t, nt, cut, src) {
   histAdd(vid, t, nt, cut ? 'cut' : 'live', src);
 }
 // 一時停止で確定した (dgRun / grRun の成功)
-function histFix(nt, src) { if (!video || !nt || !nt.p) return; const t = curTime(); if (t == null) return; histAdd(video.id, t, nt, 'fix', src); }
+function histFix(nt, src, vid, t) { if (!video || !nt || !nt.p || vid !== video.id || t == null) return; histAdd(vid, t, nt, 'fix', src); } // vid・t: 解析を始めたときの動画とコマの時刻 (解析の間に替わったら足さない)
 
 // 250ms ごと: 再生中なら今のチップを伸ばし (飛んだら切る)、帯を描き直す
 function histTick() {
   if (typeof state === 'undefined' || typeof $ !== 'function') return;
   const el = $('#hist'), on = histOn(); if (el.hidden === on) { el.hidden = !on; if (!on) histZoomHide(true); }
   if (!on) return;
+  if (video.id !== HIST.vidNow) histVideo(video.id, true); // 替わったのを見落とした経路: どのタブも指していない動画の分だけ捨てる
   const c = HIST.cur, t = curTime();
   if (c && (c.vid !== video.id || t == null || t < c.e - 0.25 || t > c.e + HIST_JUMP)) HIST.cur = null; // 動画が替わった・シークで飛んだ
   else if (c && pOK() && P().getPlayerState() === 1 && t > c.e) {
