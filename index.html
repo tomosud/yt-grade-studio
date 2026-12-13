@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612131602">
+<link rel="stylesheet" href="style.css?v=202612131604">
 </head>
 <body class="tab-dg">
 <header>
@@ -185,7 +185,7 @@
   <div id="keepWrap" class="gonly">
     <div id="keepCtl">
       <button id="keepAdd" class="primary">+ Keep</button>
-      <div class="kio"><button id="keepImp" title="Import Keeps from a .json file (choose which ones; the same grade is never added twice). You can also drop the file here. An older Save file becomes one Keep">Import…</button><button id="keepExp" title="Export Keeps (all or the ones you choose) to one .json file with their thumbnails, or copy them to the clipboard as one line of text (Copy as text). The ⇩ on a Keep exports just that one">Export…</button><button id="keepPaste" title="Import Keeps from text copied with Export… → Copy as text (reads the clipboard; if the browser does not allow it, a box opens to paste into). Ctrl+V of such text anywhere on the page does the same">Paste</button></div>
+      <div class="kio"><button id="keepImp" title="Import Keeps: from a .json file (Open file…) or from text copied with Export… → Copy as text (Paste text). You choose which ones; the same grade is never added twice. You can also drop a .json file here">Import…</button><button id="keepExp" title="Export Keeps (all or the ones you choose) to one .json file with their thumbnails, or copy them to the clipboard as one line of text (Copy as text). The ⇩ on a Keep exports just that one">Export…</button></div>
     </div>
     <div id="keepDb" hidden><span></span><button class="reload primary">Reload</button></div>
     <div id="keeps"></div>
@@ -238,8 +238,9 @@
   <div class="row"><button id="kioGo" class="primary"></button><button id="kioCopy" hidden title="Copy the chosen Keeps to the clipboard as one line of text (to paste in a chat or a note, then Paste in Keeps on another browser or PC)">Copy as text</button><label id="kioThumbL" class="chk" hidden title="Add a small thumbnail (80x45) to each Keep: about 1.5 KB more per Keep. Without it, Paste makes the thumbnail from a sample photo"><input type="checkbox" id="kioThumb"> with small thumbnails</label><button id="kioCancel">Cancel</button></div>
 </dialog>
 <dialog id="kpDlg">
-  <h3 id="kpT">Paste Keeps as text</h3>
-  <p class="hint" id="kpHint">Paste the text made with Export… → Copy as text (it starts with YTGK1.) and press Read.</p>
+  <h3 id="kpT">Import Keeps</h3>
+  <div class="row" id="kpSrc"><button id="kpFile" class="primary" title="Choose a Keeps .json file">Open file…</button><button id="kpClip" class="primary" title="Read the Keeps text (YTGK1.…) copied with Export… → Copy as text from the clipboard">Paste text</button></div>
+  <p class="hint" id="kpHint"></p>
   <textarea id="kpText" rows="5" spellcheck="false" placeholder="YTGK1.…"></textarea>
   <div class="row"><button id="kpGo" class="primary">Read</button><button id="kpCancel">Cancel</button></div>
 </dialog>
@@ -259,10 +260,10 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612131602"></script>
-<script src="uegrade.js?v=202612131602"></script>
-<script src="app.js?v=202612131602"></script>
-<script src="live.js?v=202612131602"></script>
-<script src="hist.js?v=202612131602"></script>
+<script src="colorlab.js?v=202612131604"></script>
+<script src="uegrade.js?v=202612131604"></script>
+<script src="app.js?v=202612131604"></script>
+<script src="live.js?v=202612131604"></script>
+<script src="hist.js?v=202612131604"></script>
 </body>
 </html>

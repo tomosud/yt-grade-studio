@@ -994,13 +994,8 @@ let ptrEl = null;
 addEventListener('pointermove', e => { ptrEl = e.target; }, { passive: true });
 addEventListener('paste', e => {
   const cd = e.clipboardData; if (!cd) return;
-  const files = [...cd.files].filter(isImgFile), a = document.activeElement;
-  if (!files.length) { // Keep の文字列 (Export… → Copy as text) なら Keep の読み込み (選ぶ画面が出るので、勝手には足さない)。入力欄に貼るとき・ダイアログの中は普通の貼り付け
-    const tx = cd.getData('text/plain'); if (!tx || !/YTGK\d+\./.test(tx) || document.querySelector('dialog[open]') || (a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]'))) return;
-    e.preventDefault(); if (curTab() !== 'grade') return toast('That is Keeps text: open ② Adjust and paste it there (Keeps are in ② Adjust)');
-    pasteKeepsText(tx); return;
-  }
-  const typing = a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]');
+  const files = [...cd.files].filter(isImgFile); if (!files.length) return;
+  const a = document.activeElement, typing = a && a.matches && a.matches('input:not([type=range]):not([type=checkbox]):not([type=button]), textarea, [contenteditable=""], [contenteditable="true"]');
   if (typing && [...cd.types].includes('text/plain')) return;
   if (document.querySelector('dialog[open]')) return;
   e.preventDefault();
@@ -2079,12 +2074,12 @@ $('#keepExp').addEventListener('click', () => {
   if (!keeps.length) return toast('No Keeps to export yet');
   const urls = keeps.map(k => k.thumb ? URL.createObjectURL(k.thumb) : '');
   kioOpen('Export Keeps', 'Choose the Keeps to put in one file (grade parameters and a small thumbnail each), or copy them as one line of text to paste in a chat or a note (Copy as text). The built-in looks are not included.',
-    keeps.map((k, i) => ({ k, name: k.name, img: urls[i], on: true })), n => `Export ${n}`,
+    keeps.map((k, i) => ({ k, name: k.name, img: urls[i], on: true })), n => `Save file (${n})`,
     sel => { exportKeeps(sel.map(r => r.k), sel.length === keeps.length ? `keeps-all-${new Date().toISOString().slice(0, 10)}.json` : `keeps-${sel.length}-${new Date().toISOString().slice(0, 10)}.json`); },
     (sel, th) => copyKeeps(sel.map(r => r.k), th));
   $('#kioDlg').addEventListener('close', () => urls.forEach(u => u && URL.revokeObjectURL(u)), { once: true });
 });
-$('#keepImp').addEventListener('click', () => $('#file').click());
+$('#keepImp').addEventListener('click', keepImportBox);
 /* Keep を 1 行の文字列で受け渡す (クリップボード。チャットやメモに貼れる): "YTGK1." + base64url(deflate(JSON)。zlib なので壊れた文字列はチェックサムで分かる)。
  * JSON はファイルと同じ形 (format / version / keeps: [{ name, created, grade, thumb }])。改行・空白・記号 (+ / =) を含まないので、貼り先で折り返されても読める (空白は読むときに捨てる)。
  * サムネイルは既定で入れない (読み込みで見本の写真から作る: 古い形式の取り込みと同じ)。入れるときは 80x45 の JPEG (1 件 1.5KB ほど)。
@@ -2121,12 +2116,16 @@ async function pasteKeepsText(text) {
 }
 function copyOld(t) { const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;left:-9999px;top:0'; ($('#kioDlg').open ? $('#kioDlg') : document.body).append(a); a.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) {} a.remove(); return ok; }
 // 貼る欄 (読む) と、見せる欄 (クリップボードに書けないとき: 選んだ状態で Ctrl+C) は同じダイアログ
-function keepPasteBox(msg) { $('#kpDlg').classList.remove('show'); $('#kpT').textContent = 'Paste Keeps as text'; $('#kpHint').textContent = msg || 'Paste the text made with Export… → Copy as text (it starts with YTGK1.) and press Read.'; $('#kpText').value = ''; $('#kpText').readOnly = false; $('#kpGo').hidden = false; $('#kpCancel').textContent = 'Cancel'; $('#kpDlg').showModal(); $('#kpText').focus(); }
-function keepTextBox(msg, t) { if ($('#kioDlg').open) $('#kioDlg').close(); $('#kpT').textContent = 'Keeps as text'; $('#kpHint').textContent = msg; $('#kpText').value = t; $('#kpText').readOnly = true; $('#kpGo').hidden = true; $('#kpCancel').textContent = 'Close'; $('#kpDlg').showModal(); $('#kpText').focus(); $('#kpText').select(); }
-$('#keepPaste').addEventListener('click', async () => {
-  let t = null; try { t = await navigator.clipboard.readText(); } catch (e) { t = null; } // 断られたら貼る欄を出す
-  if (t != null && await pasteKeepsText(t)) return;
-  keepPasteBox(t == null ? 'The browser did not allow reading the clipboard. Paste the Keeps text here (Ctrl+V) and press Read.' : 'The clipboard has no Keeps text. Paste the text made with Export… → Copy as text (it starts with YTGK1.) here and press Read.');
+// Import… の窓: Open file… (ファイル) / Paste text (クリップボードの文字列)。クリップボードを読めないときのために、文字列を貼る欄も置く (Read)
+const KP_HINT = 'Or paste the text made with Export… → Copy as text (it starts with YTGK1.) below and press Read.';
+function keepImportBox() { $('#kpT').textContent = 'Import Keeps'; $('#kpSrc').hidden = false; $('#kpHint').textContent = KP_HINT; $('#kpHint').classList.remove('warn'); $('#kpText').value = ''; $('#kpText').readOnly = false; $('#kpGo').hidden = false; $('#kpCancel').textContent = 'Cancel'; $('#kpDlg').showModal(); $('#kpClip').focus(); }
+function keepTextBox(msg, t) { if ($('#kioDlg').open) $('#kioDlg').close(); $('#kpT').textContent = 'Keeps as text'; $('#kpSrc').hidden = true; $('#kpHint').textContent = msg; $('#kpHint').classList.remove('warn'); $('#kpText').value = t; $('#kpText').readOnly = true; $('#kpGo').hidden = true; $('#kpCancel').textContent = 'Close'; $('#kpDlg').showModal(); $('#kpText').focus(); $('#kpText').select(); }
+$('#kpFile').addEventListener('click', () => { $('#kpDlg').close(); $('#file').click(); });
+$('#kpClip').addEventListener('click', async () => {
+  let t = null; try { t = await navigator.clipboard.readText(); } catch (e) { t = null; } // 断られたら、この窓の欄に貼ってもらう
+  if (t != null && KT.re.test(t.replace(/\s+/g, ''))) { $('#kpDlg').close(); await pasteKeepsText(t); return; }
+  $('#kpHint').textContent = t == null ? 'The browser did not allow reading the clipboard: paste the Keeps text below (Ctrl+V) and press Read.' : 'The clipboard has no Keeps text (it starts with YTGK1.): copy it again, or paste it below and press Read.';
+  $('#kpHint').classList.add('warn'); $('#kpText').focus();
 });
 $('#kpGo').addEventListener('click', async () => { const t = $('#kpText').value; if (!KT.re.test(t.replace(/\s+/g, ''))) return toast('That is not Keeps text (it starts with YTGK1.)'); $('#kpDlg').close(); await pasteKeepsText(t); });
 $('#kpCancel').addEventListener('click', () => $('#kpDlg').close());

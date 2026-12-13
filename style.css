@@ -104,7 +104,7 @@ h1 span { color: var(--tx); font-weight: 400; }
 .rndName .re { padding: 0 4px; font-size: 11px; line-height: 13px; }
 #kioDlg { width: min(640px, 92vw); }
 #kioThumbL { font-size: 11px; color: var(--dim); } #kioThumbL[hidden] { display: none; }
-#kpDlg { width: min(560px, 92vw); } /* Keep の文字列を貼る欄 (クリップボードを読めないとき) */
+#kpDlg { width: min(560px, 92vw); } #kpSrc { gap: 6px; margin-bottom: 4px; } #kpSrc[hidden] { display: none; } #kpHint.warn { color: var(--acc); } /* Keep の文字列を貼る欄 (クリップボードを読めないとき) */
 #kpText { display: block; width: 100%; box-sizing: border-box; margin: 6px 0 8px; font: 11px/1.35 ui-monospace, Consolas, monospace; background: #0b0c0e; color: var(--tx); border: 1px solid var(--line); border-radius: 3px; padding: 6px; resize: vertical; word-break: break-all; }
 #kioList { max-height: 55vh; overflow: auto; border: 1px solid var(--line); border-radius: 4px; margin-top: 8px; }
 .kioRow { display: grid; grid-template-columns: auto 64px 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 4px 8px; border-bottom: 1px solid #ffffff10; cursor: pointer; }
