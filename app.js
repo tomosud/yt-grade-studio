@@ -1827,7 +1827,9 @@ function renderKeeps() {
 const RND = { data: null, last: null, busy: false };
 async function rndLoad() {
   if (RND.data) return RND.data;
-  if (!window.RandomLooks) await new Promise((ok, ng) => { const sc = document.createElement('script'); sc.src = 'random_looks.js' + VER; sc.onload = ok; sc.onerror = () => ng(new Error('random_looks.js')); document.head.append(sc); });
+  const js = f => new Promise((ok, ng) => { const sc = document.createElement('script'); sc.src = f + VER; sc.onload = ok; sc.onerror = () => ng(new Error(f)); document.head.append(sc); });
+  if (!window.RandomLooks) await js('random_looks.js');
+  if (!window.CurveCheck) await js('curvecheck.js'); // 混ぜた後のカーブの検査 (中間の棚・戻り・急な折れ)
   const r = await fetch('random_looks.json' + VER); if (!r.ok) throw new Error('random_looks.json ' + r.status);
   return (RND.data = await r.json());
 }
@@ -1835,7 +1837,8 @@ async function rndRoll(cluster) {
   if (RND.busy) return; RND.busy = true; pvEnd();
   try {
     const data = await rndLoad(); await UEG.ready;
-    const look = RandomLooks.sample(data, (Math.random() * 2 ** 32) >>> 0, cluster ? { cluster } : {}), ue = look.ue;
+    const check = ue => { const f = UEG.compile(ue), o = [0, 0, 0]; return CurveCheck.pass(CurveCheck.measure(x => f(x, o)), data.check); }; // 落ちたら同じ傾向のまま引き直す (↻ も同じ)
+    const look = RandomLooks.sample(data, (Math.random() * 2 ** 32) >>> 0, cluster ? { cluster, check } : { check }), ue = look.ue;
     for (const r of ['g', 's', 'm', 'h']) for (const k of ['sat', 'con', 'gam', 'gain', 'off']) ue[r][k] = UEG.normalize(k, ue[r][k]); // UE の画面と同じ見せ方 (効き目は同じ)
     const g = gradeClean({ ...gradeOf(DEF()), ue });
     setGrade(g); activeKeep = 'rnd'; RND.last = { name: look.name, cluster: look.cluster, g: JSON.stringify(gradeOf(state)) };

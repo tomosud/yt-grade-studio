@@ -17,8 +17,16 @@
     for (const r of L.ranges) { P[r] = {}; for (const k of L.rows) { P[r][k] = []; for (let c = 0; c < 4; c++) P[r][k].push(Math.round(((k === 'off' ? 0 : 1) + v[o++] / sc) * 1e4) / 1e4); } }
     return P;
   }
+  // opt.check(ue) が false を返したら、同じ乱数の続きで引き直す (最大 opt.tries 回、既定 12)。全部落ちたら最後のものに rejected: true を付けて返す
+  // ブラウザでの例: check: ue => { const f = UEG.compile(ue), o = [0, 0, 0]; return CurveCheck.pass(CurveCheck.measure(x => f(x, o)), data.check); }
   function sample(data, seed, opt = {}) {
-    const r = typeof seed === 'function' ? seed : rng(seed), C = data.clusters;
+    const r = typeof seed === 'function' ? seed : rng(seed);
+    let last = null; const n = opt.check ? (opt.tries || 12) : 1;
+    for (let t = 0; t < n; t++) { last = draw(data, r, opt); if (!opt.check || opt.check(last.ue)) return t ? { ...last, retries: t } : last; }
+    return { ...last, rejected: true };
+  }
+  function draw(data, r, opt) {
+    const C = data.clusters;
     const ci = opt.cluster != null ? C.findIndex(c => c.id === opt.cluster || c.name === opt.cluster) : pick(C.map(c => c.weight), r);
     const cl = C[ci], a = Math.floor(r() * cl.count), main = cl.first + a, nb = cl.neighbors[a].slice();
     const [lo, hi] = data.blend.main, w0 = lo + (hi - lo) * r(), k = r() < 0.5 ? 1 : 2, parts = [[main, w0]];
