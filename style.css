@@ -129,6 +129,17 @@ dialog h3 { margin: 0 0 6px; font-size: 14px; }
 dialog input[readonly] { width: 100%; background: #111214; border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; margin: 8px 0; font: 12px ui-monospace, Consolas, monospace; }
 dialog .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 dialog .chk { margin: 4px 0; }
+#usDlg select { width: 100%; background: #111214; color: var(--tx); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font-size: 12px; }
+#usDlg #usVol { margin: 2px 0 6px; }
+#usDlg #usVol:disabled, #usDlg #usVol.off { opacity: .45; }
+#usDlg .chk { display: block; font-size: 12px; }
+#usDlg #usPickUE, #usDlg #usTarget { margin-top: 10px; }
+#usDlg #usMsg ol { margin: 6px 0 0; padding-left: 20px; }
+#usDlg #usMsg li { margin: 3px 0; }
+#usDlg #usRes { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 12px; }
+#usDlg #usRes.bad { border-color: #c0392b; }
+#usDlg #usRes ul { margin: 6px 0 0; padding-left: 18px; }
+#usDlg #usRes .w, #usDlg .warn { color: #e0b060; }
 #viewer {
   flex: 1; min-height: 0; min-width: 0; background: #0c0c0d;
   display: flex; align-items: center; justify-content: center; padding: 6px;
@@ -521,3 +532,4 @@ body.still .tbtns .sec, body.still #stepB, body.still #stepF, body.still #playBt
 /* 再生中の追従で、解析結果の欄を仮の値で描いている間の印 (live.js の liveViews) */
 .liveTag { display: none; font-size: 9px; font-weight: 700; letter-spacing: .06em; line-height: 13px; padding: 0 4px; border-radius: 3px; color: #0b0c0e; background: #3ecf6e; align-self: center; margin: 0 4px; }
 body.live-view .liveTag { display: inline-block; }
+#usDlg a { color: var(--acc); }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612140143">
+<link rel="stylesheet" href="style.css?v=202612141352">
 </head>
 <body class="tab-dg">
 <header>
@@ -53,7 +53,7 @@
       <canvas id="lutGrade" width="448" height="200" title="Grade LUT: wheels + curves. Left: output of R / G / B for gray input, on the color each gray turns into (cast magnified 2.5x). Right: where 12 hues move. Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
       <div class="lutinfo"><b>Grade</b><small>wheels + curves only (no de-grade)</small>
         <span><button id="grLutUE" title="Unreal Engine format: 256x16, 16-bit PNG. Use either the UE values or this LUT in UE, not both. Wheels + curves only: the de-grade is not included.">UE .png</button><button id="grLutCube" title="33-point .cube (Resolve, Premiere, OBS…)">.cube</button></span>
-        <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button></span>
+        <span><button id="ueCopy" class="primary" title="Show the color wheel values as text that can be pasted into Unreal Engine (Post Process Volume)">UE values</button><button id="ueSend" title="Send the color wheel values straight into an open Unreal Editor on this PC (to a new or an existing Post Process Volume). Needs the UE bridge (ue_bridge.bat) running and Remote Execution enabled in Unreal. Nothing is contacted until you press this.">Send to UE</button></span>
         <label class="tmSel" title="The tone mapper of your Unreal project (Post Process Volume → Tonemapping Method, or the project default). The picture, Send, LUT import and the fits are all calculated with it, so wheel values made with one tone mapper look different with another. Filmic = UE default. ACES 2.0 / 1.3 = Standard ACES (r.HDR.Aces.Version 2 / 1), measured on UE 5.9. Each Keep remembers the one it was made with.">UE tone mapper <select id="ueTM"><option value="filmic" selected>Filmic</option><option value="aces2">ACES 2.0</option><option value="aces1">ACES 1.3</option></select></label></div>
     </div>
     <div class="phead sec"><b>COLOR WHEELS</b><small>UE values · hover: enlarge · double-click: reset</small></div>
@@ -260,6 +260,20 @@
   <div class="hint" id="ueNote"></div>
   <div class="row"><button id="ueDo" class="primary">Copy</button><button id="ueClose">Close</button></div>
 </dialog>
+<dialog id="usDlg">
+  <h3>Send to Unreal Engine</h3>
+  <p class="hint warn" id="usCrv" hidden>The curves are not in these values. <button id="usCrvFit">Fit curves to wheels</button></p>
+  <div class="hint" id="usMsg"></div>
+  <div id="usPickUE" hidden><div class="hint">Unreal Editor</div><select id="usUE"></select></div>
+  <div id="usTarget" hidden>
+    <label class="chk"><input type="radio" name="usT" value="new"> Add a new Post Process Volume (unbound, named PPV_YTGrade)</label>
+    <label class="chk"><input type="radio" name="usT" value="old"> Set an existing Post Process Volume<span id="usLevel"></span>:</label>
+    <select id="usVol" size="6"></select>
+    <div class="hint" id="usTmNote"></div>
+  </div>
+  <div id="usRes" hidden></div>
+  <div class="row"><button id="usRetry">Search again</button><button id="usGo" class="primary">Send</button><button id="usClose">Close</button></div>
+</dialog>
 <div id="idbNote" hidden><span></span><button class="reload primary">Reload</button><button class="x" title="Hide">×</button></div>
 <div id="refZoom" hidden><canvas></canvas><div class="orig" hidden><canvas></canvas><span>Original</span></div><div class="cap"></div></div>
 <div id="resetAsk" class="pop" role="dialog" aria-labelledby="resetAskT" hidden>
@@ -268,11 +282,11 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612140143"></script>
-<script src="uegrade.js?v=202612140143"></script>
-<script src="lutfit.js?v=202612140143"></script>
-<script src="app.js?v=202612140143"></script>
-<script src="live.js?v=202612140143"></script>
-<script src="hist.js?v=202612140143"></script>
+<script src="colorlab.js?v=202612141352"></script>
+<script src="uegrade.js?v=202612141352"></script>
+<script src="lutfit.js?v=202612141352"></script>
+<script src="app.js?v=202612141352"></script>
+<script src="live.js?v=202612141352"></script>
+<script src="hist.js?v=202612141352"></script>
 </body>
 </html>

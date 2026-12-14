@@ -440,17 +440,47 @@ End Map
     + "O=[a.get_actor_label()+' ('+NM(PS(a))+')' for a in S.get_all_level_actors() if a not in V and (a.get_editor_property('enabled') if isinstance(a,u.PostProcessVolume) else isinstance(a,u.CameraActor)) and ON(PS(a))];"
     + "O and u.log_warning('YT Grade: Tonemapping Method is also set by '+', '.join(O)+'. Where those apply, their method is used instead (values made for '+WANT+').');";
   const gradeStruct = (P, on) => { const p = [['TemperatureType', 'TEMP_WhiteBalance'], ...props(P)]; return '(' + p.map(([k]) => `bOverride_${k}=${on ? 'True' : 'False'}`).join(',') + ',' + p.map(([k, v]) => `${k}=${v}`).join(',') + ')'; };
-  function pyLine(X, reset, tm) {
-    return 'py import unreal as u;S=u.get_editor_subsystem(u.EditorActorSubsystem);'
-      + "V=[a for a in S.get_selected_level_actors() if isinstance(a,u.PostProcessVolume)] or [a for a in S.get_all_level_actors() if isinstance(a,u.PostProcessVolume) and a.get_actor_label()=='PPV_YTGrade'];"
+  // 入れ先 (target): 省くと貼り付けと同じ (選択中 → 無ければ PPV_YTGrade → 無ければ新しく作る)。{ new: true } = 必ず新しく作る (名前は PPV_YTGrade、あれば PPV_YTGrade2…)、
+  // { path } = そのパス (get_path_name) のボリュームだけ (無ければ何もしない)。Send to UE (橋渡し経由) が使う
+  const pyStr = t => "'" + String(t).replace(/[^ -~]|['\\]/gu, c => '\\U' + c.codePointAt(0).toString(16).padStart(8, '0')) + "'"; // Python の文字列 (ASCII だけにする)
+  const PPVS = "[a for a in S.get_all_level_actors() if isinstance(a,u.PostProcessVolume)";
+  function pyBody(X, reset, tm, target) {
+    const sel = !target ? `V=[a for a in S.get_selected_level_actors() if isinstance(a,u.PostProcessVolume)] or ${PPVS} and a.get_actor_label()=='PPV_YTGrade'];`
+      : target.new ? 'V=[];' : `V=${PPVS} and a.get_path_name()==${pyStr(target.path)}];`;
+    const spawn = reset || (target && !target.new) ? ''
+      : !target ? "V=V or [(lambda n:(n.set_actor_label('PPV_YTGrade'),n.set_editor_property('unbound',True),n)[2])(S.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0)))];"
+      : "L=[a.get_actor_label() for a in S.get_all_level_actors()];V=[(lambda n:(n.set_actor_label(next(x for x in ['PPV_YTGrade']+['PPV_YTGrade%d'%i for i in range(2,9999)] if x not in L)),n.set_editor_property('unbound',True),n)[2])(S.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0)))];";
+    return 'import unreal as u;S=u.get_editor_subsystem(u.EditorActorSubsystem);'
+      + sel
       + `T=u.ScopedEditorTransaction('YT Grade: ${reset ? 'reset' : 'paste'} color grading');T.__enter__();`
-      + (reset ? '' : "V=V or [(lambda n:(n.set_actor_label('PPV_YTGrade'),n.set_editor_property('unbound',True),n)[2])(S.spawn_actor_from_class(u.PostProcessVolume,u.Vector(0,0,0)))];")
+      + spawn
       + `X='${X}';W=lambda a:(a.modify(),(s:=a.get_editor_property('settings')).import_text(X),a.set_editor_property('settings',s));[W(a) for a in V];T.__exit__(None,None,None);`
       + (reset ? '' : pyCheck(tm))
       + `u.log('YT Grade: ${reset ? 'reset color grading on' : `wrote 26 color grading values (made for ${TM[tm].label}) to`} '+(', '.join(a.get_actor_label() for a in V) or 'nothing (select a Post Process Volume)'))`;
   }
-  const pyText = (P, tm = METHOD) => pyLine(gradeStruct(P, true), false, TM[tm] ? tm : 'filmic'); // tm: 値を作った方式 (省くと今の方式)
-  const pyResetText = () => pyLine(gradeStruct(DEF(), false), true);
+  const pyText = (P, tm = METHOD) => 'py ' + pyBody(gradeStruct(P, true), false, TM[tm] ? tm : 'filmic'); // tm: 値を作った方式 (省くと今の方式)
+  const pyResetText = () => 'py ' + pyBody(gradeStruct(DEF(), false), true);
+  /* ---------- Send to UE: 橋渡し (bridge/ue_bridge.py) 経由で UE の Remote Execution に送る Python ----------
+   * 貼り付けの 1 行と同じ中身 (同じ 26 項目・同じ警告・1 回の Undo) に、入れ先と、結果を 1 行の JSON で返す print を足したもの。先頭の "py " は付けない。
+   * 橋渡しは中継するだけで、値も Python もここでしか作らない */
+  const PYMARK = 'YTGRADE_RESULT ';
+  const pySendText = (P, tm = METHOD, target = { new: true }) => pyBody(gradeStruct(P, true), false, TM[tm] ? tm : 'filmic', target)
+    + `;import json;print('${PYMARK}'+json.dumps({'wrote':[[a.get_actor_label(),a.get_path_name()] for a in V]}))`;
+  // 今のレベルの Post Process Volume の一覧 (読むだけ)
+  const pyListText = () => 'import unreal as u,json;S=u.get_editor_subsystem(u.EditorActorSubsystem);E=list(S.get_selected_level_actors());W=u.get_editor_subsystem(u.UnrealEditorSubsystem).get_editor_world();'
+    + `print('${PYMARK}'+json.dumps({'level':W.get_name() if W else '','volumes':[{'label':a.get_actor_label(),'path':a.get_path_name(),'unbound':bool(a.get_editor_property('unbound')),'enabled':bool(a.get_editor_property('enabled')),'priority':float(a.get_editor_property('priority')),'selected':a in E} for a in S.get_all_level_actors() if isinstance(a,u.PostProcessVolume)]}))`;
+  // 橋渡しの /v1/run の答え ({success, output:[{type, output}]}) を読む: data = 上の JSON、warnings / errors = UE のログの黄色 / 赤の行
+  function pyResult(res) {
+    const o = { ok: !!(res && res.success), data: null, warnings: [], errors: [] };
+    for (const e of (res && res.output) || []) for (const l of String(e.output || '').split(/\r?\n/)) {
+      const t = l.trim(), i = t.indexOf(PYMARK); if (!t) continue;
+      if (i >= 0) { try { o.data = JSON.parse(t.slice(i + PYMARK.length)); } catch (_) { } }
+      else if (/warning/i.test(e.type)) o.warnings.push(t.replace(/^YT Grade:\s*/, '').replace(/^[a-z]/, c => c.toUpperCase()));
+      else if (/error/i.test(e.type)) o.errors.push(t);
+    }
+    if (!o.ok && !o.errors.length && res && res.result && res.result !== 'None') o.errors.push(String(res.result));
+    return o;
+  }
 
   /* ---------- 映像に掛けるための近似: カーブ → 行列 → カーブ (→ 行列 → カーブ) ----------
    * YouTube の iframe には SVG フィルタしか掛けられないので、正確な変換をこの形に最小二乗で近似する (Adam、解析的な勾配)。
@@ -500,5 +530,5 @@ End Map
     return e / (N * 3) * 255;
   }
 
-  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, fitKeys, oklab, get ready() { return getReady(); }, setMethod, method: () => METHOD, TM, post, toScene, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
+  window.UEG = { DEF, validate, isIdentity, regIdentity, eff, normalize, compile, scene, fit, fitKeys, oklab, get ready() { return getReady(); }, setMethod, method: () => METHOD, TM, post, toScene, wbMatrix, props, settingsText, listText, t3d, detailsText, pyText, pyResetText, pySendText, pyListText, pyResult, chainNew, chainApply, chainFit, ROWS, RANGES, UNAME, RNAME, LO, HI, K, s2l, l2s };
 })();

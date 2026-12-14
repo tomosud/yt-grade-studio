@@ -13,6 +13,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | ホワイトバランス | UE の Temp / Tint (色温度からの色順応) |
 | グレードの強さ | Adjust タブの SOURCE のすぐ下の **GRADE AMOUNT** (0〜1、既定 1.00、ダブルクリックで 1.00、マウスを載せると拡大)。つまみを動かすと、ホイール・スライダー・カーブの値そのものが既定へ向かって動く (0 = すべて既定、1 = 元の設定。表示 = 画面・LUT・UE values の値)。式: Saturation / Contrast / Gamma / Gain は v^k、Offset は v×k、Temp は 6500K からの差をミレッドで k 倍、Tint は ×k、範囲の境目 (Shadows max・Highlights min / max) は既定との差を k 倍、カーブは対角線との差を k 倍。元の設定 (1.00 のときの値) は裏で、範囲に切り詰めない実数のまま覚えている。見えている値はそれを強さで寄せて、スライダー・ホイールの範囲に収めたもの (範囲で止まった数値はオレンジの点線の下線)。1 未満のときに手で動かした値は、その値と強さから元の値を逆算する (動かしたものだけ。v^(1/k)、v/k、ミレッドの差 /k、既定・対角線との差 /k)。例: 0.70 で Gain を 1.80 にする → 1.00 では 2.00 で止まる → 0.70 に戻すと 1.80。同じ強さなら何度往復しても同じ値。強さが 0.10 未満のときに手で動かすと、見えている値を元の設定として確定し、強さを 1.00 に戻す (toast で知らせる)。Reset・Keep・Save / Open・共有 URL・Undo には元の設定と強さの両方が入る。① Capture の Send the look は 1.00 にする。以前の 1 を超える値は 1 に丸める |
 | UE へのコピー | ホイールの値を UE に貼れるテキストで取り出す (**UE values**: Post Process Volume ごと / Settings 構造体 / プロパティの一覧) |
+| UE へ直接送る | **Send to UE**: 同じ PC で開いている Unreal Editor の Post Process Volume (新しく追加 / 既存から選ぶ) に、ホイールの値を直接入れる。`ue_bridge.bat` (橋渡し) と UE の Remote Execution が要る (下の「Send to UE」) |
 | カーブ | Y / R / G / B のスプライン カーブ (マウスを載せると拡大して調整できる)。**入力の道具**: UE に無いので渡さない。**Fit to wheels** (CURVES の見出し) で、今の見た目 (ホイール + カーブ) をホイールの値に当てはめ直してカーブを対角線に戻す (White Balance と範囲の境は今のまま。ずれを ΔE で知らせ、Undo で戻る)。カーブが残っている間は下に注意書き。Keep を足す・Share・UE values の前に「ホイールに当てはめるか」を聞く |
 | 拡大の位置 | ホイール・カーブ・RANGES · WHITE BALANCE・GRADE / DE-GRADE AMOUNT の拡大は、載せた直前にカーソルの下にあったつまみが、拡大した後もカーソルの下に来るように出る (スライダーは同じ行、バーの上なら同じ割合の点、ラベルや値の上ならつまみ。ホイール・カーブは同じ点)。画面の端では内側に寄せるので横がずれることがあり、そのときも基準にした行は 1 秒ほどオレンジで強調する。小さい表示でもカーソルに最も近い行のラベルと値が明るくなる |
 | ルック (組み込み) | ティール & オレンジ、シネマティック、ブリーチバイパス、ヴィンテージ、ノワール、デイ・フォー・ナイト、サイバーパンク、ウォーム サンセットの 8 個。② の Keep の一覧の右端 (縦書きの **LOOKS** の右) に小さいサムネイル (点線の枠) で並ぶ。グレードのパラメータで持つ (LUT ではない)。サムネイルは決まった見本の写真 (素の写真 1 枚) にそのルックを掛けたもの。使い方は Keep と同じ (マウスを載せて試し見、クリックで当てる、Undo の 1 手)。消せない・名前を変えられない・書き出しの「全部」に入らない。以前のヘッダーの「Select a look…」の選択欄は無くした |
@@ -368,6 +369,56 @@ UE は Post Process の Tonemapping Method (Filmic / Standard ACES) で、ホイ
 Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` という JSON で、名前の組がそのカテゴリ / グループと全部一致しないと Paste が押せない (UE の `SDetailCategoryTableRow` / `SDetailSingleItemRow`)。貼り付けは行ごとに値を入れるだけで、オーバーライドのチェック (`bOverride_…`、行の左のチェック) を入れる処理は無い。チェックは独立した行を持たないので、JSON に `Settings.bOverride_…` を足すと名前の組が合わなくなり、Paste が押せなくなる (UE 5.9 のソースで確認)。
 
 以前の版 (独自のリフト / ガンマ / ゲインのホイール) で作ったグレードは値の意味が違うため引き継がれない (カーブ・逆グレードは残る)。
+
+### Send to UE (開いている UE に直接入れる)
+
+② Adjust の **UE values** の右の **Send to UE** は、コピーと貼り付けの代わりに、同じ PC で開いている Unreal Editor の Post Process Volume へ値を直接入れる。入る中身は Python の 1 行と同じ (ツールが持つ 26 項目だけ・同じ警告・1 回の Undo)。貼り付け (UE values) はそのまま残してある。
+
+用意するもの (初回だけ):
+
+1. このツールのフォルダー (公開ページから使う人は GitHub の Code → Download ZIP)。中の **`ue_bridge.bat`** をダブルクリックして、出てきた黒い窓を開いたままにする。これが「橋渡し」(`bridge/ue_bridge.py`): ページから受け取った Python を UE に渡すだけの小さいプログラムで、Python 3.8 以上があれば動く (ほかに入れるものは無い)。Python が無い PC では、入れ方の案内を出して止まる
+2. UE の Edit → Plugins で **Python Editor Script Plugin** を有効にする (貼り付けと同じ)
+3. UE の Edit → Project Settings → Plugins → Python の **Enable Remote Execution** にチェックを入れる。Multicast Group Endpoint (`239.0.0.1:6766`) と Multicast Bind Address (`127.0.0.1`) は既定のまま
+
+使い方:
+
+1. **Send to UE** を押す。橋渡しにつなぎ、起動中の UE を探す。1 つならそれを使い、2 つ以上なら一覧 (プロジェクト名・エンジンの版・プロジェクトの場所。同じプロジェクトを 2 つ開いているときは見分けの番号) から選ぶ
+2. 入れ先を選ぶ: **Add a new Post Process Volume** (Unbound の `PPV_YTGrade` を新しく作る。同じ名前があれば `PPV_YTGrade2`…) か、**Set an existing Post Process Volume** (今のレベルのボリュームの一覧から 1 つ。名前の横に unbound / bound、disabled、selected in UE が出る)。最初の選択は、UE で選択中のボリューム → 前に送ったボリューム → `PPV_YTGrade` という名前のもの → どれも無ければ「新しく追加」
+3. **Send** を押すと、入れたボリュームの名前と、UE 側の警告 (トーンマップの方式の食い違いなど。Output Log に出るものと同じ文) がその場に出る。新しく作ったあとは、そのボリュームが「既存」として選ばれた状態になるので、**Send again** を押しても増えない
+
+うまく行かないときは、原因ごとに案内が出る: 橋渡しが動いていない / 橋渡しが古い / UE が起動していない / UE は動いているが答えない (Remote Execution がオフ) / 送っている間に UE が閉じた・30 秒答えない (UE でダイアログが開いているなど)。
+
+決まりと仕組み:
+
+- **橋渡しにつなぐのは Send to UE を押したときだけ**。ページを開いただけでは何も探さない (公開ページを開いた全員にブラウザーの許可の問いが出ないように)
+- **値と Python はページ (`uegrade.js`) だけが作る**。橋渡しは中継するだけなので、計算や警告を直したときに橋渡しを更新する必要は無い (口の形を変えたときだけ版を上げ、古い橋渡しにはページが「更新して」と出す)
+- UE 側は 1 回の Undo (Ctrl+Z) で戻る。レベルは保存しない。26 項目のほかには触らない
+- 橋渡しの口: `GET /v1/status` (版)、`GET /v1/instances` (起動中の UE)、`POST /v1/run` (選んだ UE で Python を 1 回実行)。ポートは 8796 (`run.bat` の 8765 とは別)。UE とは、UE の Python の Remote Execution の手順 (UDP マルチキャストで探す → UE から TCP でつないでもらう → コマンドを送る) で話す。Epic の `remote_execution.py` は使わず、同じ手順を標準ライブラリで書いたもの
+
+安全:
+
+橋渡しは「開いている UE で Python を動かせる口」になるので、次を全部満たす要求だけを通す (`tests/bridge_check.py` で確かめている)。
+
+- 待つのは `127.0.0.1` だけ (ほかの PC からは届かない)
+- `Origin` が公開ページ (`https://tomosud.github.io`) か、この PC の `http(s)://localhost` / `127.0.0.1` のページであること。ほか・`null`・無しは 403。自分の複製したページから使うときは `ue_bridge.bat --allow-origin https://…` で足す
+- `Host` が `127.0.0.1:8796` か `localhost:8796` であること (DNS rebinding の防ぎ)
+- 独自のヘッダー `X-YT-Grade-Bridge: 1` があり、POST は `Content-Type: application/json` であること。この形の要求は、ブラウザーが必ず先にプリフライト (OPTIONS) を送るので、許可の無いページからは本体の要求が出ない。フォームの送信のような「単純な要求」では届かない
+- 残る点: `https://tomosud.github.io` の下のページはどれも同じ Origin になる。同じ PC のほかのプログラムは Origin を偽れるが、そういうプログラムは UE の Remote Execution に直接つなげるので、橋渡しで増える口ではない。Remote Execution をオンにした UE は、同じ PC のどのプログラムからも Python を受け付ける (UE の仕様)。使わないときは橋渡しの窓を閉じておく
+
+ブラウザーの「ローカルへの接続」の許可:
+
+- 公式 (Chrome の Local Network Access。Chrome 142 から): 公開の https のページがこの PC (`127.0.0.1` / `localhost`) へつなぐときは、ブラウザーが許可を聞く。`http://localhost` で開いたページ (`run.bat`) からは聞かれない。`http://127.0.0.1` は安全なオリジンの扱いなので、https のページからでも混在コンテンツにはならない。以前の Private Network Access のプリフライトのヘッダーは要らなくなった (橋渡しは `Access-Control-Allow-Private-Network: true` も返すが、無害)。許可の状態は `navigator.permissions.query({name: 'loopback-network'})` (Chrome 145 から) で読める
+- 実測 (2026-12-14): 手元のページ (`http://localhost:8772`、アプリ内のブラウザー) → 橋渡しは、許可の問い無しでつながり、送信まで動いた。Chrome 158 で公開ページ (`https://tomosud.github.io`) を開いて橋渡しへ `fetch` すると、許可の状態は `prompt` のまま答えが保留になり、橋渡しには要求が届かなかった (= ブラウザーが許可を待っている)。ページを開いただけでは保留も問いも起きない
+- 未確認: 許可を押したあとの動き (許可は人が押すもの。公開側にこのコードが出てから確かめる)。Firefox・Safari・Edge での動き
+
+実測 (UE 5.9、試験用プロジェクト、2026-12-14。橋渡し経由):
+
+- 新しく追加 2 通り・既存に設定 5 通り (UE で選択中のもの / 一覧から別のもの、Filmic / ACES 2.0 / ACES 1.3 の値、端の値を含む 3 組): どれも 26 項目が送った値と数値で一致 (差 0)、26 項目のほかの 420 項目の変化 0 (既存のボリュームには先に Film・Tone Curve Amount・Expand Gamut などを既定と違う値で入れておいた)、ほかのボリュームの変化 0、UE の Undo 1 回で全部元に戻る (新しく作ったボリュームも消える)
+- 警告: Filmic の値を ACES のボリュームへ、ACES 2.0 / ACES 1.3 の値を Filmic のボリュームへ送ると、方式の食い違いの警告がページに出た。方式が合っているときは出ない
+- 新しく追加を 2 回続けると `PPV_YTGrade` と `PPV_YTGrade2`。もう無いボリュームを指定すると何も書かずにそう知らせる。日本語の名前のボリュームにも送れる
+- 同じ値を同じボリュームにもう一度送っても、UE の Undo の履歴は増えなかった (UE は変化の無い操作を履歴に残さない)
+- UE を 2 つ開くと一覧から選べ、選び直すとそのレベルのボリュームを読み直す。ボリュームが 0 個のレベルでは「新しく追加」だけ、30 個では一覧がスクロールする
+- 送っている間に UE を終了させると「接続が切れた」、UE が 36 秒止まっていると 30 秒で「答えない」と出て、そのあとも橋渡しと UE は続けて使えた
 
 ### ツールの項目と UE の項目 (UE 5.9 の `Engine/Classes/Engine/Scene.h` の `FPostProcessSettings` で確認)
 

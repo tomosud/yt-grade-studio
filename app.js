@@ -1564,6 +1564,138 @@ $('#ueTM').addEventListener('change', e => { const v = e.target.value; pvEnd(); 
   activeKeep = null; renderKeeps(); update(); saveHash(); saveSession(); toast(`UE tone mapper: ${UEG.TM[state.tm].label}. The wheel values are the same; the picture now shows how UE renders them with it.`); });
 $('#ueCrvFit').addEventListener('click', async () => { if (await curvesFit()) ueFill(); });
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
+/* ---------- Send to UE: 橋渡し (ue_bridge.bat = bridge/ue_bridge.py) 経由で、開いている UE に値を入れる ----------
+ * 橋渡しには、このボタンを押したときだけつなぐ (読み込みでは探さない: 公開ページを開いただけの人に、ブラウザーの「ローカルへの接続」の許可を出さないため)。
+ * UE で動かす Python は uegrade.js (UEG.pySendText / pyListText) が作る。橋渡しは中継だけ */
+const BRIDGE = 'http://127.0.0.1:8796', BRIDGE_API = 1, REPO_URL = 'https://github.com/tomosud/yt-grade-studio';
+const US = { step: '', ue: null, list: [], vols: [], lastUE: '', lastPath: '', tas: true, seq: 0 };
+const usEsc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+// 橋渡しを呼ぶ。届かない = { net: true }、橋渡しが断った / UE で失敗 = { code, message } を投げる
+async function usCall(path, body, ms) {
+  const mk = tas => { const o = { method: body ? 'POST' : 'GET', headers: { 'X-YT-Grade-Bridge': '1' }, cache: 'no-store', signal: AbortSignal.timeout(ms) };
+    if (body) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
+    if (tas) o.targetAddressSpace = 'loopback'; return o; }; // Chrome の Local Network Access: 行き先がこの PC だと知らせる (知らないブラウザーは無視するか TypeError)
+  let r;
+  try { r = await fetch(BRIDGE + path, mk(US.tas)); }
+  catch (e) {
+    if (!US.tas || path !== '/v1/status') throw { net: true };
+    try { r = await fetch(BRIDGE + path, mk(false)); US.tas = false; } catch (e2) { throw { net: true }; } // 指定を知らないブラウザー: 指定なしでやり直す
+  }
+  let j = null; try { j = await r.json(); } catch (e) { }
+  if (!r.ok || !j) throw { code: (j && j.error) || 'http_' + r.status, message: (j && j.message) || `The bridge answered ${r.status}.` };
+  return j;
+}
+const usPerm = async () => { try { return (await navigator.permissions.query({ name: 'loopback-network' })).state; } catch (e) { return ''; } }; // Chrome 145 以降。ほかは ''
+function usShow(step, html, o = {}) {
+  US.step = step; $('#usMsg').innerHTML = html;
+  $('#usPickUE').hidden = !(o.pick && US.list.length > 1); $('#usTarget').hidden = !o.target; $('#usRes').hidden = !o.res;
+  $('#usGo').hidden = !o.target; $('#usGo').disabled = !!o.busy; $('#usGo').textContent = o.again ? 'Send again' : 'Send';
+  $('#usRetry').hidden = !!o.busy || step === 'connect'; $('#usUE').disabled = $('#usVol').disabled = !!o.busy;
+  for (const r of document.getElementsByName('usT')) r.disabled = !!o.busy || (r.value === 'old' && !US.vols.length);
+  if (o.target && !o.busy) usTargetUI();
+  $('#usCrv').hidden = curvesId();
+}
+const usOl = (head, a, tail = '') => usEsc(head) + '<ol>' + a.map(t => '<li>' + t + '</li>').join('') + '</ol>' + tail;
+const usUEName = (d, dup) => `${d.project_name || '(no project)'} — UE ${String(d.engine_version || '').split('-')[0]} — ${d.project_root || d.engine_root || ''}` + (dup ? ` — #${String(d.id).slice(0, 4)}` : ''); // 同じプロジェクトを 2 つ開いているときだけ、見分けの印を付ける
+function usTargetUI() { const old = document.querySelector('input[name=usT]:checked')?.value === 'old'; $('#usVol').classList.toggle('off', !old); } // 「新しく追加」のあいだは一覧を薄くする (押せば「既存」に切り替わる)
+async function usStart() {
+  const seq = ++US.seq, live = () => seq === US.seq && $('#usDlg').open;
+  US.ue = null; US.list = []; US.vols = [];
+  usShow('connect', 'Connecting to the UE bridge on this PC…', { busy: true });
+  let st;
+  try { st = await usCall('/v1/status', null, 60000); } // 長め: ブラウザーが許可を聞いているあいだは答えが来ない
+  catch (e) {
+    if (!live()) return;
+    const denied = (await usPerm()) === 'denied';
+    return usShow('nobridge', usOl(`Could not reach the UE bridge on this PC (${BRIDGE.slice(7)}). It is a small local program that passes the values on to Unreal.`, [
+      `Get this tool's folder: <a href="${REPO_URL}" target="_blank" rel="noopener">${REPO_URL.slice(8)}</a> (Code → Download ZIP). If you started the page with run.bat, you already have it.`,
+      'Double-click <b>ue_bridge.bat</b> in that folder and keep its window open. It needs Python 3 and installs nothing.',
+      'Press <b>Search again</b>. If the browser asks whether this site may connect to apps on this device (local network), choose Allow.']),
+      denied ? '<p class="warn">This browser is set to block this site from connecting to apps on this device. Click the icon at the left of the address bar, allow it in the site settings, and try again.</p>' : '');
+  }
+  if (!live()) return;
+  if (st.app !== 'yt-grade-ue-bridge' || !(st.api >= BRIDGE_API))
+    return usShow('old', usOl(`The UE bridge on this PC is too old for this page (bridge ${usEsc(st.version || '?')}).`, ['Close the bridge window.', `Update the tool's folder (git pull, or download it again from <a href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a>).`, 'Start <b>ue_bridge.bat</b> again and press <b>Search again</b>.']));
+  usShow('find', 'Looking for running Unreal Editors…', { busy: true });
+  let r;
+  try { r = await usCall('/v1/instances', null, 15000); } catch (e) { if (live()) usFail(e); return; }
+  if (!live()) return;
+  US.list = r.instances || [];
+  if (!US.list.length) {
+    return r.ue_processes === 0
+      ? usShow('noue', usOl('No Unreal Editor is running on this PC.', ['Open your project in Unreal Editor.', 'Press <b>Search again</b>.']))
+      : usShow('reoff', usOl(r.ue_processes ? 'Unreal Editor is running, but it does not answer. Remote Execution is probably off (or Unreal is still starting: then wait and search again).' : 'No Unreal Editor answered.', [
+        'In Unreal: <b>Edit → Plugins</b>, enable <b>Python Editor Script Plugin</b> (restart Unreal if it was off).',
+        'In Unreal: <b>Edit → Project Settings → Plugins → Python</b>, tick <b>Enable Remote Execution</b>. Leave Multicast Group Endpoint (239.0.0.1:6766) and Multicast Bind Address (127.0.0.1) at their defaults.',
+        'Press <b>Search again</b>.']));
+  }
+  const sel = $('#usUE'); sel.innerHTML = US.list.map(d => `<option value="${usEsc(d.id)}">${usEsc(usUEName(d, US.list.some(x => x !== d && x.project_root === d.project_root)))}</option>`).join('');
+  US.ue = US.list.find(d => d.project_root && d.project_root === US.lastUE) || US.list[0]; sel.value = US.ue.id;
+  await usVolumes(seq);
+}
+// 選んだ UE の今のレベルの Post Process Volume を読んで、入れ先の選択を出す。keep = その入れ先を選んだままにする (送った直後)
+async function usVolumes(seq = ++US.seq, keep = null, resHtml = null) {
+  const live = () => seq === US.seq && $('#usDlg').open, many = US.list.length > 1;
+  if (!resHtml) usShow('list', `Reading the level of ${usEsc(US.ue.project_name || 'Unreal Editor')}…`, { busy: true, pick: true });
+  let res;
+  try { res = UEG.pyResult(await usCall('/v1/run', { id: US.ue.id, code: UEG.pyListText() }, 45000)); } catch (e) { if (live()) usFail(e); return; }
+  if (!live()) return;
+  if (!res.ok || !res.data) return usFail({ code: 'py', message: res.errors.join(' / ') || 'Unreal could not list the Post Process Volumes.' });
+  US.vols = res.data.volumes || [];
+  const tag = v => [v.unbound ? 'unbound' : 'bound', v.enabled ? '' : 'disabled', v.selected ? 'selected in UE' : ''].filter(Boolean).join(', ');
+  $('#usVol').innerHTML = US.vols.map(v => `<option value="${usEsc(v.path)}">${usEsc(v.label)}  (${tag(v)})</option>`).join('');
+  $('#usVol').size = Math.max(2, Math.min(8, US.vols.length));
+  $('#usLevel').textContent = res.data.level ? ` in level ${res.data.level}` : '';
+  // 最初の選択: 送った直後はその入れ先 → UE で選択中 → 前に送った入れ先 → PPV_YTGrade という名前 → どれも無ければ「新しく追加」
+  const pick = (keep && US.vols.find(v => v.path === keep)) || US.vols.find(v => v.selected) || US.vols.find(v => v.path === US.lastPath) || US.vols.find(v => v.label === 'PPV_YTGrade');
+  if (pick) $('#usVol').value = pick.path;
+  for (const r of document.getElementsByName('usT')) r.checked = (r.value === 'old') === !!pick;
+  $('#usTmNote').textContent = `The values are made for the ${UEG.TM[state.tm].label} tone mapper (UE tone mapper, next to this button). Only the 26 color grading values are written; one Ctrl+Z in Unreal undoes it. The level is not saved.`;
+  const n = US.vols.length, nsel = US.vols.filter(v => v.selected).length;
+  usShow('target', (many ? `${US.list.length} Unreal Editors are running: choose one. ` : `Found ${usEsc(US.ue.project_name || 'Unreal Editor')} (UE ${usEsc(String(US.ue.engine_version || '').split('-')[0])}). `)
+    + (n ? `${n} Post Process Volume${n > 1 ? 's' : ''} in the level${nsel > 1 ? ` (${nsel} selected in UE: the first one is chosen here)` : ''}.` : 'The level has no Post Process Volume yet: a new one will be added.'),
+    { pick: true, target: true, res: !!resHtml, again: !!resHtml });
+  if (resHtml) $('#usRes').innerHTML = resHtml;
+}
+function usFail(e) {
+  const m = e.net ? 'The UE bridge stopped answering. Check that its window (ue_bridge.bat) is still open.'
+    : e.code === 'ue_no_connect' ? 'That Unreal Editor no longer answers. It may have been closed, or another remote execution client is connected to it.'
+    : e.code === 'ue_closed' ? 'Unreal Editor closed the connection before it answered. It may have been closed while sending: check in Unreal whether the values arrived.'
+    : e.code === 'ue_timeout' ? 'Unreal Editor did not answer in time. A dialog may be open in Unreal (close it), or Unreal is busy. Check in Unreal whether the values arrived before sending again.'
+    : e.code === 'bad_origin' ? 'The UE bridge refused this page: its address is not on the bridge\'s list of allowed pages. (For your own copy of the page, start the bridge with --allow-origin.)'
+    : (e.message || 'Something went wrong.');
+  usShow('fail', '<span class="warn">' + usEsc(m) + '</span> Press <b>Search again</b> to start over.');
+}
+async function usSend() {
+  const seq = ++US.seq, old = document.querySelector('input[name=usT]:checked')?.value === 'old', path = $('#usVol').value;
+  if (old && !path) return toast('Choose a Post Process Volume in the list');
+  const target = old ? { path } : { new: true }, tm = state.tm, ue = US.ue;
+  usShow('send', `Sending to ${usEsc(ue.project_name || 'Unreal Editor')}…`, { busy: true, pick: true, target: true });
+  let res;
+  try { res = UEG.pyResult(await usCall('/v1/run', { id: ue.id, code: UEG.pySendText(ueEff(), tm, target) }, 45000)); } catch (e) { if (seq === US.seq) usFail(e); return; }
+  if (seq !== US.seq) return;
+  const wrote = (res.data && res.data.wrote) || [], warn = res.warnings.map(w => `<li class="w">${usEsc(w)}</li>`).join('');
+  let html;
+  if (!res.ok) html = '<b class="warn">Unreal reported an error. Nothing may have been written.</b><ul>' + res.errors.map(w => `<li>${usEsc(w)}</li>`).join('') + '</ul>';
+  else if (!wrote.length) html = '<b class="warn">Nothing was written: that Post Process Volume is no longer in the level.</b> The list below is up to date: choose again.';
+  else {
+    US.lastUE = ue.project_root || ''; US.lastPath = wrote[0][1];
+    html = `<b>${old ? 'Wrote' : 'Added a new Post Process Volume and wrote'} the 26 color grading values${old ? ' to' : ':'} ${usEsc(wrote.map(w => w[0]).join(', '))}</b> (${usEsc(ue.project_name || 'Unreal Editor')}, made for ${usEsc(UEG.TM[tm].label)}). Ctrl+Z in Unreal undoes it.`
+      + (warn ? '<ul>' + warn + '</ul>' : '');
+    toast(`Sent to UE: ${wrote.map(w => w[0]).join(', ')}` + (res.warnings.length ? ` (${res.warnings.length} warning${res.warnings.length > 1 ? 's' : ''})` : ''));
+  }
+  $('#usRes').classList.toggle('bad', !res.ok || !wrote.length);
+  await usVolumes(seq, wrote.length ? wrote[0][1] : null, html); // 一覧を読み直す (新しく作ったものを「既存」として選んでおく: もう一度送っても増えない)
+}
+$('#ueSend').addEventListener('click', () => { $('#usDlg').showModal(); usStart(); });
+$('#usRetry').addEventListener('click', usStart);
+$('#usGo').addEventListener('click', usSend);
+$('#usClose').addEventListener('click', () => $('#usDlg').close());
+$('#usDlg').addEventListener('close', () => { US.seq++; });
+$('#usUE').addEventListener('change', e => { US.ue = US.list.find(d => d.id === e.target.value) || US.ue; usVolumes(); });
+for (const ev of ['mousedown', 'focus', 'change']) $('#usVol').addEventListener(ev, () => { if (US.vols.length) { document.querySelector('input[name=usT][value=old]').checked = true; usTargetUI(); } });
+for (const r of document.getElementsByName('usT')) r.addEventListener('change', usTargetUI);
+$('#usCrvFit').addEventListener('click', async () => { if (await curvesFit()) $('#usCrv').hidden = true; });
 // sRGB (0..1) → CIE Lab → ΔE (1976)
 const labOf = c => { const l = c.map(v => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4), X = (0.4124 * l[0] + 0.3576 * l[1] + 0.1805 * l[2]) / 0.95047, Y = 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2], Z = (0.0193 * l[0] + 0.1192 * l[1] + 0.9505 * l[2]) / 1.08883, f = t => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116; return [116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))]; };
 const dE = (a, b) => { const p = labOf(a), q = labOf(b); return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); };
