@@ -12,7 +12,7 @@ exe 自体 (この起動部と橋渡し) の新しい版は、ページの上の
 
 試験用の環境変数 (付けたときだけ効く): YTGS_PORT、YTGS_HOME (キャッシュとログ)、YTGS_INSTALL_DIR、YTGS_SHORTCUT_DIR、
 YTGS_PAGES / YTGS_UPDATES (置き場の URL か手元のフォルダー)、YTGS_BROWSER_LOG (ブラウザーを開く代わりに URL をこのファイルに書く)、
-YTGS_NO_TRAY、YTGS_QUIET (メッセージの箱を出さずにログだけ)。
+YTGS_NO_TRAY、YTGS_QUIET (メッセージの箱を出さずにログだけ)、YTGS_CHECK_SECONDS (新しい版を見に行く間隔。既定 1800)。
 """
 import ctypes
 import hashlib
@@ -597,7 +597,7 @@ def main(argv=None):
         app.check_update()
         cache.sweep()
         cache.prefetch(app.quit)
-        while not app.quit.wait(1800):
+        while not app.quit.wait(float(env('CHECK_SECONDS', '1800'))):
             look()
             app.check_update()
     threading.Thread(target=background, daemon=True).start()

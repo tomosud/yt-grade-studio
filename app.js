@@ -1632,6 +1632,8 @@ async function usStart() {
       + (perm === 'denied' ? ', and first allow the connection: click the icon at the left of the address bar → site settings.</p>' : perm === 'granted' ? '.</p>' : ' and answer Allow when the browser asks.</p>')));
   }
   US.st = st;
+  const ax = !US.base && st.exe; // デスクトップ版 (exe) から配られているとき: 版と、アプリを止める口
+  $('#usApp').hidden = !ax; if (ax) $('#usApp').innerHTML = `Desktop app ${usEsc(ax.version)}${ax.commit ? ` (${usEsc(ax.commit)})` : ''} · page ${usEsc(st.current)} · <a href="#" id="usQuit" title="Stops the app on this PC (also: right-click its icon in the notification area → Quit). This page stops working until you start YT Grade Studio again">Quit the app</a>`;
   usShow('find', 'Looking for running Unreal Editors…', { busy: true });
   let r;
   try { r = await usCall('/v1/instances', null, 15000); } catch (e) { if (live()) usFail(e); return; }
@@ -1739,6 +1741,11 @@ $('#appBand').addEventListener('click', async e => {
     }
     AB.wait = false; el.dataset.h = ''; el.innerHTML = `<span class="warn">${usEsc(err || 'The app did not come back. Start YT Grade Studio again.')}</span><button id="abX" title="Hide this">×</button>`;
   }
+});
+$('#usApp').addEventListener('click', async e => {
+  if (e.target.id !== 'usQuit') return; e.preventDefault();
+  try { await usCall('/v1/app/quit', {}, 5000, ''); } catch (e2) { return; }
+  US.seq++; $('#usApp').hidden = true; usShow('quit', 'The app has stopped. To use this page again, start YT Grade Studio (Start menu or the desktop shortcut) and reload.');
 });
 appBand(); setInterval(appBand, 600000);
 $('#usRetry').addEventListener('click', usStart);
