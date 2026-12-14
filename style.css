@@ -533,3 +533,4 @@ body.still .tbtns .sec, body.still #stepB, body.still #stepF, body.still #playBt
 .liveTag { display: none; font-size: 9px; font-weight: 700; letter-spacing: .06em; line-height: 13px; padding: 0 4px; border-radius: 3px; color: #0b0c0e; background: #3ecf6e; align-self: center; margin: 0 4px; }
 body.live-view .liveTag { display: inline-block; }
 #usDlg a { color: var(--acc); }
+#usDlg #usMsg p { margin: 8px 0 0; }

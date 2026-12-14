@@ -1565,21 +1565,25 @@ $('#ueTM').addEventListener('change', e => { const v = e.target.value; pvEnd(); 
 $('#ueCrvFit').addEventListener('click', async () => { if (await curvesFit()) ueFill(); });
 $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal(); });
 /* ---------- Send to UE: 橋渡し (ue_bridge.bat = bridge/ue_bridge.py) 経由で、開いている UE に値を入れる ----------
+ * つなぎ先: run.bat で開いたページ (localhost) なら、自分を配っているサーバーが橋渡しを兼ねる (同じ origin。ブラウザーの許可も CORS も要らない)。
+ * 公開ページからは、この PC の橋渡し (ue_bridge.bat = 8796、または run.bat のサーバー = 8765) へ。こちらは Chrome が「ローカルへの接続」の許可を聞く。
  * 橋渡しには、このボタンを押したときだけつなぐ (読み込みでは探さない: 公開ページを開いただけの人に、ブラウザーの「ローカルへの接続」の許可を出さないため)。
  * UE で動かす Python は uegrade.js (UEG.pySendText / pyListText) が作る。橋渡しは中継だけ */
-const BRIDGE = 'http://127.0.0.1:8796', BRIDGE_API = 1, REPO_URL = 'https://github.com/tomosud/yt-grade-studio';
-const US = { step: '', ue: null, list: [], vols: [], lastUE: '', lastPath: '', tas: true, seq: 0 };
+const BRIDGE_API = 1, REPO_URL = 'https://github.com/tomosud/yt-grade-studio';
+const US_LOCAL = location.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // この PC で配られたページ
+const BRIDGES = [...(US_LOCAL ? [''] : []), ...['8796', '8765'].filter(p => !(US_LOCAL && location.port === p)).map(p => 'http://127.0.0.1:' + p)]; // '' = 自分の origin
+const US = { step: '', ue: null, list: [], vols: [], lastUE: '', lastPath: '', tas: true, seq: 0, base: '', st: null };
 const usEsc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 // 橋渡しを呼ぶ。届かない = { net: true }、橋渡しが断った / UE で失敗 = { code, message } を投げる
-async function usCall(path, body, ms) {
+async function usCall(path, body, ms, base = US.base) {
   const mk = tas => { const o = { method: body ? 'POST' : 'GET', headers: { 'X-YT-Grade-Bridge': '1' }, cache: 'no-store', signal: AbortSignal.timeout(ms) };
     if (body) { o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
-    if (tas) o.targetAddressSpace = 'loopback'; return o; }; // Chrome の Local Network Access: 行き先がこの PC だと知らせる (知らないブラウザーは無視するか TypeError)
+    if (tas && base) o.targetAddressSpace = 'loopback'; return o; }; // Chrome の Local Network Access: 行き先がこの PC だと知らせる (知らないブラウザーは無視するか TypeError)
   let r;
-  try { r = await fetch(BRIDGE + path, mk(US.tas)); }
+  try { r = await fetch(base + path, mk(US.tas)); }
   catch (e) {
-    if (!US.tas || path !== '/v1/status') throw { net: true };
-    try { r = await fetch(BRIDGE + path, mk(false)); US.tas = false; } catch (e2) { throw { net: true }; } // 指定を知らないブラウザー: 指定なしでやり直す
+    if (!US.tas || !base || path !== '/v1/status') throw { net: true };
+    try { r = await fetch(base + path, mk(false)); US.tas = false; } catch (e2) { throw { net: true }; } // 指定を知らないブラウザー: 指定なしでやり直す
   }
   let j = null; try { j = await r.json(); } catch (e) { }
   if (!r.ok || !j) throw { code: (j && j.error) || 'http_' + r.status, message: (j && j.message) || `The bridge answered ${r.status}.` };
@@ -1601,21 +1605,33 @@ function usTargetUI() { const old = document.querySelector('input[name=usT]:chec
 async function usStart() {
   const seq = ++US.seq, live = () => seq === US.seq && $('#usDlg').open;
   US.ue = null; US.list = []; US.vols = [];
-  usShow('connect', 'Connecting to the UE bridge on this PC…', { busy: true });
-  let st;
-  try { st = await usCall('/v1/status', null, 60000); } // 長め: ブラウザーが許可を聞いているあいだは答えが来ない
-  catch (e) {
+  usShow('connect', 'Connecting to the local program on this PC…', { busy: true });
+  // つなぎ先を順に試す。自分の origin はすぐ答える (橋渡しの無いサーバーなら 404)。ほかは長めに待つ: ブラウザーが許可を聞いているあいだは答えが来ない
+  let st = null, old = null;
+  for (const b of BRIDGES) {
+    try { const j = await usCall('/v1/status', null, b ? 60000 : 6000, b); if (j.app === 'yt-grade-ue-bridge') { if (j.api >= BRIDGE_API) { st = j; US.base = b; break; } old = old || j; } } catch (e) { }
     if (!live()) return;
-    const denied = (await usPerm()) === 'denied';
-    return usShow('nobridge', usOl(`Could not reach the UE bridge on this PC (${BRIDGE.slice(7)}). It is a small local program that passes the values on to Unreal.`, [
-      `Get this tool's folder: <a href="${REPO_URL}" target="_blank" rel="noopener">${REPO_URL.slice(8)}</a> (Code → Download ZIP). If you started the page with run.bat, you already have it.`,
-      'Double-click <b>ue_bridge.bat</b> in that folder and keep its window open. It needs Python 3 and installs nothing.',
-      'Press <b>Search again</b>. If the browser asks whether this site may connect to apps on this device (local network), choose Allow.']),
-      denied ? '<p class="warn">This browser is set to block this site from connecting to apps on this device. Click the icon at the left of the address bar, allow it in the site settings, and try again.</p>' : '');
   }
-  if (!live()) return;
-  if (st.app !== 'yt-grade-ue-bridge' || !(st.api >= BRIDGE_API))
-    return usShow('old', usOl(`The UE bridge on this PC is too old for this page (bridge ${usEsc(st.version || '?')}).`, ['Close the bridge window.', `Update the tool's folder (git pull, or download it again from <a href="${REPO_URL}" target="_blank" rel="noopener">GitHub</a>).`, 'Start <b>ue_bridge.bat</b> again and press <b>Search again</b>.']));
+  const link = `<a href="${REPO_URL}" target="_blank" rel="noopener">${REPO_URL.slice(8)}</a>`;
+  if (!st && old)
+    return usShow('old', usOl(`The local program on this PC is too old for this page (version ${usEsc(old.version || '?')}).`, ['Close its window.', `Update the tool's folder (git pull, or download it again from ${link}).`, 'Start <b>run.bat</b> again.']));
+  if (!st && US_LOCAL)
+    return usShow('nobridge', usOl('This page is open on this PC, but the program that serves it cannot send to Unreal (it was not started by the current run.bat).', [
+      'Close the window that serves this page (an older run.bat, or another local server).',
+      'Double-click <b>run.bat</b> in the tool\'s folder. It opens this page again, with Send to UE ready.']));
+  if (!st) {
+    const perm = await usPerm(); if (!live()) return;
+    const head = perm === 'granted' ? 'The browser allows the connection, but nothing answers on this PC: the local program is not running.'
+      : perm === 'denied' ? 'This browser is set to block this site from connecting to programs on this PC, so Send to UE cannot work from this page as it is.'
+      : 'Could not connect to the local program on this PC. Either it is not running, or the browser\'s question (allow this site to connect to apps on this device) was not answered with Allow.';
+    return usShow('nobridge', usOl(head + ' The simplest way:', [
+      `Download the tool's folder: ${link} (Code → Download ZIP), and unzip it.`,
+      'Double-click <b>run.bat</b> in it. The same page opens from your own PC, and Send to UE works there at once: no browser permission, nothing else to start. (Needs Python 3.)'],
+      '<p>Keeps are saved per address, so the ones made on this public page do not appear there: move them with Export… / Import… next to the Keeps.</p>'
+      + '<p>To stay on this public page instead: double-click <b>ue_bridge.bat</b> in that folder, keep its window open, press <b>Search again</b>'
+      + (perm === 'denied' ? ', and first allow the connection: click the icon at the left of the address bar → site settings.</p>' : perm === 'granted' ? '.</p>' : ' and answer Allow when the browser asks.</p>')));
+  }
+  US.st = st;
   usShow('find', 'Looking for running Unreal Editors…', { busy: true });
   let r;
   try { r = await usCall('/v1/instances', null, 15000); } catch (e) { if (live()) usFail(e); return; }
@@ -1630,7 +1646,12 @@ async function usStart() {
         'Press <b>Search again</b>.']));
   }
   const sel = $('#usUE'); sel.innerHTML = US.list.map(d => `<option value="${usEsc(d.id)}">${usEsc(usUEName(d, US.list.some(x => x !== d && x.project_root === d.project_root)))}</option>`).join('');
-  US.ue = US.list.find(d => d.project_root && d.project_root === US.lastUE) || US.list[0]; sel.value = US.ue.id;
+  US.ue = US.list.find(d => d.project_root && d.project_root === US.lastUE) || (US.list.length === 1 ? US.list[0] : null);
+  if (!US.ue) { // 2 つ以上あって前に送った先も無い: 選ばれるまで、どの UE にも何も送らない (一覧を読むのも選んだ後)
+    sel.insertAdjacentHTML('afterbegin', '<option value="">Choose an Unreal Editor…</option>'); sel.value = '';
+    return usShow('pick', `${US.list.length} Unreal Editors are running on this PC. Choose the one to send to.`, { pick: true });
+  }
+  sel.value = US.ue.id;
   await usVolumes(seq);
 }
 // 選んだ UE の今のレベルの Post Process Volume を読んで、入れ先の選択を出す。keep = その入れ先を選んだままにする (送った直後)
@@ -1653,12 +1674,13 @@ async function usVolumes(seq = ++US.seq, keep = null, resHtml = null) {
   $('#usTmNote').textContent = `The values are made for the ${UEG.TM[state.tm].label} tone mapper (UE tone mapper, next to this button). Only the 26 color grading values are written; one Ctrl+Z in Unreal undoes it. The level is not saved.`;
   const n = US.vols.length, nsel = US.vols.filter(v => v.selected).length;
   usShow('target', (many ? `${US.list.length} Unreal Editors are running: choose one. ` : `Found ${usEsc(US.ue.project_name || 'Unreal Editor')} (UE ${usEsc(String(US.ue.engine_version || '').split('-')[0])}). `)
-    + (n ? `${n} Post Process Volume${n > 1 ? 's' : ''} in the level${nsel > 1 ? ` (${nsel} selected in UE: the first one is chosen here)` : ''}.` : 'The level has no Post Process Volume yet: a new one will be added.'),
+    + (n ? `${n} Post Process Volume${n > 1 ? 's' : ''} in the level${nsel > 1 ? ` (${nsel} selected in UE: the first one is chosen here)` : ''}.` : 'The level has no Post Process Volume yet: a new one will be added.')
+    + (US.st && US.st.latest && US.st.current && US.st.latest > US.st.current ? ' <span class="warn">A newer version of this tool is published: update the tool\'s folder (git pull, or download it again) and start run.bat again.</span>' : ''),
     { pick: true, target: true, res: !!resHtml, again: !!resHtml });
   if (resHtml) $('#usRes').innerHTML = resHtml;
 }
 function usFail(e) {
-  const m = e.net ? 'The UE bridge stopped answering. Check that its window (ue_bridge.bat) is still open.'
+  const m = e.net ? 'The local program stopped answering. Check that its window (run.bat, or ue_bridge.bat) is still open.'
     : e.code === 'ue_no_connect' ? 'That Unreal Editor no longer answers. It may have been closed, or another remote execution client is connected to it.'
     : e.code === 'ue_closed' ? 'Unreal Editor closed the connection before it answered. It may have been closed while sending: check in Unreal whether the values arrived.'
     : e.code === 'ue_timeout' ? 'Unreal Editor did not answer in time. A dialog may be open in Unreal (close it), or Unreal is busy. Check in Unreal whether the values arrived before sending again.'
@@ -1691,8 +1713,7 @@ $('#ueSend').addEventListener('click', () => { $('#usDlg').showModal(); usStart(
 $('#usRetry').addEventListener('click', usStart);
 $('#usGo').addEventListener('click', usSend);
 $('#usClose').addEventListener('click', () => $('#usDlg').close());
-$('#usDlg').addEventListener('close', () => { US.seq++; });
-$('#usUE').addEventListener('change', e => { US.ue = US.list.find(d => d.id === e.target.value) || US.ue; usVolumes(); });
+$('#usUE').addEventListener('change', e => { const d = US.list.find(d => d.id === e.target.value); if (!d) return; US.ue = d; e.target.querySelector('option[value=""]')?.remove(); usVolumes(); });
 for (const ev of ['mousedown', 'focus', 'change']) $('#usVol').addEventListener(ev, () => { if (US.vols.length) { document.querySelector('input[name=usT][value=old]').checked = true; usTargetUI(); } });
 for (const r of document.getElementsByName('usT')) r.addEventListener('change', usTargetUI);
 $('#usCrvFit').addEventListener('click', async () => { if (await curvesFit()) $('#usCrv').hidden = true; });

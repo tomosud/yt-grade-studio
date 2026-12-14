@@ -1,5 +1,6 @@
 @echo off
 rem YT Grade Studio - UE bridge launcher ("Send to UE" in the page talks to this).
+rem Only needed for the public page (https://tomosud.github.io). On this PC, run.bat starts the page and the bridge together.
 rem Usage: ue_bridge.bat [options of bridge\ue_bridge.py, e.g. --port 8796]
 setlocal
 cd /d "%~dp0"

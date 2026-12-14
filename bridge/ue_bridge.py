@@ -1,43 +1,57 @@
 #!/usr/bin/env python3
-"""YT Grade Studio - UE bridge (橋渡し)。
+"""YT Grade Studio - ローカルのサーバー (ページの配信 + UE への橋渡し)。標準ライブラリだけで動く。
 
-ページ (公開側 https://tomosud.github.io または手元の run.bat) の「Send to UE」から、
-同じ PC で開いている Unreal Editor に Python を届ける小さいローカルのプログラム。標準ライブラリだけで動く。
-
-    python bridge/ue_bridge.py [--port 8796]
+    python bridge/ue_bridge.py --page --open     run.bat が使う形: ページと橋渡しを同じポート (8765) で配り、ブラウザーを開く
+    python bridge/ue_bridge.py                   ue_bridge.bat が使う形: 橋渡しだけ (8796)。公開ページ (https://tomosud.github.io) から使うとき
 
 - 127.0.0.1 だけで待つ (ほかの PC からは届かない)。
-- UE の Python の Remote Execution (Project Settings > Plugins > Python > Enable Remote Execution) を使う:
+- 橋渡しは、UE の Python の Remote Execution (Project Settings > Plugins > Python > Enable Remote Execution) を使う:
   UDP マルチキャスト 239.0.0.1:6766 の ping / pong で探し、open_connection で UE から TCP をつないでもらい、command を送る。
 - 値の計算はしない。UE で実行する Python はページ (uegrade.js) が作り、ここはそのまま中継する。
+- --page のときは、リポジトリの静的ファイルも配る。ページと橋渡しが同じ origin になるので、ブラウザーの「ローカルへの接続」の許可も CORS も要らない。
 
-口 (すべて JSON。どれも Origin / Host / X-YT-Grade-Bridge ヘッダーを確かめる):
-    GET  /v1/status      -> {app, version, api}
+橋渡しの口 (すべて JSON):
+    GET  /v1/status      -> {app, version, api, page, current, latest}
     GET  /v1/instances   -> {instances: [{id, project_name, project_root, engine_version, engine_root, user, machine}], ue_processes}
     POST /v1/run         {id, code} -> {success, result, output: [{type, output}]}
 失敗は {error: <符号>, message} と 4xx / 5xx。
 
-安全: この口は、開いている UE で任意の Python を動かせる。ブラウザーからは次の条件を全部満たす要求だけを通す。
+安全: 橋渡しの口は、開いている UE で任意の Python を動かせる。ブラウザーからは次の条件を全部満たす要求だけを通す。
     1. Host が 127.0.0.1:<port> か localhost:<port> (DNS rebinding の防ぎ)
-    2. Origin が許可の一覧にある (公開ページと、この PC の http(s)://localhost / 127.0.0.1)
-    3. X-YT-Grade-Bridge: 1 がある (単純な要求にならず、必ず CORS のプリフライトが先に来る)
+    2. Origin が許可の一覧にある (公開ページと、この PC の http(s)://localhost / 127.0.0.1)。
+       Origin が無い要求は、--page で配ったページ自身からのもの (Sec-Fetch-Site: same-origin) だけ
+    3. X-YT-Grade-Bridge: 1 がある (単純な要求にならず、ほかの origin からは必ず CORS のプリフライトが先に来る)
     4. POST は Content-Type: application/json
+静的ファイルの口は GET / HEAD だけで、リポジトリの外・"." で始まる名前 (.git など)・bridge / tools / tests・.py / .bat は出さない。
 同じ PC のほかのプログラムは Origin を偽れるが、そういうプログラムは UE の Remote Execution に直接つなげるので、ここで増える口ではない。
 """
 import argparse
+import email.utils
 import json
+import mimetypes
+import os
+import re
 import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 API = 1                      # ページが見る口の版。口の形を変えたら上げる
-DEFAULT_PORT = 8796
+DEFAULT_PORT = 8796          # 橋渡しだけのとき (ue_bridge.bat)
+PAGE_PORT = 8765             # ページも配るとき (run.bat)。ポートを変えると origin が変わり、ブラウザーに保存した Keep などが別になる
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # リポジトリ (index.html のある所)
+PUBLIC_PAGE = 'https://tomosud.github.io/yt-grade-studio/'
+NO_SERVE_DIRS = ('bridge', 'tools', 'tests')
+NO_SERVE_EXT = ('.py', '.pyc', '.bat', '.cmd', '.ps1', '.sh')
+TYPES = {'.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm',
+         '.onnx': 'application/octet-stream', '.u16': 'application/octet-stream', '.md': 'text/plain; charset=utf-8', '.cube': 'text/plain; charset=utf-8'}
 PUBLIC_ORIGINS = ['https://tomosud.github.io']
 LOCAL_HOSTS = ('localhost', '127.0.0.1')
 HEADER = 'X-YT-Grade-Bridge'
@@ -241,15 +255,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _gate(self, preflight=False):
-        """Host と Origin を確かめる。通ればその Origin、だめなら応答を返して None。"""
+    def _host_ok(self):
         port = self.server.server_address[1]
-        host = (self.headers.get('Host') or '').strip().lower()
-        if host not in tuple(f'{h}:{port}' for h in LOCAL_HOSTS):
+        return (self.headers.get('Host') or '').strip().lower() in tuple(f'{h}:{port}' for h in LOCAL_HOSTS)
+
+    def _gate(self, preflight=False):
+        """橋渡しの口: Host と Origin を確かめる。通れば CORS に返す Origin (同じ origin のページからなら '')、だめなら応答を返して None。"""
+        if not self._host_ok():
             self._send(403, {'error': 'bad_host', 'message': 'Host must be 127.0.0.1 or localhost.'})
             return None
         origin = self.headers.get('Origin')
-        if not origin_allowed(origin, self.server.extra_origins):
+        if origin is None and not preflight and self.server.page and self.headers.get('Sec-Fetch-Site') == 'same-origin':
+            origin = ''   # このサーバーが配ったページ自身からの GET (ブラウザーは同じ origin の GET に Origin を付けない)
+        elif not origin_allowed(origin, self.server.extra_origins):
             self._say(f'refused: origin {origin!r} ({self.command} {self.path})')
             self._send(403, {'error': 'bad_origin', 'message': 'This origin is not allowed to use the bridge.'})
             return None
@@ -258,9 +276,65 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return origin
 
+    def _static(self, head=False):
+        """--page のとき: リポジトリの静的ファイルを配る (GET / HEAD)。"""
+        def no(status=404):
+            self._send(status, {'error': 'not_found', 'message': 'Not found.'})
+        if not self.server.page:
+            return no()
+        if not self._host_ok():
+            return self._send(403, {'error': 'bad_host', 'message': 'Host must be 127.0.0.1 or localhost.'})
+        rel = unquote(urlsplit(self.path).path)
+        if not rel.startswith('/') or any(c in rel for c in '\\:\0') or any(ord(c) < 32 for c in rel):
+            return no()
+        parts = [x for x in rel.split('/') if x]
+        if any(x.startswith('.') or x.endswith(('.', ' ')) for x in parts) or (parts and parts[0].lower() in NO_SERVE_DIRS):
+            return no()
+        full = os.path.realpath(os.path.join(ROOT, *parts))
+        if os.path.isdir(full):
+            if parts:
+                return no()        # フォルダーの一覧は出さない
+            full = os.path.join(full, 'index.html')
+        ext = os.path.splitext(full)[1].lower()
+        if os.path.commonpath([full, ROOT]) != ROOT or ext in NO_SERVE_EXT or not os.path.isfile(full):
+            return no()
+        try:
+            st = os.stat(full)
+            since = self.headers.get('If-Modified-Since')
+            if since and 'If-None-Match' not in self.headers:
+                try:
+                    if int(st.st_mtime) <= email.utils.parsedate_to_datetime(since).timestamp():
+                        self.send_response(304)
+                        self.end_headers()
+                        return
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            f = open(full, 'rb')
+        except OSError:
+            return no()
+        with f:
+            self.send_response(200)
+            self.send_header('Content-Type', TYPES.get(ext) or mimetypes.guess_type(full)[0] or 'application/octet-stream')
+            self.send_header('Content-Length', str(st.st_size))
+            self.send_header('Last-Modified', email.utils.formatdate(st.st_mtime, usegmt=True))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.end_headers()
+            if not head:
+                try:
+                    while True:
+                        buf = f.read(256 * 1024)
+                        if not buf:
+                            break
+                        self.wfile.write(buf)
+                except (ConnectionError, OSError):
+                    pass
+
+    def do_HEAD(self):
+        self._static(head=True)
+
     def do_OPTIONS(self):
         origin = self._gate(preflight=True)
-        if not origin:
+        if origin is None:
             return
         self._send(204, None, origin, {
             'Access-Control-Allow-Methods': 'GET, POST',
@@ -270,12 +344,14 @@ class Handler(BaseHTTPRequestHandler):
         })
 
     def do_GET(self):
+        if not self.path.startswith('/v1/'):
+            return self._static()
         origin = self._gate()
-        if not origin:
+        if origin is None:
             return
         try:
             if self.path == '/v1/status':
-                return self._send(200, {'app': 'yt-grade-ue-bridge', 'version': VERSION, 'api': API}, origin)
+                return self._send(200, {'app': 'yt-grade-ue-bridge', 'version': VERSION, 'api': API, 'page': self.server.page, 'current': self.server.current, 'latest': self.server.latest}, origin)
             if self.path == '/v1/instances':
                 found = self.server.ue.discover()
                 inst = [dict({k: d.get(k, '') for k in ('project_name', 'project_root', 'engine_version', 'engine_root', 'user', 'machine')}, id=i) for i, d in found.items()]
@@ -287,7 +363,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         origin = self._gate()
-        if not origin:
+        if origin is None:
             return
         try:
             if self.path != '/v1/run':
@@ -309,42 +385,110 @@ class Handler(BaseHTTPRequestHandler):
                 raise BridgeError('bad_request', 'Send {"id": <instance id>, "code": <Python text>}.', 400)
             t = time.monotonic()
             data = self.server.ue.run(node_id, code)
-            self._say(f'run: {len(code)} chars from {origin} -> {node_id[:8]}  {"ok" if data.get("success") else "FAILED"}  {time.monotonic() - t:.2f} s')
+            self._say(f'run: {len(code)} chars from {origin or "this page"} -> {node_id[:8]}  {"ok" if data.get("success") else "FAILED"}  {time.monotonic() - t:.2f} s')
             self._send(200, {'success': bool(data.get('success')), 'result': data.get('result', ''), 'output': data.get('output') or []}, origin)
         except BridgeError as e:
             self._say(f'error: {e.code}: {e.message}')
             self._send(e.status, {'error': e.code, 'message': e.message}, origin)
 
 
+def page_version(text):
+    m = re.search(r'\?v=(\d{12})', text)
+    return m.group(1) if m else ''
+
+
+def probe(port):
+    """そのポートで何が待っているか: None = 空き、dict = このプログラム (status の答え)、'other' = ほかのプログラム。"""
+    try:
+        socket.create_connection(('127.0.0.1', port), 0.5).close()
+    except OSError:
+        return None
+    try:
+        rq = urllib.request.Request(f'http://127.0.0.1:{port}/v1/status', headers={'Origin': f'http://127.0.0.1:{port}', HEADER: '1'})
+        with urllib.request.urlopen(rq, timeout=3) as r:
+            j = json.loads(r.read().decode('utf-8'))
+        return j if isinstance(j, dict) and j.get('app') == 'yt-grade-ue-bridge' else 'other'
+    except Exception:
+        return 'other'
+
+
+def check_update(srv):
+    """公開ページの版と比べる (知らせるだけ。ファイルは変えない)。オフラインなら何もしない。"""
+    try:
+        rq = urllib.request.Request(PUBLIC_PAGE + 'index.html', headers={'User-Agent': 'yt-grade-studio-local', 'Cache-Control': 'no-cache'})
+        with urllib.request.urlopen(rq, timeout=5) as r:
+            srv.latest = page_version(r.read(200000).decode('utf-8', 'replace'))
+    except Exception:
+        return
+    if srv.latest and srv.current and srv.latest > srv.current:
+        print(f'  A newer version is published ({srv.latest}; this folder has {srv.current}). Update this folder (git pull, or download it again), then start again.', flush=True)
+
+
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = False   # Windows では True だと同じポートに 2 つ目が黙って立つ
+    daemon_threads = True
+
+
 def main():
-    ap = argparse.ArgumentParser(description='YT Grade Studio - UE bridge: lets the page send color grading values to an open Unreal Editor.')
-    ap.add_argument('--port', type=int, default=DEFAULT_PORT, help=f'port on 127.0.0.1 (default {DEFAULT_PORT}; the page expects this one)')
+    ap = argparse.ArgumentParser(description='YT Grade Studio - local server: serves the page and lets it send color grading values to an open Unreal Editor.')
+    ap.add_argument('--page', action='store_true', help='also serve the page (this folder) on the same port, so the page and the bridge share one origin')
+    ap.add_argument('--open', action='store_true', help='open the page in the default browser (with --page)')
+    ap.add_argument('--port', type=int, default=None, help=f'port on 127.0.0.1 (default {PAGE_PORT} with --page, else {DEFAULT_PORT})')
     ap.add_argument('--allow-origin', action='append', default=[], metavar='ORIGIN', help='extra page origin to accept, e.g. https://example.github.io (repeatable)')
+    ap.add_argument('--no-update-check', action='store_true', help='do not look at the public page for a newer version')
     ap.add_argument('--multicast-group', default='239.0.0.1:6766', help='UE: Project Settings > Plugins > Python > Multicast Group Endpoint')
     ap.add_argument('--multicast-bind', default='127.0.0.1', help='UE: Project Settings > Plugins > Python > Multicast Bind Address')
     a = ap.parse_args()
     if sys.version_info < (3, 8):
         sys.exit('Python 3.8 or newer is required.')
+    port = a.port or (PAGE_PORT if a.page else DEFAULT_PORT)
+    url = f'http://localhost:{port}/'
     g = a.multicast_group.rsplit(':', 1)
-    try:
-        srv = ThreadingHTTPServer(('127.0.0.1', a.port), Handler)
-    except OSError as e:
-        sys.exit(f'Could not listen on 127.0.0.1:{a.port} ({e}).\nThe bridge may already be running in another window. If something else uses the port, close it and start again.')
-    srv.daemon_threads = True
-    srv.extra_origins = [o.rstrip('/') for o in a.allow_origin]
+    there = probe(port)
+    if isinstance(there, dict) and (there.get('page') or not a.page):   # もう動いている: 2 つ目は起こさない
+        print(f'YT Grade Studio is already running on port {port}.' + (' Opening the page in the browser.' if a.page and a.open else ''))
+        if a.page and a.open:
+            webbrowser.open(url)
+        return 0
+    srv = None
+    if there is None:
+        try:
+            srv = Server(('127.0.0.1', port), Handler)
+        except OSError:
+            pass
+    if srv is None:
+        print(f'Port {port} on this PC is already used by another program' + (' (maybe an older YT Grade Studio window, or the UE bridge alone).' if a.page else '.'))
+        print('  Close that window and start this again.' + (f' Another port also works (run.bat {port + 1}), but Keeps saved in the browser belong to the port, so they will not show there.' if a.page else ''))
+        return 3
+    srv.page, srv.extra_origins = a.page, [o.rstrip('/') for o in a.allow_origin]
     srv.ue = RemoteExecution((g[0], int(g[1])), a.multicast_bind)
-    print(f'YT Grade Studio - UE bridge {VERSION}')
-    print(f'  listening on http://127.0.0.1:{a.port}  (this PC only)')
-    print('  accepts pages from: ' + ', '.join(PUBLIC_ORIGINS + srv.extra_origins) + ', http://localhost, http://127.0.0.1')
-    print('  In Unreal: Edit > Project Settings > Plugins > Python > Enable Remote Execution must be on.')
-    print('  Keep this window open while you use "Send to UE". Close it or press Ctrl+C to stop.\n', flush=True)
+    srv.latest = ''
+    try:
+        with open(os.path.join(ROOT, 'index.html'), encoding='utf-8') as f:
+            srv.current = page_version(f.read())
+    except OSError:
+        srv.current = ''
+    print(f'YT Grade Studio {"" if a.page else "- UE bridge "}{VERSION}' + (f'  (page version {srv.current})' if srv.current else ''))
+    if a.page:
+        print(f'  Page:      {url}   (this PC only)')
+        print('  Send to UE works from that page as it is: Unreal needs Edit > Project Settings > Plugins > Python > Enable Remote Execution.')
+    else:
+        print(f'  listening on http://127.0.0.1:{port}  (this PC only)')
+        print('  accepts pages from: ' + ', '.join(PUBLIC_ORIGINS + srv.extra_origins) + ', http://localhost, http://127.0.0.1')
+        print('  In Unreal: Edit > Project Settings > Plugins > Python > Enable Remote Execution must be on.')
+    print('  Keep this window open while you use it. Close it or press Ctrl+C to stop.\n', flush=True)
+    if not a.no_update_check:
+        threading.Thread(target=check_update, args=(srv,), daemon=True).start()
+    if a.page and a.open:
+        threading.Timer(0.4, webbrowser.open, [url]).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         srv.server_close()
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
