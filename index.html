@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>YT Grade Studio</title>
-<link rel="stylesheet" href="style.css?v=202612141608">
+<link rel="stylesheet" href="style.css?v=202612141629">
 </head>
 <body class="tab-dg">
 <div id="appBand" hidden></div>
@@ -104,7 +104,7 @@
       <div class="lutblk look">
         <div class="luthead"><b>Look</b><small id="dgLookNote">neutral → this look</small></div>
         <canvas id="lutLook" width="640" height="286" title="Look LUT: neutral → the look of this video. Left: output of R / G / B for gray input (where the three lines separate there is a color cast). The background is, for each input brightness, the color that gray turns into, with the cast magnified 2.5x and kept dark; the two thin strips at the bottom are the actual output (upper) over the input gray (lower). Right: where 12 hues move (small ring = input, dot = output); the gray dots in the middle show the cast of dark → bright grays and the disc is tinted toward their average cast (both magnified 2.5x). Hover to see the LUT itself (16 blue slices; red →, green ↓)."></canvas>
-        <div class="lutexp"><span class="lbl">Export look</span><button id="dgLutUE" title="Look LUT for Unreal Engine: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="Look LUT as a 33-point .cube (Resolve, Premiere, OBS…)">.cube</button><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Adjust tab are replaced) and show them as text that can be pasted into UE">UE values</button></div>
+        <div class="lutexp"><span class="lbl">Export look</span><button id="dgLutUE" title="Look LUT for Unreal Engine: 256x16, 16-bit PNG">UE .png</button><button id="dgLutCube" title="Look LUT as a 33-point .cube (Resolve, Premiere, OBS…)">.cube</button><button id="dgUE" class="primary" title="Fit Unreal Engine color wheel values to this look (the same as Send: the wheels of the Adjust tab are replaced) and show them as text that can be pasted into UE">UE values</button><button id="dgSend" title="Send this look straight into an open Unreal Editor on this PC. The values are the same as UE values on the left: the look is fitted to the Unreal Engine color wheels (the wheels of the Adjust tab are replaced), then written to a new or an existing Post Process Volume">Send to UE</button></div>
       </div>
       <details class="lutblk inv" id="invBlk">
         <summary class="luthead" title="The de-grade LUT (original video → neutral), the inverse of the look. Rarely needed: click to show it in full and export it"><b>De-grade</b><small id="dgInvNote">original → neutral</small><canvas id="lutInvMini" width="176" height="78"></canvas><span class="more"></span></summary>
@@ -263,6 +263,7 @@
 </dialog>
 <dialog id="usDlg">
   <h3>Send to Unreal Engine</h3>
+  <p class="hint" id="usSrc"></p>
   <p class="hint warn" id="usCrv" hidden>The curves are not in these values. <button id="usCrvFit">Fit curves to wheels</button></p>
   <div class="hint" id="usMsg"></div>
   <div id="usPickUE" hidden><div class="hint">Unreal Editor</div><select id="usUE"></select></div>
@@ -284,11 +285,11 @@
   <div><button id="resetNo">Cancel</button><button id="resetYes" class="danger">Reset</button></div>
 </div>
 <div id="toast"></div>
-<script src="colorlab.js?v=202612141608"></script>
-<script src="uegrade.js?v=202612141608"></script>
-<script src="lutfit.js?v=202612141608"></script>
-<script src="app.js?v=202612141608"></script>
-<script src="live.js?v=202612141608"></script>
-<script src="hist.js?v=202612141608"></script>
+<script src="colorlab.js?v=202612141629"></script>
+<script src="uegrade.js?v=202612141629"></script>
+<script src="lutfit.js?v=202612141629"></script>
+<script src="app.js?v=202612141629"></script>
+<script src="live.js?v=202612141629"></script>
+<script src="hist.js?v=202612141629"></script>
 </body>
 </html>

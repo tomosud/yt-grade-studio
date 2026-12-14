@@ -240,7 +240,7 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 .lutrow canvas { width: 224px; height: 100px; flex: 0 0 auto; border: 1px solid var(--line); background: #000; }
 .lutinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .lutinfo b { color: #fff; font-size: 11px; } .lutinfo small { color: var(--dim); }
-.lutinfo span { display: flex; gap: 4px; margin-top: 2px; } .lutinfo button { padding: 3px 8px; }
+.lutinfo span { display: flex; gap: 4px; margin-top: 2px; } .lutinfo span:has(#ueSend) { flex-wrap: wrap; } /* 狭いとき Send to UE は次の行へ (切れないように) */ .lutinfo button { padding: 3px 8px; }
 /* ① De-grade の LUT: 図は列の幅いっぱい、書き出しは図の下。Look (黄) が主役、De-grade (青) は控えめ */
 .lutblk { --lc: #e0b23c; margin: 4px 0 10px; padding-left: 7px; border-left: 3px solid var(--lc); }
 .lutblk.inv { --lc: #4f86d9; }
@@ -256,9 +256,9 @@ body:not(.tab-dg) .donly, body.tab-dg .gonly { display: none !important; }
 #invBlk[open] > summary { margin-bottom: 3px; }
 .lutblk #lutInvMini { width: 88px; min-width: 0; height: 39px; aspect-ratio: auto; flex: none; }
 #invBlk[open] #lutInvMini { display: none; }
-.lutexp { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+.lutexp { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px; }
 .lutexp .lbl { flex: 0 0 auto; margin-right: 2px; font-size: 11px; font-weight: 600; color: #fff; }
-.lutexp button { flex: 1 1 0; min-width: 0; padding: 4px 6px; white-space: nowrap; }
+.lutexp button { flex: 1 1 auto; padding: 4px 6px; white-space: nowrap; } /* 狭いときは折り返す (文字は切らない) */
 .lutexp:not(.minor) button:not(.primary) { border-color: #e0b23c99; }
 .lutexp.minor { margin-top: 3px; }
 .lutexp.minor .lbl { font-weight: 400; color: var(--dim); }
@@ -538,3 +538,4 @@ body.live-view .liveTag { display: inline-block; }
 #appBand { position: fixed; top: 6px; right: 10px; z-index: 50; max-width: 92vw; padding: 6px 10px; border: 1px solid var(--acc); border-radius: 8px; background: #23262d; box-shadow: 0 4px 18px rgba(0,0,0,.5); font-size: 12px; }
 #appBand[hidden] { display: none; } #appBand button { margin-left: 8px; } #appBand .warn { color: #e0b060; }
 #usDlg #usApp { margin-top: 8px; font-size: 11px; opacity: .7; } #usDlg #usApp[hidden] { display: none; }
+#usDlg #usSrc { margin: 0 0 6px; }

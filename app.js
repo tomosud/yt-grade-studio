@@ -1572,7 +1572,7 @@ $('#ueCopy').addEventListener('click', () => { ueFill(); $('#ueDlg').showModal()
 const BRIDGE_API = 1, REPO_URL = 'https://github.com/tomosud/yt-grade-studio';
 const US_LOCAL = location.protocol === 'http:' && /^(localhost|127\.0\.0\.1)$/.test(location.hostname); // この PC で配られたページ
 const BRIDGES = [...(US_LOCAL ? [''] : []), ...['8796', '8765'].filter(p => !(US_LOCAL && location.port === p)).map(p => 'http://127.0.0.1:' + p)]; // '' = 自分の origin
-const US = { step: '', ue: null, list: [], vols: [], lastUE: '', lastPath: '', tas: true, seq: 0, base: '', st: null };
+const US = { src: 'grade', step: '', ue: null, list: [], vols: [], lastUE: '', lastPath: '', tas: true, seq: 0, base: '', st: null };
 const usEsc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 // 橋渡しを呼ぶ。届かない = { net: true }、橋渡しが断った / UE で失敗 = { code, message } を投げる
 async function usCall(path, body, ms, base = US.base) {
@@ -1673,7 +1673,7 @@ async function usVolumes(seq = ++US.seq, keep = null, resHtml = null) {
   const pick = (keep && US.vols.find(v => v.path === keep)) || US.vols.find(v => v.selected) || US.vols.find(v => v.path === US.lastPath) || US.vols.find(v => v.label === 'PPV_YTGrade');
   if (pick) $('#usVol').value = pick.path;
   for (const r of document.getElementsByName('usT')) r.checked = (r.value === 'old') === !!pick;
-  $('#usTmNote').textContent = `The values are made for the ${UEG.TM[state.tm].label} tone mapper (UE tone mapper, next to this button). Only the 26 color grading values are written; one Ctrl+Z in Unreal undoes it. The level is not saved.`;
+  $('#usTmNote').textContent = `The values are made for the ${UEG.TM[state.tm].label} tone mapper (${US.src === 'capture' ? 'the UE tone mapper choice of ② Adjust, as for UE values' : 'UE tone mapper, next to this button'}). Only the 26 color grading values are written; one Ctrl+Z in Unreal undoes it. The level is not saved.`;
   const n = US.vols.length, nsel = US.vols.filter(v => v.selected).length;
   usShow('target', (many ? `${US.list.length} Unreal Editors are running: choose one. ` : `Found ${usEsc(US.ue.project_name || 'Unreal Editor')} (UE ${usEsc(String(US.ue.engine_version || '').split('-')[0])}). `)
     + (n ? `${n} Post Process Volume${n > 1 ? 's' : ''} in the level${nsel > 1 ? ` (${nsel} selected in UE: the first one is chosen here)` : ''}.` : 'The level has no Post Process Volume yet: a new one will be added.')
@@ -1711,7 +1711,9 @@ async function usSend() {
   $('#usRes').classList.toggle('bad', !res.ok || !wrote.length);
   await usVolumes(seq, wrote.length ? wrote[0][1] : null, html); // 一覧を読み直す (新しく作ったものを「既存」として選んでおく: もう一度送っても増えない)
 }
-$('#ueSend').addEventListener('click', () => { $('#usDlg').showModal(); usStart(); });
+// どちらの値を送るか: ② の Send to UE = 今のグレード。① の Send to UE = 取り出したルックをホイールに当てはめた値 (① の UE values と同じ手順で ② に入れてから送る)
+const usOpen = src => { US.src = src; $('#usSrc').innerHTML = src === 'capture' ? 'Sending <b>the look captured in ① Capture</b>, fitted to the UE color wheels: the same values as <b>UE values</b> in ①. They are now the wheels of ② Adjust.' : 'Sending <b>the grade of ② Adjust</b> (the color wheels).'; $('#usDlg').showModal(); usStart(); };
+$('#ueSend').addEventListener('click', () => usOpen('grade'));
 
 /* ---------- デスクトップ版 (YTGradeStudio.exe) の帯 ----------
  * このページが exe から配られているとき (/v1/status の exe) だけ出る。聞くのは自分の origin だけなので、ブラウザーの許可は出ない。
@@ -2784,7 +2786,7 @@ function dgSync() { // パネルを state.neutral に合わせる
   dgEffUI(); chgMarks();
   tabUI();
   refsDraw();
-  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear', 'dgToGrade', 'dgUE']) $('#' + id).disabled = !has;
+  for (const id of ['dgLutUE', 'dgLutCube', 'dgInvUE', 'dgInvCube', 'dgClear', 'dgToGrade', 'dgUE', 'dgSend']) $('#' + id).disabled = !has;
   const f = DG.frames[DG.frames.length - 1], bx = $('#dgBefore').getContext('2d'), ax = $('#dgAfter').getContext('2d');
   bx.clearRect(0, 0, 352, 198); ax.clearRect(0, 0, 352, 198); lutDraw($('#lutLook'), has ? CL.cmcInverseFn(np) : null); lutDraw($('#lutInv'), has ? c => CL.cmcApply(np, c) : null);
   if (!has) { $('#dgStatus').textContent = 'Load a video, pause on a representative frame and press Analyze frame.'; return; }
@@ -2976,6 +2978,7 @@ async function dgToGrade() {
 }
 $('#dgToGrade').addEventListener('click', dgToGrade);
 $('#dgUE').addEventListener('click', async () => { await dgToGrade(); if (curTab() === 'grade') $('#ueCopy').click(); });
+$('#dgSend').addEventListener('click', async () => { await dgToGrade(); if (curTab() === 'grade') usOpen('capture'); }); // UE values と同じ: 当てはめて ② に入れ、その値を送る
 $('#dgAnalyze').addEventListener('click', () => dgRun(false));
 $('#dgAdd').addEventListener('click', () => dgRun(true));
 $('#dgImg').addEventListener('click', () => $('#dgFile').click());
