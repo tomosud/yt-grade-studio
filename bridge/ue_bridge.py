@@ -42,7 +42,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
-VERSION = '1.1.0'
+VERSION = '1.2.0'           # 版はここだけ (exe の版情報も、ビルドのときにここから作る)
 API = 1                      # ページが見る口の版。口の形を変えたら上げる
 DEFAULT_PORT = 8796          # 橋渡しだけのとき (ue_bridge.bat)
 PAGE_PORT = 8765             # ページも配るとき (run.bat)。ポートを変えると origin が変わり、ブラウザーに保存した Keep などが別になる
@@ -290,6 +290,8 @@ class Handler(BaseHTTPRequestHandler):
         parts = [x for x in rel.split('/') if x]
         if any(x.startswith('.') or x.endswith(('.', ' ')) for x in parts) or (parts and parts[0].lower() in NO_SERVE_DIRS):
             return no()
+        if self.server.cache is not None:   # exe: ページは手元のキャッシュ (公開ページと同じ中身) から配る
+            return self._cached('/'.join(parts) or 'index.html', head, no)
         full = os.path.realpath(os.path.join(ROOT, *parts))
         if os.path.isdir(full):
             if parts:
@@ -329,6 +331,35 @@ class Handler(BaseHTTPRequestHandler):
                 except (ConnectionError, OSError):
                     pass
 
+    def _cached(self, rel, head, no):
+        ext = os.path.splitext(rel)[1].lower()
+        got = None if ext in NO_SERVE_EXT else self.server.cache.resolve(rel)
+        if not got:
+            return no()
+        path, etag = got[0], f'"{got[1]}"'
+        if self.headers.get('If-None-Match') == etag:
+            self.send_response(304)
+            self.send_header('ETag', etag)
+            self.end_headers()
+            return
+        try:
+            with open(path, 'rb') as f:
+                data = f.read()
+        except OSError:
+            return no()
+        self.send_response(200)
+        self.send_header('Content-Type', TYPES.get(ext) or mimetypes.guess_type(rel)[0] or 'application/octet-stream')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('ETag', etag)
+        self.send_header('Cache-Control', 'no-cache')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.end_headers()
+        if not head:
+            try:
+                self.wfile.write(data)
+            except (ConnectionError, OSError):
+                pass
+
     def do_HEAD(self):
         self._static(head=True)
 
@@ -351,7 +382,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             if self.path == '/v1/status':
-                return self._send(200, {'app': 'yt-grade-ue-bridge', 'version': VERSION, 'api': API, 'page': self.server.page, 'current': self.server.current, 'latest': self.server.latest}, origin)
+                app = self.server.app
+                return self._send(200, {'app': 'yt-grade-ue-bridge', 'version': VERSION, 'api': API, 'page': self.server.page, 'current': app.page_version() if app else self.server.current,
+                                        'latest': self.server.latest, 'exe': app.state() if app else None}, origin)
             if self.path == '/v1/instances':
                 found = self.server.ue.discover()
                 inst = [dict({k: d.get(k, '') for k in ('project_name', 'project_root', 'engine_version', 'engine_root', 'user', 'machine')}, id=i) for i, d in found.items()]
@@ -366,6 +399,13 @@ class Handler(BaseHTTPRequestHandler):
         if origin is None:
             return
         try:
+            if self.path.startswith('/v1/app/'):   # exe の操作 (ページの読み直し・更新・終了)。exe が配ったページ自身からだけ
+                port = self.server.server_address[1]
+                if self.server.app is None or origin not in tuple(f'http://{h}:{port}' for h in LOCAL_HOSTS):
+                    raise BridgeError('not_found', 'Unknown path.', 404)
+                status, obj = self.server.app.command(self.path[len('/v1/app/'):])
+                self._say(f'app: {self.path[8:]} -> {status} {obj.get("error", "")}')
+                return self._send(status, obj, origin)
             if self.path != '/v1/run':
                 raise BridgeError('not_found', 'Unknown path.', 404)
             if (self.headers.get('Content-Type') or '').split(';')[0].strip().lower() != 'application/json':
@@ -427,6 +467,9 @@ def check_update(srv):
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False   # Windows では True だと同じポートに 2 つ目が黙って立つ
     daemon_threads = True
+    page, extra_origins, current, latest = False, [], '', ''
+    cache = None                  # exe: ページのキャッシュ (bridge/desktop.py の PageCache)
+    app = None                    # exe: 更新・終了などの操作 (bridge/desktop.py の App)
 
 
 def main():

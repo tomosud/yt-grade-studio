@@ -1710,6 +1710,37 @@ async function usSend() {
   await usVolumes(seq, wrote.length ? wrote[0][1] : null, html); // 一覧を読み直す (新しく作ったものを「既存」として選んでおく: もう一度送っても増えない)
 }
 $('#ueSend').addEventListener('click', () => { $('#usDlg').showModal(); usStart(); });
+
+/* ---------- デスクトップ版 (YTGradeStudio.exe) の帯 ----------
+ * このページが exe から配られているとき (/v1/status の exe) だけ出る。聞くのは自分の origin だけなので、ブラウザーの許可は出ない。
+ * - アプリ (exe) の新しい版がある: 「Update and restart」→ exe が自分を入れ替えて起動し直す → 新しい版が答えたら読み直す
+ * - ページの新しい版を取り終えた: 「Reload」→ exe がその版に切り替える → 読み直す (使っている途中で版が混ざらないように、切り替えは押したときだけ) */
+const AB = { hide: '', wait: false };
+async function appBand() {
+  if (!US_LOCAL || AB.wait) return;
+  let st; try { st = await usCall('/v1/status', null, 5000, ''); } catch (e) { return; }
+  const x = st && st.exe, el = $('#appBand'); if (!x) return;
+  const h = x.busy === 'update' ? 'Updating the app…'
+    : x.update ? `A new version of the app is available (${usEsc(x.version)} → ${usEsc(x.update)}). <button id="abUpd" class="primary">Update and restart</button>` + (x.error ? ` <span class="warn">${usEsc(x.error)}</span>` : '')
+    : x.page_ready ? 'A newer version of this page is ready. <button id="abPage" class="primary">Reload</button>' : '';
+  el.hidden = !h || AB.hide === h; if (h && el.dataset.h !== h) { el.dataset.h = h; el.innerHTML = h + '<button id="abX" title="Hide this">×</button>'; }
+}
+$('#appBand').addEventListener('click', async e => {
+  const el = $('#appBand'), id = e.target.id;
+  if (id === 'abX') { AB.hide = el.dataset.h; el.hidden = true; }
+  if (id === 'abPage') { try { await usCall('/v1/app/pages', {}, 8000, ''); } catch (e2) { } location.reload(); }
+  if (id === 'abUpd') {
+    AB.wait = true; el.textContent = 'Updating the app… (the page reloads when the new version is running)';
+    let from = '', err = '';
+    try { from = (await usCall('/v1/status', null, 5000, '')).exe.version; await usCall('/v1/app/update', {}, 8000, ''); } catch (e2) { err = 'Could not start the update.'; }
+    for (let i = 0; !err && i < 120; i++) { // 入れ替えのあいだは答えが無い: 新しい版が答えるまで待つ
+      await new Promise(r => setTimeout(r, 1500));
+      try { const x = (await usCall('/v1/status', null, 4000, '')).exe; if (x && x.version !== from) return location.reload(); if (x && x.error) err = x.error; } catch (e2) { }
+    }
+    AB.wait = false; el.dataset.h = ''; el.innerHTML = `<span class="warn">${usEsc(err || 'The app did not come back. Start YT Grade Studio again.')}</span><button id="abX" title="Hide this">×</button>`;
+  }
+});
+appBand(); setInterval(appBand, 600000);
 $('#usRetry').addEventListener('click', usStart);
 $('#usGo').addEventListener('click', usSend);
 $('#usClose').addEventListener('click', () => $('#usDlg').close());

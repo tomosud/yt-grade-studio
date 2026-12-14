@@ -1,3 +1,5 @@
 .claude/
 models/canoncgt_canon.onnx
 __pycache__/
+build/
+dist/
