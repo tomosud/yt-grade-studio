@@ -26,14 +26,16 @@ const liveOn = () => true; // 再生中の追従は常にオン (2026-12-13 の�
 // 今のタブで追従しない理由 (帯に一言出す)。追従してよいときは ''
 function liveWhyNot() {
   if (!video) return 'no video';
-  if (PIN.it) return 'off while an image is pinned';
+  if (PIN.it && curTab() !== 'dg') return 'off while an image is pinned';
+  if (PIN.it && !isLocal() && capStream && !CAP.elemOK) return 'off while an image is pinned: this browser cannot read the video under it'; // 固定中は画面を写す経路 (crop) では固定した画像が写る。Element Capture (Chrome 132 以降) のときだけ読む
   if (bypass) return 'off during Bypass';
   if (curTab() === 'dg') return ''; // ① は常に逆グレードする (切り替えは無い)
   return state.dgFirst ? '' : 'off: De-grade first is off';
 }
 // 今のタブで追従してよいか (再生中かどうかは別): 逆グレードを動画に掛ける設定のときだけ
 function liveTab() {
-  if (!liveOn() || !video || PIN.it || bypass) return false;
+  if (!liveOn() || !video || bypass) return false;
+  if (PIN.it) return curTab() === 'dg'; // ① は参照画像を固定中も、再生すれば追従する (Look の図と固定した画像の右側が変わる)。② は今まで通り止める
   if (curTab() === 'dg') return true; // ① は常に逆グレードして追従する (AUTO ANALYZE の Turn off は 2026-12-13 に無くした)
   return state.dgFirst;
 }
@@ -68,7 +70,8 @@ const lerpP = (a, b, k) => ({ c1: a.c1.map((c, i) => lerpA(c, b.c1[i], k)), m: l
 function liveRead() {
   if (isLocal()) { const s = localFrame(); return s && cropSample(s, 0, 0, s.width, s.height); }
   const v = capVideo; if (CAP.mode !== 'elem' || !v || v.readyState < 2 || !v.videoWidth) return null;
-  if (CAP.frameAt <= CAP.at + 50) return null; // 切り替えの後のコマがまだ来ていない (古いコマには重ねたフィルタが写っている)
+  if (CAP.frameAt <= CAP.at + 50) return null;
+  if (PIN.it && !stage.classList.contains('pinmirror')) return null; // 固定中で動画がまだ縮んでいる (読める絵が小さい) // 切り替えの後のコマがまだ来ていない (古いコマには重ねたフィルタが写っている)
   return cropSample(v, 0, 0, v.videoWidth, v.videoHeight); // Element Capture の絵は #vidWrap = 動画の枠そのもの
 }
 
@@ -110,13 +113,14 @@ function liveTick() {
   if (L.vid && video && (L.vid !== video.id || L.tab !== curTab()) && !L.busy) liveReset(); // 動画・タブが替わった
   // 再生が止まった: 自動解析が確定するまで (最長 LIVE_HOLD) 仮の値を出しておく。確定しないなら (オフ・読めない) すぐ戻す
   if (L.playing && !playing) {
-    const auto = canRead() && (curTab() === 'dg' ? $('#dgAuto').checked : grAuto());
+    const auto = !PIN.it && canRead() && (curTab() === 'dg' ? $('#dgAuto').checked : grAuto()); // 固定中は一時停止の解析をしないので、すぐ確定の値に戻す
     L.hold = auto && pOK() && P().getPlayerState() === 2 ? now + LIVE_HOLD : 0;
   }
   L.playing = playing;
   // YouTube: 共有中は Element Capture (動画の部分だけ) で読む。再生中の追従と、スコープ (止めている間も、処理を計算で掛けて全面を測る) のため。
   // 一時停止の解析・Keep のサムネイルは自分で今の切り出し (crop) に戻して読む。その間 (DG.busy・rawView) は切り替えない。参照画像を固定中は画面を測るので crop
-  if (!isLocal() && capStream && !DG.busy && !rawView && !CAP.hold) capSetMode(CAP.elemOK && !PIN.it ? 'elem' : 'crop');
+  // ① で固定中も Element Capture (動画は固定した画像の下に元の大きさで置いてある: app.js の pinMirror)。スコープは固定した画像を直接測る。② で固定中は今まで通り crop (画面の固定した画像を測る)
+  if (!isLocal() && capStream && !DG.busy && !rawView && !CAP.hold) capSetMode(CAP.elemOK && (!PIN.it || pinMirrorOn()) ? 'elem' : 'crop');
   if (playing && liveReadable() && !L.busy && now >= L.next) liveStep();
   liveSync();
 }
@@ -141,9 +145,10 @@ function liveViews() {
     lutDraw($('#lutLook'), CL.cmcInverseFn(np)); lutDraw($('#lutInv'), c => CL.cmcApply(np, c));
     if (!$('.dgprev').hidden && L.frame) liveThumbs($('#dgBefore'), $('#dgAfter'), L.frame, np);
     const wb = nt.wb && nt.wb !== 'off' && nt.wbGain ? ` White balance gain R ${nt.wbGain[0].toFixed(2)} G ${nt.wbGain[1].toFixed(2)} B ${nt.wbGain[2].toFixed(2)}.` : '';
-    $('#dgStatus').textContent = `Live (while playing): ${{ ml: 'ML model', stat: 'Statistical' }[nt.method] || nt.method}.${wb} Pause to analyze the frame and fix the values; only those are kept.`;
+    $('#dgStatus').textContent = `Live (while playing): ${{ ml: 'ML model', stat: 'Statistical' }[nt.method] || nt.method}.${wb} ` + (PIN.it ? 'An image is pinned: the look follows the small video while it plays, and goes back to the fixed values when paused (paused frames are analyzed after going back to the video).' : 'Pause to analyze the frame and fix the values; only those are kept.');
     $('#tabs [data-tab=dg] .tsw').style.background = swGrad(CL.cmcInverseFn(np));
     liveRefs(np);
+    if (PIN.it) { const t1 = performance.now(); pinPaint(L.refL, 800); L.stats.pin = +(performance.now() - t1).toFixed(1); } // 固定した画像の右側 (取り出したルック) も仮の値で (追従中は幅 800 までで描く)
   } else {
     if (!$('#grPrev').hidden && L.frame) { liveThumbs($('#grBefore'), $('#grAfter'), L.frame, np); GRS.pv = 'live'; }
     TT.grad.dg = swGrad(c => CL.cmcApply(np, c)); flowDraw();
@@ -175,7 +180,7 @@ function liveViewsOff() {
   const L = LIVE; if (!L.view) return; const was = L.view; L.view = ''; L.viewAt = 0;
   document.body.classList.remove('live-view');
   dgSync(); GRS.pv = ''; if (curTab() === 'grade') grUI(); TT.key = ''; tabTint();
-  if (L.refL || was === 'dg') { L.refL = null; if (REFS.items) { const C = refsLut(); for (const it of REFS.items) if (it.live) { it.live = false; refsPaint(it, C); } refsZoomPaint(C); } }
+  if (L.refL || was === 'dg') { L.refL = null; if (PIN.it) pinPaint(); if (REFS.items) { const C = refsLut(); for (const it of REFS.items) if (it.live) { it.live = false; refsPaint(it, C); } refsZoomPaint(C); } }
 }
 
 // 表示: 仮の値の出し入れでフィルタを掛け直す。帯の一言 (追従中か・追従しない理由) を合わせる

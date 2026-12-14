@@ -81,7 +81,7 @@ const gradeOv = $('#gradeOv'), gradeOvA = $('#gradeOvA'), filtersA = [$('#gradeA
 // 今の映像に掛けている逆グレード: De-grade タブは ① の結果 (Apply to the video がオンのとき)、Grade タブは grNeutral。固定した参照写真には掛けない
 const vidNeutral = () => PIN.it ? null : curTab() === 'grade' ? grNeutral() : neutralParams();
 // 再生中の追従 (live.js) の仮の逆グレード。画面のフィルタとスコープにだけ使う (保存・URL・Send・Keep・UE values・Undo・印・知らせは確定の値 = vidNeutral)
-const liveNp = () => typeof liveShown === 'function' ? liveShown() : null;
+const liveNp = () => typeof liveShown === 'function' && !PIN.it ? liveShown() : null; // 固定中の追従は Look の図と固定した画像にだけ出す (左上の小さい動画は素の絵のまま)
 const shownNeutral = () => liveNp() || vidNeutral(); // 画面に掛かっている逆グレード
 // Split の比較元 (元の側): 'dg' = 逆グレードしただけの絵 (グレードが始まる絵。既定)、'orig' = 元の映像。
 // Grade タブで逆グレードが掛かっているときだけ効く。掛かっていない (オフ・推定待ち・固定した参照写真・De-grade タブ) ときは Original。選んだ方はセッションに保存
@@ -1910,13 +1910,13 @@ function drawScope() {
   if (rawView) return; // 一時停止の読み取りの間 (フィルタを外した画面) は測らない
   if (!isLocal() && CAP.mode !== 'elem' && overStage()) return; // 画面を写す経路で、参照画像の拡大表示・帯の拡大が動画に重なっている: 重なったものを測らない (前の表示のまま)
   // 測るもの: 'local' = ローカルの動画を直接、'elem' = Element Capture (動画の部分だけ)、'screen' = 画面を写したもの (退避の経路・参照画像を固定中)
-  const kind = PIN.it ? 'screen' : isLocal() ? (LP.ok && lv.readyState >= 2 && lv.videoWidth ? 'local' : '') : CAP.mode === 'elem' ? 'elem' : 'screen';
+  const kind = PIN.it ? (!isLocal() && CAP.mode === 'elem' ? (curTab() === 'dg' ? 'pin' : '') : 'screen') : isLocal() ? (LP.ok && lv.readyState >= 2 && lv.videoWidth ? 'local' : '') : CAP.mode === 'elem' ? 'elem' : 'screen';
   if (!kind) return;
-  if (kind !== 'local' && !(CAP.frameAt > CAP.at)) return; // 切り出しを替えた直後: まだ前の切り出しのコマ (次のコマを待つ)
+  if (kind !== 'local' && kind !== 'pin' && !(CAP.frameAt > CAP.at)) return; // 切り出しを替えた直後: まだ前の切り出しのコマ (次のコマを待つ)
   const sw = smp.width, sh = smp.height, W = scopeCv.width, H = scopeCv.height, mode = $('#scopeMode').value;
   let rx, ry, rw, rh;
   { // 測る範囲: その動画のサンプル領域 (De-grade の解析と同じ SAMP)。参照画像を固定中・動画なしは全体
-    const sr = stage.getBoundingClientRect(), S = kind === 'local' ? scopeLocal() : capVideo, vw = S.videoWidth || S.width, vh = S.videoHeight || S.height;
+    const sr = stage.getBoundingClientRect(), S = kind === 'local' ? scopeLocal() : kind === 'pin' ? ($('#pinCv').hidden ? $('#pinRef') : $('#pinCv')) : capVideo, vw = S.videoWidth || S.naturalWidth || S.width, vh = S.videoHeight || S.naturalHeight || S.height;
     let fx = 0, fy = 0, fw = vw, fh = vh; // 動画の枠 (プレイヤーの領域) が元の絵のどこか
     if (kind === 'screen' && !capCropped) { const kx = vw / innerWidth, ky = vh / innerHeight; fx = sr.left * kx; fy = sr.top * ky; fw = sr.width * kx; fh = sr.height * ky; }
     const R = video && !PIN.it ? sampGet() : [0, 0, 1, 1], full = sampFull(R);
@@ -1928,7 +1928,8 @@ function drawScope() {
   }
   const img = sctx.getImageData(0, 0, sw, sh), src = img.data;
   let hint;
-  if (kind !== 'screen') { scopeGrade(src); hint = `Measuring the processed picture: the ${kind === 'local' ? 'video file' : 'video'} is read without the overlay and the same processing is applied, so the whole area is measured wherever the split line is.`; }
+  if (kind === 'pin') hint = 'Measuring the pinned image with the look (while the video plays under it, the look follows the video).';
+  else if (kind !== 'screen') { scopeGrade(src); hint = `Measuring the processed picture: the ${kind === 'local' ? 'video file' : 'video'} is read without the overlay and the same processing is applied, so the whole area is measured wherever the split line is.`; }
   else {
     const f = scopeMaskSplit(src, sw, sh, rx, ry, rw, rh);
     hint = (PIN.it ? 'Measuring the pinned image as shown: only the processed side of the split.' : capCropped ? 'Measuring the screen: only the processed side of the split (this browser cannot read the video without the overlay; Chrome 132 or later can measure the whole picture).' : 'Measuring the whole shared surface: only the processed side of the split (region cropping is unavailable; choose "This tab" for best results).')
@@ -3031,6 +3032,21 @@ function pinRef(it) {
   } else { im.hidden = true; im.removeAttribute('src'); }
   pinPaint(); update();
 }
+/* 固定中の左上の小さい動画。YouTube を Element Capture で読める ① では、動画 (#vidWrap) を元の大きさのまま固定した画像の下に置き、読んだコマを #pinVidCv に写す
+ * (#vidWrap を縮めると Element Capture の絵も 16% の 296x166 ほどになり、同じコマの推定がチップで平均 4.9/255 ずれた)。それ以外 (共有なし・ローカルの動画・②) は今まで通り #vidWrap を縮める */
+const pinMirrorOn = () => !!PIN.it && !!video && !isLocal() && !!capStream && CAP.elemOK && curTab() === 'dg';
+let pinMirrorAt = 0;
+function pinMirror() {
+  const on = pinMirrorOn(); if (stage.classList.contains('pinmirror') !== on) { stage.classList.toggle('pinmirror', on); pinMirrorAt = 0; }
+  if (on && CAP.mode === 'elem' && CAP.frameAt > CAP.at && CAP.frameAt !== pinMirrorAt && capVideo && capVideo.videoWidth) {
+    pinMirrorAt = CAP.frameAt; const c = $('#pinVidCv'), b = $('#pinVid').getBoundingClientRect(), w = Math.max(1, Math.round(b.width * devicePixelRatio)), h = Math.max(1, Math.round(b.height * devicePixelRatio));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const x = c.getContext('2d'), vw = capVideo.videoWidth, vh = capVideo.videoHeight, k = Math.min(w / vw, h / vh);
+    x.fillStyle = '#000'; x.fillRect(0, 0, w, h); x.drawImage(capVideo, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k);
+  }
+  requestAnimationFrame(pinMirror);
+}
+requestAnimationFrame(pinMirror);
 // 固定中の案内 (動画の枠の上と下の余白に薄く 1 行)。余白が狭くて入らない側には出さない
 function pinHints() {
   const hs = document.querySelectorAll('.pinHint'), v = $('#viewer').getBoundingClientRect(), s = stage.getBoundingClientRect();
@@ -3045,13 +3061,13 @@ function pinCapSet() {
 }
 /* De-grade タブ: 固定した参照画像に取り出したルックを掛けた絵 (一覧のサムネイルと同じ処理) を、元の解像度で #pinCv に描く。
  * Grade タブは SVG フィルタ (今のグレード) を #pinRef に掛けるので使わない。ルックが無ければ素の画像だけ */
-function pinPaint(L) {
+function pinPaint(L, maxW = 1600) {
   const cv = $('#pinCv'), it = PIN.it;
   if (!it || curTab() !== 'dg') { cv.hidden = true; return; }
   if (L === undefined) L = refsLut();
   pinCapSet(); if (!L) { cv.hidden = true; return; }
   const fi = refsFull(it); if (!(fi.complete && fi.naturalWidth)) { fi.addEventListener('load', () => { if (PIN.it === it) pinPaint(); }, { once: true }); }
-  const w = Math.min(fi.naturalWidth || 1, 1600), h = Math.max(1, Math.round(w * fi.naturalHeight / fi.naturalWidth)); cv.width = w; cv.height = h;
+  const w = Math.min(fi.naturalWidth || 1, maxW), h = Math.max(1, Math.round(w * fi.naturalHeight / fi.naturalWidth)); cv.width = w; cv.height = h;
   const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(fi, 0, 0, w, h);
   x.putImageData(refsLutApply(x.getImageData(0, 0, w, h), L), 0, 0); cv.hidden = false;
 }
