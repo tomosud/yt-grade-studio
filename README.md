@@ -14,6 +14,7 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 | グレードの強さ | Adjust タブの SOURCE のすぐ下の **GRADE AMOUNT** (0〜1、既定 1.00、ダブルクリックで 1.00、マウスを載せると拡大)。つまみを動かすと、ホイール・スライダー・カーブの値そのものが既定へ向かって動く (0 = すべて既定、1 = 元の設定。表示 = 画面・LUT・UE values の値)。式: Saturation / Contrast / Gamma / Gain は v^k、Offset は v×k、Temp は 6500K からの差をミレッドで k 倍、Tint は ×k、範囲の境目 (Shadows max・Highlights min / max) は既定との差を k 倍、カーブは対角線との差を k 倍。元の設定 (1.00 のときの値) は裏で、範囲に切り詰めない実数のまま覚えている。見えている値はそれを強さで寄せて、スライダー・ホイールの範囲に収めたもの (範囲で止まった数値はオレンジの点線の下線)。1 未満のときに手で動かした値は、その値と強さから元の値を逆算する (動かしたものだけ。v^(1/k)、v/k、ミレッドの差 /k、既定・対角線との差 /k)。例: 0.70 で Gain を 1.80 にする → 1.00 では 2.00 で止まる → 0.70 に戻すと 1.80。同じ強さなら何度往復しても同じ値。強さが 0.10 未満のときに手で動かすと、見えている値を元の設定として確定し、強さを 1.00 に戻す (toast で知らせる)。Reset・Keep・Save / Open・共有 URL・Undo には元の設定と強さの両方が入る。① Capture の Send the look は 1.00 にする。以前の 1 を超える値は 1 に丸める |
 | UE へのコピー | ホイールの値を UE に貼れるテキストで取り出す (**UE values**: Post Process Volume ごと / Settings 構造体 / プロパティの一覧) |
 | UE へ直接送る | **Send to UE**: 同じ PC で開いている Unreal Editor の Post Process Volume (新しく追加 / 既存から選ぶ) に、ホイールの値を直接入れる。`run.bat` で開いたページからそのまま使える (UE の Remote Execution が要る。下の「Send to UE」) |
+| デスクトップ版 | **YTGradeStudio.exe**: Python の無い PC でも、exe 1 個でページと Send to UE が動く。ページは公開ページと同じ版を自動で取り、exe 自体はページの帯から更新する (下の「デスクトップ版」) |
 | カーブ | Y / R / G / B のスプライン カーブ (マウスを載せると拡大して調整できる)。**入力の道具**: UE に無いので渡さない。**Fit to wheels** (CURVES の見出し) で、今の見た目 (ホイール + カーブ) をホイールの値に当てはめ直してカーブを対角線に戻す (White Balance と範囲の境は今のまま。ずれを ΔE で知らせ、Undo で戻る)。カーブが残っている間は下に注意書き。Keep を足す・Share・UE values の前に「ホイールに当てはめるか」を聞く |
 | 拡大の位置 | ホイール・カーブ・RANGES · WHITE BALANCE・GRADE / DE-GRADE AMOUNT の拡大は、載せた直前にカーソルの下にあったつまみが、拡大した後もカーソルの下に来るように出る (スライダーは同じ行、バーの上なら同じ割合の点、ラベルや値の上ならつまみ。ホイール・カーブは同じ点)。画面の端では内側に寄せるので横がずれることがあり、そのときも基準にした行は 1 秒ほどオレンジで強調する。小さい表示でもカーソルに最も近い行のラベルと値が明るくなる |
 | ルック (組み込み) | ティール & オレンジ、シネマティック、ブリーチバイパス、ヴィンテージ、ノワール、デイ・フォー・ナイト、サイバーパンク、ウォーム サンセットの 8 個。② の Keep の一覧の右端 (縦書きの **LOOKS** の右) に小さいサムネイル (点線の枠) で並ぶ。グレードのパラメータで持つ (LUT ではない)。サムネイルは決まった見本の写真 (素の写真 1 枚) にそのルックを掛けたもの。使い方は Keep と同じ (マウスを載せて試し見、クリックで当てる、Undo の 1 手)。消せない・名前を変えられない・書き出しの「全部」に入らない。以前のヘッダーの「Select a look…」の選択欄は無くした |
@@ -445,6 +446,44 @@ Details パネルの書式は `{"Tagged":[["Settings.名前","値"],…]}` と�
 | LUT の書き出し (UE .png / .cube) | `ColorGradingLUT` (Misc。ツールは書かない: 自分で割り当てる) | ファイルで渡す |
 
 UE にあってツールに無い (ツールは触らない) 項目: Misc の `BlueCorrection` (既定 0.6)・`ExpandGamut` (1)・`ToneCurveAmount` (1)・`SceneColorTint`・`ColorGradingIntensity`・`ColorGradingLUT`、Film (トーンカーブ) の `FilmSlope` (0.88)・`FilmToe` (0.55)・`FilmShoulder` (0.26)・`FilmBlackClip` (0)・`FilmWhiteClip` (0.04)、`TemperatureType` の Color Temperature (ツールは White Balance だけ)。ツールの計算 (`uegrade.js`) はこれらが既定値である前提: UE 側で変えていると、UE の見た目はツールとずれる (UE values の窓に書いてある)。
+
+## デスクトップ版 (YTGradeStudio.exe)
+
+Python を入れていない PC でも、exe 1 個で `run.bat` と同じもの (ページ + Send to UE の橋渡し) が動く。中身のコードは `run.bat` と同じ `bridge/ue_bridge.py` で、exe 用の起動部が `bridge/desktop.py`。
+
+使い方:
+
+1. `YTGradeStudio.exe` をダブルクリックする。署名をしていないので、初回は Windows の SmartScreen が「Windows によって PC が保護されました」と出す: **詳細情報 → 実行**
+2. 初回は、自分を `%LOCALAPPDATA%\Programs\YTGradeStudio` に写して起こし直し、スタートメニューとデスクトップに **YT Grade Studio** のショートカットを作る。次からはそこから起動する (ダウンロードした exe は消してよい)
+3. 既定のブラウザーでページ (`http://localhost:8765/`) が開く。`run.bat` と同じアドレスなので、同じブラウザーなら Keep も共通。Send to UE はそのまま使える
+4. 動いているあいだ、タスクバーの右の通知領域にアイコンが出る。左クリック = ページを開く、右クリック → **Quit** = 終了。Send to UE の画面の下の **Quit the app** でも終了できる
+
+動き:
+
+- **窓は既定のブラウザー** (専用の窓にはしていない)。理由: Keep はブラウザーごとの保存なので、専用の窓 (WebView2) にすると今までの Keep が見えない。YouTube のログイン (広告・年齢確認) も引き継げない。実測 (2026-12-14、WebView2 158): WebView2 でも、起動の引数 `--auto-accept-this-tab-capture` を付ければタブの共有・切り抜き (`cropTo` / `restrictTo`) は動いた。引数なしでの共有の選び方と、動画の再生は確かめていない
+- **ページの中身は exe に固めていない**。起動のたびに公開ページの `pages.json` (版と、ファイルごとの git の blob の id。`tools/bump_version.py` が作る) を見て、変わったファイルだけを `%LOCALAPPDATA%\YTGradeStudio\pages` に取り、中身を id で確かめてから配る。公開ページを更新 (push) すれば、exe のページも次の起動で同じ版になる。exe の作り直しは要らない
+  - 版を切り替えるのは、その版に要るファイルが全部そろって id が合ったときだけ (公開側が更新の途中・途中で切れたファイル・`pages.json` と `index.html` の版の食い違いは入れずに、今の版のまま)
+  - オフラインや取得の失敗のときは前に取った版、初回は exe に同梱した 1 版ぶんを使う。参考写真 (`refs/`、約 66 MB) は同梱せず、使うときに取る (起動のあと、裏で全部取っておく)
+  - 動いているあいだ (30 分おき) に新しい版を取り終えたら、ページの右上に「A newer version of this page is ready → Reload」の帯。押すと切り替わる (使っている途中で版が混ざらないように、勝手には切り替えない)
+- **exe 自体の更新**: 置き場 (GitHub の Releases の `latest.json` と exe) に新しい版があると、ページの右上に「A new version of the app is available → Update and restart」の帯。押すと、取った exe の大きさ・sha256・版を確かめてから入れ替えて起動し直し、ページが読み直される。合わなければ入れ替えずに理由を出す。**2026-12-14 の時点では Releases にまだ何も置いていない** (置くまで帯は出ない)
+- もう動いているとき (この exe でも `run.bat` でも) にもう一度起動すると、2 つ目は起こさずにページを開くだけ。8765 をほかのプログラム (古い `run.bat` など) が使っているときは、そう知らせて終わる
+- やめるとき (アンインストール): 通知領域のアイコンから Quit → `%LOCALAPPDATA%\Programs\YTGradeStudio` と `%LOCALAPPDATA%\YTGradeStudio` (ページのキャッシュとログ `app.log`) のフォルダーと、2 つのショートカットを消す。レジストリには何も書かない。Keep はブラウザーの中にあるので消えない
+- 外への通信: 公開ページ (`tomosud.github.io`) からページのファイル、GitHub の Releases から `latest.json`。送るものは無い。待つのは `127.0.0.1` だけで、安全の決まりは `run.bat` と同じ (下の「Send to UE」の「安全」)。exe の更新・終了・ページの切り替えの口 (`POST /v1/app/…`) は、exe が配ったページ自身からだけ通す
+
+### exe を作る (開発のとき)
+
+```
+python -m pip install pyinstaller pillow
+python tools/build_exe.py --require-own-bootloader
+```
+
+- できるもの: `dist/YTGradeStudio.exe` (1 ファイル、約 27 MB) と `dist/latest.json` (版・大きさ・sha256。Releases に exe と一緒に置くもの)。`build/` と `dist/` は git に入れない
+- 版番号は `bridge/ue_bridge.py` の `VERSION` だけ。exe のプロパティ (製品バージョン) と Send to UE の画面には、ビルドしたコミットも出る (例 `1.2.0 (8dd0b15, 2026-12-14)`)。コミットしていない変更があると `+dirty` が付く。**`+dirty` の exe は配らない**。同じ版番号で中身の違う exe を配らない (更新は版番号で見るので、上げないと届かない)
+- 同梱するページは HEAD の `pages.json` とその blob。`pages.json` がコミットと合っていないと止まる (`tools/bump_version.py` を流してコミットする)
+- `--require-own-bootloader`: PyInstaller の起動部 (ブートローダー) が公式の wheel のままだと止まる。公式の起動部は、署名の無い exe が Windows Defender の判定に掛かりやすいので、配るものは自分の PC でビルドし直した起動部で作る: Visual Studio の C++ の環境 (`vcvars64.bat`) で `set PYINSTALLER_COMPILE_BOOTLOADER=1` のあと `python -m pip install --no-cache-dir --no-binary pyinstaller pyinstaller==<版>`
+- 試験: `python tests/desktop_check.py` (キャッシュ・口・2 つ目の起動。Python のまま、一時フォルダーだけで動く)。exe を本人の環境に触らずに試すときは、環境変数 `YTGS_PORT`・`YTGS_HOME`・`YTGS_INSTALL_DIR`・`YTGS_SHORTCUT_DIR`・`YTGS_PAGES`・`YTGS_UPDATES` (置き場の代わりの手元のフォルダー)・`YTGS_BROWSER_LOG` を付ける (`bridge/desktop.py` の先頭)
+- 実測 (2026-12-14、Windows 11、Python を PATH から外して別の場所・別のポートで): 初回の写しとショートカット → ページが開くまで約 2 秒、Send to UE で UE 5.9 の試験用プロジェクトに入り Undo で戻る、2 回目の起動はページを開くだけ、ページだけの更新 (起動時 / 動いているあいだの帯 → Reload)、オフラインでは前の版、壊れた配信は入れない、exe の更新 (帯 → 入れ替え → 新しい版で起動 → ページの読み直し)、sha256 の合わない更新は入れ替えない。この PC の Windows Defender (リアルタイム保護オン) の検出は無し
+- 未確認: SmartScreen の画面 (ダウンロードの印が付いた exe で)、ほかの PC の Defender、通知領域のアイコンの見た目と右クリックのメニュー (左クリック相当と終了は確かめた)、GitHub の Releases からの実際の更新
 
 ## Unreal Engine での LUT の扱い (UE 5.8 で検証)
 

@@ -596,7 +596,7 @@ def main(argv=None):
     def background():
         app.check_update()
         cache.sweep()
-        cache.prefetch(app.quit)
+        threading.Thread(target=cache.prefetch, args=(app.quit,), daemon=True).start()
         while not app.quit.wait(float(env('CHECK_SECONDS', '1800'))):
             look()
             app.check_update()

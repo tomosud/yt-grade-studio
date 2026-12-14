@@ -535,6 +535,6 @@ body.live-view .liveTag { display: inline-block; }
 #usDlg a { color: var(--acc); }
 #usDlg #usMsg p { margin: 8px 0 0; }
 /* デスクトップ版 (YTGradeStudio.exe) の帯: アプリの新しい版 / ページの新しい版 */
-#appBand { position: fixed; top: 6px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: 92vw; padding: 6px 10px; border: 1px solid var(--acc); border-radius: 8px; background: #23262d; box-shadow: 0 4px 18px rgba(0,0,0,.5); font-size: 12px; }
+#appBand { position: fixed; top: 6px; right: 10px; z-index: 50; max-width: 92vw; padding: 6px 10px; border: 1px solid var(--acc); border-radius: 8px; background: #23262d; box-shadow: 0 4px 18px rgba(0,0,0,.5); font-size: 12px; }
 #appBand[hidden] { display: none; } #appBand button { margin-left: 8px; } #appBand .warn { color: #e0b060; }
 #usDlg #usApp { margin-top: 8px; font-size: 11px; opacity: .7; } #usDlg #usApp[hidden] { display: none; }
