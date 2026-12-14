@@ -468,6 +468,11 @@ input[type=range] { accent-color: var(--acc); height: 14px; margin: 0; min-width
 #pinCap { display: none; position: absolute; right: 8px; bottom: 8px; z-index: 1; pointer-events: none; padding: 3px 8px; border-radius: 4px; font-size: 11px; color: #ddd; background: #000a; }
 #stage.pinned #pinCap { display: block; }
 .ref.pinned { outline: 2px solid var(--acc); outline-offset: -2px; }
+/* 固定中: 動画を左上に小さく出す (プレイヤーそのものを縮めて、固定した画像とフィルタの上に置く = 動画の素の絵)。押すのは上に重ねた #pinVid */
+#stage.pinvid #vidWrap { z-index: 4; transform-origin: 0 0; transform: translate(10px, 10px) scale(.16); pointer-events: none; }
+#pinVid { display: none; position: absolute; z-index: 5; left: 10px; top: 10px; width: 16%; height: 16%; padding: 0; background: none; border: 1px solid #ffffff8c; border-radius: 2px; box-shadow: 0 2px 10px #000a; cursor: pointer; }
+#pinVid:hover { border-color: #fff; }
+#stage.pinvid #pinVid { display: block; }
 /* Grade: マウスを載せたホイール 1 個の拡大表示 */
 #wheelBig { position: fixed; z-index: 8; width: 324px; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; background: #1b1c21f2; border: 1px solid #5a5e68; border-radius: 8px; box-shadow: 0 10px 40px #000d; }
 #wheelBig[hidden] { display: none; }

@@ -3023,6 +3023,7 @@ function pinRef(it) {
   if (PIN.it) PIN.it.el.classList.remove('pinned');
   PIN.it = it; const im = $('#pinRef');
   stage.classList.toggle('pinned', !!it);
+  stage.classList.toggle('pinvid', !!it && !!video); // 動画があれば、左上に小さく出しておく (どの動画のどのコマに戻るかが分かる)
   if (it) {
     it.el.classList.add('pinned'); im.src = it.full || it.im.src; im.hidden = false;
     pinCapSet();
@@ -3070,6 +3071,7 @@ function pinPaint(L) {
   viewer.addEventListener('click', e => { const d = down; down = false; if (d && margin(e)) pinRef(null); });
 }
 $('#pinRef').addEventListener('dblclick', () => pinRef(null));
+$('#pinVid').addEventListener('click', e => { e.stopPropagation(); pinRef(null); });
 addEventListener('keydown', e => { if (e.key === 'Escape' && PIN.it) pinRef(null); });
 // 1 枚ぶんのタイルを作る。id があれば自分で足した画像 (IndexedDB に保存、× で消せる)
 // box: 同梱の写真は場面ごとに 1 行の枠 (照明条件の違う 4 枚を横に並べる) に入れる。full: 拡大・固定で使う元の解像度の画像 (src は一覧用の縮小版)
