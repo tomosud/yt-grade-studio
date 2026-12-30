@@ -1,6 +1,6 @@
 """Look Match (match.html) を実際のブラウザーで動かす試験。playwright と Chrome が要る。
     python tests/match_check.py [ui|yt|film|film2|list|size] [画面を保存するフォルダー]
-ui = 操作と書き出し、yt = YouTube をタブの共有で読む (ネットが要る)、film・film2 = 前に作った固定の動画を B で再生 (同じくネット)、list = 「動画 ▾」の一覧、size = 画面の大きさごとの収まり"""
+ui = 操作と書き出し、yt = YouTube をタブの共有で読む (ネットが要る)、film・film2 = 前に作った固定の動画を B で再生 (同じくネット)、list = 「動画を選ぶ ▾」の一覧、size = 画面の大きさごとの収まり"""
 import sys, io, json, pathlib, http.server, threading, functools, base64
 from playwright.sync_api import sync_playwright
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
@@ -117,7 +117,7 @@ def film2(pw):
     pg.evaluate('__lm.Cap.stop()'); pg.wait_for_timeout(300); ok('共有を止めると続きから始めるボタン', pg.locator('#gate').is_visible() and pg.locator('#view').is_visible()); shot(pg, 'filmStop'); pg.click('#gate button'); pg.wait_for_function(live, timeout=40000); ok('押すと再開', True)
     pg.wait_for_timeout(600); pg.reload(); pg.wait_for_function('window.__lm && __lm.s.P', timeout=60000); idle(pg); ok('読み込み直すと、動画と始めるボタン', pg.evaluate('__lm.s.B[0].film') and pg.locator('#gate').is_visible()); shot(pg, 'filmReload'); pg.click('#gate button'); pg.wait_for_function(live, timeout=40000); ok('押すと再生', True)
     pg.locator('#grB .t').nth(3).click(); pg.wait_for_function('!__lm.s.B[0].live'); idle(pg); ok('見本に戻せる', pg.locator('#ytB').is_hidden() and pg.locator('#gate').is_hidden() and not pg.evaluate('__lm.YB.id')); b.close()
-# 「動画 ▾」の一覧: Capture の履歴を読む (無ければ保存場所を作らない)、開いた動画が残る、× で消える、A でも選べる
+# 「動画を選ぶ ▾」の一覧: Capture の履歴を読む (無ければ保存場所を作らない)、開いた動画が残る、× で消える、A でも選べる
 def list_(pw):
     b, pg, L, D, f, mean, live = filmOpen(pw); dbs = "async () => (await indexedDB.databases()).map(d => d.name)"
     pg.click('#urlB .yb'); pg.wait_for_timeout(500); ok('Capture の保存場所を勝手に作らない', 'yt-grade-studio' not in pg.evaluate(dbs)); pg.keyboard.press('Escape')

@@ -1,4 +1,4 @@
-// URL 欄の横の「動画 ▾」: 前に作った固定の動画と、最近開いた YouTube の動画をサムネイルつきで選ぶ (Capture の Recent と同じ形)
+// URL 欄の横の「動画を選ぶ ▾」: 前に作った固定の動画と、最近開いた YouTube の動画をサムネイルつきで選ぶ (Capture の Recent と同じ形)
 import { FILMS } from './reel.js';
 const KEY = 'ytgs_match_yt', MAX = 12, okId = r => r && /^[\w-]{11}$/.test(r.id) && !FILMS.some(f => f[0] === r.id), clean = l => (Array.isArray(l) ? l : []).filter(okId).slice(0, MAX).map(r => ({ id: r.id, title: typeof r.title === 'string' ? r.title.slice(0, 120) : '' }));
 let own = []; try { own = clean(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch { }
@@ -10,7 +10,7 @@ const theirs = () => new Promise(ok => { try { const r = indexedDB.open('yt-grad
 const title = async id => { if (!titles.has(id)) { titles.set(id, ''); try { const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id)); titles.set(id, r.ok ? String((await r.json()).title || '').slice(0, 120) : ''); } catch { } } return titles.get(id); };
 /** form = URL の欄。now() = 今開いている動画の id、pick(id) = 選んだとき (押した処理の中で呼ぶ) */
 export function menu(form, now, pick, tip) {
-  const b = mk('button', { type: 'button', className: 'yb', textContent: '動画 ▾', title: '前に作った動画と、最近開いた動画から選ぶ' }), p = mk('div', { className: 'yp', hidden: true }); b.setAttribute('aria-expanded', 'false'); form.append(b, p);
+  const b = mk('button', { type: 'button', className: 'yb', textContent: '動画を選ぶ ▾', title: '前に作った動画と、最近開いた動画から選ぶ' }), p = mk('div', { className: 'yp', hidden: true }); b.setAttribute('aria-expanded', 'false'); form.append(b, p);
   const show = on => { p.hidden = !on; b.classList.toggle('on', on); b.setAttribute('aria-expanded', on); if (on) { p.style.maxHeight = Math.max(200, innerHeight - b.getBoundingClientRect().bottom - 14) + 'px'; draw(); } };
   const row = ({ id, title: t, len, slim, del }) => {
     const im = mk('img', { alt: '', src: `https://i.ytimg.com/vi/${id}/mqdefault.jpg` }), n = mk('span', { textContent: t || 'youtu.be/' + id }), e = mk('button', { type: 'button', className: 'yr' + (slim ? ' slim' : '') + (now() === id ? ' now' : ''), title: tip }, mk('i', {}, im), n);
