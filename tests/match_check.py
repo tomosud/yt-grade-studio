@@ -1,6 +1,6 @@
 """Look Match (match.html) を実際のブラウザーで動かす試験。playwright と Chrome が要る。
-    python tests/match_check.py [ui|yt|size] [画面を保存するフォルダー]
-ui = 操作と書き出し、yt = YouTube をタブの共有で読む (ネットが要る。窓が開く)、size = 画面の大きさごとの収まり"""
+    python tests/match_check.py [ui|yt|film|film2|size] [画面を保存するフォルダー]
+ui = 操作と書き出し、yt = YouTube をタブの共有で読む (ネットが要る。窓が開く)、film・film2 = 前に作った固定の動画を B で再生 (同じくネットと窓)、size = 画面の大きさごとの収まり"""
 import sys, io, json, pathlib, http.server, threading, functools, base64
 from playwright.sync_api import sync_playwright
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8', line_buffering=True)
@@ -45,7 +45,7 @@ def ui(pw):
     # リンク、貼り付け、2 枚足す
     pg.click('#more'); pg.click('#xLink'); pg.wait_for_timeout(200); u = pg.evaluate('navigator.clipboard.readText()'); p2 = b.new_context(viewport={'width': 1760, 'height': 960}).new_page(); start(p2, u); ok('リンクで同じ LUT', D(L(), p2.evaluate('Array.from(__lm.s.L)')) < 1e-3)
     pg.click('#dropB h2'); pg.evaluate('''async () => { const c = new OffscreenCanvas(640, 360), g = c.getContext('2d'); g.drawImage(__lm.s.A[0].el, 0, 0, 640, 360); await navigator.clipboard.write([new ClipboardItem({ 'image/png': await c.convertToBlob({ type: 'image/png' }) })]); }'''); pg.click('#psB'); pg.wait_for_function('__lm.s.B[0].own', timeout=8000); idle(pg); ok('B に貼り付け', pg.evaluate('[__lm.s.B[0].w, __lm.s.B[0].h]') == [640, 360])
-    pg.locator('#grB .t').nth(6).click(modifiers=['Control']); pg.wait_for_function('__lm.s.B.length === 2'); idle(pg); ok('Ctrl+クリックで B を足す', pg.locator('#setB button').count() == 2); shot(pg, 'multi')
+    pg.locator('#grB .t:not(.film)').nth(6).click(modifiers=['Control']); pg.wait_for_function('__lm.s.B.length === 2'); idle(pg); ok('Ctrl+クリックで B を足す', pg.locator('#setB button').count() == 2); shot(pg, 'multi')
     # 重ねると試し見、離れると戻る
     l4 = L(); pg.locator('#reel .t').nth(4).hover(); pg.wait_for_function('__lm.s.TL', timeout=5000); shot(pg, 'try'); pg.mouse.move(900, 300); pg.wait_for_function('!__lm.s.TL'); ok('試し見は残らない', D(l4, L()) < 1e-9)
     pg.click('#reel .t >> nth=4'); idle(pg); pg.click('#ueCp'); ok('UE の値の文字', 'unreal' in pg.input_value('#ueText')); shot(pg, 'uecopy'); pg.click('#ueClose'); 
@@ -65,14 +65,54 @@ def ui(pw):
     s = [c for f, c in sent if f]; ok('UE に送る (偽の UE)', len(s) == 1 and s[0] == pg.evaluate("UEG.pySendText(__lm.s.P, 'filmic', { path: '/P' })"), pg.inner_text('#usMsg')); b.close()
 # まっさらなブラウザーだと、YouTube は冒頭から離れた時刻の読み込みを始めないことがある (今までのページでも同じ)。だから冒頭の時刻で試す
 def yt(pw):
-    b = pw.chromium.launch(channel='chrome', headless=False, args=['--auto-accept-this-tab-capture', '--autoplay-policy=no-user-gesture-required']); pg = b.new_page(viewport={'width': 1500, 'height': 820}); start(pg)
+    b = pw.chromium.launch(channel='chrome', headless=False, args=['--auto-accept-this-tab-capture', '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion']); pg = b.new_page(viewport={'width': 1500, 'height': 820}); start(pg)
     pg.fill('#urlA input', 'https://youtu.be/JvvNQRHczp8?t=4'); pg.click('#urlA button'); pg.wait_for_function('__lm.YA.playing', timeout=20000); pg.wait_for_timeout(1500); shot(pg, 'ytA'); pg.click('#opA .go'); pg.wait_for_function('__lm.s.A[0].own', timeout=30000); idle(pg); ok('A: 動画のコマを読む', pg.evaluate('__lm.s.A[0].w') > 200, str(pg.evaluate('[__lm.s.A[0].name, __lm.s.A[0].w, __lm.s.A[0].h]'))); shot(pg, 'ytA2')
     pg.fill('#urlB input', 'https://www.youtube.com/watch?v=JvvNQRHczp8&t=20'); pg.click('#urlB button'); pg.wait_for_function('__lm.s.B[0].live', timeout=40000); idle(pg); pg.wait_for_timeout(2500); shot(pg, 'ytB'); f = '''() => { const c = __lm.s.V.shot(0, 64, 36).getContext('2d').getImageData(0, 0, 64, 36).data; return Array.from(c).filter((_, i) => i % 4 < 3); }'''; a = pg.evaluate(f); pg.wait_for_timeout(5000); c = pg.evaluate(f); ok('B: 動画が動いて見える', max(a) > 30 and sum(abs(x - y) for x, y in zip(a, c)) / len(a) > 2, f'{sum(abs(x - y) for x, y in zip(a, c)) / len(a):.1f}')
-    pg.click('#play'); pg.wait_for_timeout(1500); idle(pg); ok('B: 止めると見た場面で合わせ直す', pg.evaluate('__lm.s.B[0].frames.length') > 1); shot(pg, 'ytB2'); pg.locator('#grB .t').nth(3).click(); pg.wait_for_function('!__lm.s.B[0].live'); idle(pg); ok('B: 見本に戻せる', pg.locator('#ytB').is_hidden() and pg.locator('#view').is_visible()); b.close()
+    pg.click('#play'); pg.wait_for_timeout(1500); idle(pg); ok('B: 止めると見た場面で合わせ直す', pg.evaluate('__lm.s.B[0].frames.length') > 1); shot(pg, 'ytB2'); pg.locator('#grB .t:not(.film)').nth(3).click(); pg.wait_for_function('!__lm.s.B[0].live'); idle(pg); ok('B: 見本に戻せる', pg.locator('#ytB').is_hidden() and pg.locator('#view').is_visible()); b.close()
+def filmOpen(pw):
+    b = pw.chromium.launch(channel='chrome', headless=False, args=['--auto-accept-this-tab-capture', '--autoplay-policy=no-user-gesture-required', '--disable-backgrounding-occluded-windows', '--disable-features=CalculateNativeWinOcclusion']); pg = b.new_page(viewport={'width': 1760, 'height': 960}); start(pg)
+    L = lambda: pg.evaluate('Array.from(__lm.s.L)'); D = lambda a, c: max(abs(x - y) for x, y in zip(a, c)); f = '''() => { const c = __lm.s.V.shot(0, 64, 36).getContext('2d').getImageData(0, 0, 64, 36).data; return Array.from(c).filter((_, i) => i % 4 < 3); }'''; mean = lambda a, c: sum(abs(x - y) for x, y in zip(a, c)) / len(a)
+    live = "!document.querySelector('#view').hidden && document.querySelector('#gate').hidden && __lm.s.B[0].live && __lm.YB.playing && __lm.s.B[0].w > 300"
+    return b, pg, L, D, f, mean, live
+def film(pw):
+    b, pg, L, D, f, mean, live = filmOpen(pw)
+    def near(l):   # 重いときは計算が遅れる。5 秒まで待って、LUT の差を返す
+        for _ in range(10):
+            idle(pg); r = D(l, L())
+            if r < 1e-6: break
+            pg.wait_for_timeout(200)
+        return r
+    def still():   # LUT が落ち着くまで待つ
+        l = L()
+        while True:
+            pg.wait_for_timeout(400); idle(pg); m = L()
+            if D(l, m) == 0: return m
+            l = m
+    ok('一覧に 6 本', pg.locator('#grB .film').count() == 6); shot(pg, 'film0')
+    # 共有を断ると、止まった絵と、押して始めるボタンが残る
+    pg.evaluate("window.gd = navigator.mediaDevices.getDisplayMedia; navigator.mediaDevices.getDisplayMedia = () => Promise.reject(new DOMException('x', 'NotAllowedError')); 0"); pg.locator('#grB .film').nth(1).click(); pg.wait_for_selector('#gate:visible'); pg.wait_for_function("document.querySelector('#msg').classList.contains('err')"); idle(pg); ok('断ったら始めるボタンが残る', pg.evaluate('__lm.s.B[0].film && !__lm.YB.id')); shot(pg, 'filmDeny')
+    pg.keyboard.press('Control+z'); idle(pg); ok('元に戻すで元の B', pg.locator('#gate').is_hidden() and not pg.evaluate('!!__lm.s.B[0].live')); pg.evaluate("navigator.mediaDevices.getDisplayMedia = window.gd.bind(navigator.mediaDevices); 0")
+    import time; t = time.time(); pg.click('#flB button >> text=動画'); pg.wait_for_timeout(300); shot(pg, 'filmTab'); pg.locator('#grB .film').nth(0).click(); pg.wait_for_function(live, timeout=40000); idle(pg); print('    押してから再生まで', round(time.time() - t, 1), '秒')
+    pg.wait_for_timeout(5000); a = pg.evaluate(f); l0 = L(); shot(pg, 'filmPlay'); pg.wait_for_timeout(5000); c = pg.evaluate(f); ok('動画が動いて見える', max(a) > 30 and mean(a, c) > 2, f'{mean(a, c):.1f}'); ok('再生中に LUT は動かない', D(l0, L()) == 0)
+    n = pg.evaluate("async () => { let n = 0; const o = __lm.Cap.onframe, d = []; let p = performance.now(); __lm.Cap.onframe = () => { n++; const t = performance.now(); d.push(t - p); p = t; o(); }; await new Promise(r => setTimeout(r, 4000)); __lm.Cap.onframe = o; return [n / 4, Math.max(...d)]; }"); ok('1 秒 20 コマ以上', n[0] > 20, f'{n[0]:.1f} コマ/秒、最長の間 {n[1]:.0f}ms')
+    k = pg.locator('#knobs input').nth(0); k.focus(); [pg.keyboard.press('ArrowLeft') for _ in range(30)]; idle(pg); ok('再生したまま強さを変えられる', D(l0, L()) > .01 and pg.evaluate('__lm.YB.playing')); pg.click('#mode [data-m=res]'); pg.wait_for_timeout(300); shot(pg, 'filmRes')
+    l1 = still(); pg.click('#opB >> text=この場面'); idle(pg); ok('この場面に合わせる', D(l1, L()) > .005 and pg.evaluate('__lm.YB.playing')); shot(pg, 'filmScene'); pg.click('#opB >> text=全体'); r = near(l1); ok('全体に戻る', r < 1e-6, f'{r:.6f}')
+    pg.click('#play'); pg.wait_for_timeout(1500); ok('止める', not pg.evaluate('__lm.YB.playing')); pg.click('#play'); pg.wait_for_function('__lm.YB.playing', timeout=8000); ok('また再生', True)
+    # YouTube の一時的な失敗 (5): 1 回目は続きから自動で、続けて 2 回目は「再生」で戻る
+    pg.wait_for_timeout(800); t0 = pg.evaluate('__lm.YB.time'); r = pg.evaluate('__lm.YB.fail(5)'); pg.wait_for_function('__lm.YB.playing', timeout=15000); t1 = pg.evaluate('__lm.YB.time'); ok('失敗しても続きから戻る', r and abs(t1 - t0) < 4, f'{t0:.1f} → {t1:.1f} 秒')
+    r = pg.evaluate('(() => { const r = __lm.YB.fail(5); __lm.YB.p.stopVideo(); return r; })()'); pg.wait_for_timeout(800); pg.click('#play'); pg.wait_for_function('__lm.YB.playing', timeout=15000); t2 = pg.evaluate('__lm.YB.time'); ok('2 回目は「再生」で戻る', r is False and abs(t2 - t1) < 5, f'{t2:.1f} 秒')
+    b.close()
+def film2(pw):
+    b, pg, L, D, f, mean, live = filmOpen(pw); pg.locator('#grB .film').nth(0).click(); pg.wait_for_function(live, timeout=40000)
+    pg.locator('#grB .film').nth(1).click(); pg.wait_for_function("__lm.YB.id === 'fLV68MUtQQo' && " + live, timeout=40000); idle(pg); pg.wait_for_timeout(1500); ok('別の動画に替わる', pg.evaluate("__lm.s.B[0].vid === 'fLV68MUtQQo'")); shot(pg, 'film2')
+    pg.keyboard.press('Control+z'); pg.wait_for_function("__lm.YB.id === 'JvvNQRHczp8' && " + live, timeout=40000); ok('元に戻すで前の動画', True)
+    pg.evaluate('__lm.Cap.stop()'); pg.wait_for_timeout(300); ok('共有を止めると続きから始めるボタン', pg.locator('#gate').is_visible() and pg.locator('#view').is_visible()); shot(pg, 'filmStop'); pg.click('#gate button'); pg.wait_for_function(live, timeout=40000); ok('押すと再開', True)
+    pg.wait_for_timeout(600); pg.reload(); pg.wait_for_function('window.__lm && __lm.s.P', timeout=60000); idle(pg); ok('読み込み直すと、動画と始めるボタン', pg.evaluate('__lm.s.B[0].film') and pg.locator('#gate').is_visible()); shot(pg, 'filmReload'); pg.click('#gate button'); pg.wait_for_function(live, timeout=40000); ok('押すと再生', True)
+    pg.click('#flB button >> text=すべて'); pg.locator('#grB .t:not(.film)').nth(3).click(); pg.wait_for_function('!__lm.s.B[0].live'); idle(pg); ok('見本に戻せる', pg.locator('#ytB').is_hidden() and pg.locator('#gate').is_hidden() and not pg.evaluate('__lm.YB.id')); b.close()
 def size(pw):
     b = pw.chromium.launch(channel='chrome', headless=True)
     for w, h in [(2560, 1300), (1920, 950), (1366, 650), (1100, 700), (390, 800)]:
         pg = b.new_page(viewport={'width': w, 'height': h}); start(pg); o = pg.evaluate('[document.documentElement.scrollWidth, document.documentElement.scrollHeight]'); ok(f'{w}x{h} に収まる', o[0] <= w and (w < 1000 or o[1] <= h), str(o)); shot(pg, f'size{w}'); pg.close()
     b.close()
-with sync_playwright() as pw: {'ui': ui, 'yt': yt, 'size': size}[WHAT](pw)
+with sync_playwright() as pw: {'ui': ui, 'yt': yt, 'film': film, 'film2': film2, 'size': size}[WHAT](pw)
 print('NG: ' + ', '.join(bad) if bad else 'すべて OK'); sys.exit(bool(bad))

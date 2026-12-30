@@ -18,23 +18,26 @@ export class Player {
   async settle() { if (this.clean) return; const t = this.time; if (t > 1) this.seek(Math.max(0, t - OVER / 1000 - .7)); this.play(); const t0 = performance.now(); while (!(this.clean && this.playing && this.time >= t) && performance.now() - t0 < 14000) await new Promise(r => setTimeout(r, 25)); }
   async open(id, t = 0) {
     const YT = await loadApi(); this.id = id; this.box.hidden = false;
-    this.last = -1; this.dirty = Infinity; if (this.p) { this.p.loadVideoById({ videoId: id, startSeconds: t }); return; }
+    this.last = -1; this.dirty = Infinity; this.err = false; this.t = t; if (this.p) { this.p.loadVideoById({ videoId: id, startSeconds: t }); return; }
     const d = document.createElement('div'); this.box.replaceChildren(d);
     this.p = await new Promise((ok, no) => { const p = new YT.Player(d, { width: '100%', height: '100%', videoId: id, playerVars: { mute: 1, start: Math.floor(t), controls: 0, rel: 0, playsinline: 1, fs: 0, disablekb: 1, origin: location.origin },
-      events: { onReady: () => { p.mute(); p.playVideo(); ok(p); } /* 自動再生 (autoplay=1) と、始まる前の seekTo は、未開始のまま止まることがある */, onStateChange: e => { this.state(e.data); if (e.data === 1 && t % 1) { const x = t; t = 0; p.seekTo(x, true); } }, onError: e => { const m = [101, 150].includes(e.data) ? 'この動画は埋め込みが許可されていません' : e.data === 100 ? 'この動画は見つかりません' : `YouTube がこの動画を再生できません（${e.data}）`; this.onerror?.(new Error(m)); no(new Error(m)); } } }); });
+      events: { onReady: () => { p.mute(); p.playVideo(); ok(p); } /* 自動再生 (autoplay=1) と、始まる前の seekTo は、未開始のまま止まることがある */, onStateChange: e => { this.state(e.data); if (e.data === 1 && t % 1) { const x = t; t = 0; p.seekTo(x, true); } }, onError: e => { if (this.p === p && this.fail(e.data)) return; const m = [101, 150].includes(e.data) ? 'この動画は埋め込みが許可されていません' : e.data === 100 ? 'この動画は見つかりません' : `YouTube がこの動画を再生できません（${e.data}）`; this.onerror?.(new Error(m)); no(new Error(m)); } } }); });
   }
+  /** 再生中の一時的な失敗 (5 = プレイヤー側)。続きから読み直す。30 秒のうちに 2 回目なら知らせて、「再生」で読み直す。true = 読み直した */
+  fail(code) { if (code !== 5) return false; const now = performance.now(), again = now - (this.failed ?? -1e9) < 30000; this.failed = now; this.err = true; if (!again) this.play(); return !again; }
   get playing() { return this.p?.getPlayerState?.() === 1; }
-  get time() { return this.p?.getCurrentTime?.() || 0; }
+  get time() { const t = this.p?.getCurrentTime?.() || 0; if (this.err) return this.t || 0; return this.t = t; }
   get duration() { return this.p?.getDuration?.() || 0; }
-  play() { this.p?.playVideo(); } pause() { this.p?.pauseVideo?.(); } seek(t) { this.dirty = this.playing ? performance.now() + OVER : Infinity; this.p?.seekTo(t, true); }
+  play() { if (this.err) { this.err = false; this.last = -1; this.dirty = Infinity; this.p?.loadVideoById({ videoId: this.id, startSeconds: this.t || 0 }); } else this.p?.playVideo(); } pause() { this.p?.pauseVideo?.(); } seek(t) { this.dirty = this.playing ? performance.now() + OVER : Infinity; this.p?.seekTo(t, true); }
   close() { try { this.p?.destroy(); } catch { } this.p = null; this.id = null; this.box.hidden = true; this.box.replaceChildren(); }
 }
 /** 共有したタブのうち、1 つの要素だけを読む。Element Capture (Chrome 132 以降) なら、上に物が重なっていても読める */
 export const Cap = {
   stream: null, video: null, el: null, home: null, at: 0, q: Promise.resolve(), over: !!window.RestrictionTarget,
   get on() { return !!this.stream; },
-  async start() { // 押したボタンの処理の中で最初に呼ぶ (間に待ちを挟むと、ブラウザが許可を聞かない)
-    if (this.stream) return; if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('このブラウザではタブを共有できません。パソコンの Chrome か Edge で開いてください');
+  p: null, start() { return this.stream ? Promise.resolve() : this.p = this.p || this.ask().finally(() => { this.p = null; }); },
+  async ask() { // 押したボタンの処理の中で最初に呼ぶ (間に待ちを挟むと、ブラウザが許可を聞かない)
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('このブラウザではタブを共有できません。パソコンの Chrome か Edge で開いてください');
     let s; try { s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 30 }, audio: false, preferCurrentTab: true, selfBrowserSurface: 'include' }); } catch (e) { throw new Error(e.name === 'NotAllowedError' ? 'タブの共有が許可されなかったので、YouTube のコマを読めません' : 'タブを共有できませんでした（' + e.name + '）'); }
     const tr = s.getVideoTracks()[0]; if (!tr.cropTo && !tr.restrictTo) { tr.stop(); throw new Error('このブラウザでは動画の部分だけを読めません。Chrome か Edge で開いてください'); }
     this.stream = s; this.track = tr; tr.addEventListener('ended', () => this.stop()); const v = this.video = Object.assign(document.createElement('video'), { muted: true, srcObject: s }); await v.play();
