@@ -1,6 +1,6 @@
 // 画像・映像の読み込み。黒帯を外して、統計用の小さい絵 (192x108) と一覧用の絵を作る
 const isVideo = f => /^video\//.test(f.type) || /\.(mp4|webm|mov|m4v)$/i.test(f.name || ''), cv = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }), G = c => { const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; return g; };
-function bars(c) { // 黒帯の内側の四角
+export function bars(c) { // 黒帯の内側の四角
   const { width: w, height: h } = c, W = 192, H = Math.max(8, Math.round(192 * h / w)), g = G(cv(W, H)); g.drawImage(c, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data, on = i => Math.max(d[i], d[i + 1], d[i + 2]) > 20;
   const row = y => { let n = 0; for (let i = 0; i < W; i++) n += on((y * W + i) * 4); return n > W * .02; }, col = i => { let n = 0; for (let y = 0; y < H; y++) n += on((y * W + i) * 4); return n > H * .02; };
   let t = 0, b = H - 1, l = 0, r = W - 1; while (t < b && !row(t)) t++; while (b > t && !row(b)) b--; while (l < r && !col(l)) l++; while (r > l && !col(r)) r--;

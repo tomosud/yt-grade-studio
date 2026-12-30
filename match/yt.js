@@ -23,8 +23,8 @@ export class Player {
     this.p = await new Promise((ok, no) => { const p = new YT.Player(d, { width: '100%', height: '100%', videoId: id, playerVars: { mute: 1, start: Math.floor(t), controls: 0, rel: 0, playsinline: 1, fs: 0, disablekb: 1, origin: location.origin },
       events: { onReady: () => { p.mute(); p.playVideo(); ok(p); } /* 自動再生 (autoplay=1) と、始まる前の seekTo は、未開始のまま止まることがある */, onStateChange: e => { this.state(e.data); if (e.data === 1 && t % 1) { const x = t; t = 0; p.seekTo(x, true); } }, onError: e => { if (this.p === p && this.fail(e.data)) return; const m = [101, 150].includes(e.data) ? 'この動画は埋め込みが許可されていません' : e.data === 100 ? 'この動画は見つかりません' : `YouTube がこの動画を再生できません（${e.data}）`; this.onerror?.(new Error(m)); no(new Error(m)); } } }); });
   }
-  /** 再生中の一時的な失敗 (5 = プレイヤー側)。続きから読み直す。30 秒のうちに 2 回目なら知らせて、「再生」で読み直す。true = 読み直した */
-  fail(code) { if (code !== 5) return false; const now = performance.now(), again = now - (this.failed ?? -1e9) < 30000; this.failed = now; this.err = true; if (!again) this.play(); return !again; }
+  /** 再生中の一時的な失敗 (5 = プレイヤー側)。続きから読み直す。30 秒のうちに 4 回目なら知らせて、「再生」で読み直す。true = 読み直した */
+  fail(code) { if (code !== 5) return false; const now = performance.now(), l = this.failed = (this.failed || []).filter(t => now - t < 30000), again = l.length > 2; l.push(now); this.err = true; if (!again) this.play(); return !again; }
   get playing() { return this.p?.getPlayerState?.() === 1; }
   get time() { const t = this.p?.getCurrentTime?.() || 0; if (this.err) return this.t || 0; return this.t = t; }
   get duration() { return this.p?.getDuration?.() || 0; }
