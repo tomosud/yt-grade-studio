@@ -26,10 +26,9 @@ export async function open(s) {
 }
 /** そのカットが動画のどこにあるか → { id, t } */
 export async function where(s) { for (const id of [...BEST, FULL]) { const v = await video(id); if (v.at.has(s)) return { id, t: v.at.get(s) }; } return null; }
-/** 前に作った固定の動画 [id, 名前, 長さ]。カットごとの絵が hist/ にあるので、再生しなくても色が分かる */
-export const FILMS = [['JvvNQRHczp8', '映画のグレード集', '11 分'], ['fLV68MUtQQo', 'よくあるルック集', '17 分'], ['QgLiP4N8eyU', '全カット・色相の順', '2 時間 56 分'], ['ifHlbZCW2vM', '全カット・明るさの順', '2 時間 56 分'], ['GocnrJFA4gs', '全カット・ルックの種類の順', '2 時間 56 分'], ['wZm0GOJwWKs', '全カット・よくある物から個性的な物へ', '2 時間 56 分']];
-const some = (v, x) => open(v.shots[Math.min(v.shots.length - 1, Math.floor(v.shots.length * x))]), posters = new Map();
-export const poster = id => { if (!posters.has(id)) posters.set(id, video(id).then(v => some(v, .35)).then(m => m.el.toDataURL('image/webp', .9))); return posters.get(id); };
+/** 前に作った固定の動画 [id, 名前, 長さ, 全カットの並べ替えか]。カットごとの絵が hist/ にあるので、再生しなくても色が分かる */
+export const FILMS = [['JvvNQRHczp8', '映画のグレード集', '11:10'], ['fLV68MUtQQo', 'よくあるルック集', '16:53'], ['QgLiP4N8eyU', '全カット・色相の順', '2:56:31', true], ['ifHlbZCW2vM', '全カット・明るさの順', '2:56:31', true], ['GocnrJFA4gs', '全カット・ルックの種類の順', '2:56:31', true], ['wZm0GOJwWKs', '全カット・よくある物から個性的な物へ', '2:56:31', true]];
+const some = (v, x) => open(v.shots[Math.min(v.shots.length - 1, Math.floor(v.shots.length * x))]);
 /** 固定の動画 1 本 → B の素材。色は、全体からまんべんなく取った 12 カットの絵から読む */
 export async function film(id) { const v = await video(id), l = await Promise.all(Array.from({ length: 12 }, (_, i) => some(v, (i + .5) / 12))), p = await some(v, .35), frames = l.map(m => m.frames[0]); return { id: 'v:' + id, vid: id, film: true, live: true, video: true, name: FILMS.find(f => f[0] === id)?.[1] || id, el: p.el, still: p.el, w: p.w, h: p.h, frames, whole: frames }; }
 /** 動画の時刻 t (秒) のカットの絵 */
