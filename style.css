@@ -548,3 +548,5 @@ body.live-view .liveTag { display: inline-block; }
 #appBand[hidden] { display: none; } #appBand button { margin-left: 8px; } #appBand .warn { color: #e0b060; }
 #usDlg #usApp { margin-top: 8px; font-size: 11px; opacity: .7; } #usDlg #usApp[hidden] { display: none; }
 #usDlg #usSrc { margin: 0 0 6px; }
+
+#toMatch{color:inherit;opacity:.75;font-size:12px;white-space:nowrap}#toMatch:hover{opacity:1}

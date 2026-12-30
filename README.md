@@ -5,6 +5,18 @@ YouTube の URL を貼るだけで、再生中の映像に DaVinci Resolve / Unr
 - **ダウンロードなし** — YouTube 公式の埋め込みプレイヤーをそのままストリーミング再生し、その上に SVG フィルタを重ねています。映像データの取得・保存・再配信は一切行いません。
 - **サーバー不要** — 静的ファイル (`index.html` / `style.css` / `app.js` / `colorlab.js` / `models/degrade.onnx` / `refs/`) だけ。GitHub Pages で動きます。
 
+## Look Match (`match.html`): A の見た目を B へ
+
+映画の絵や YouTube (A) の見た目を、自分の絵や UE の画面 (B) に移す 1 画面のツール。成果物は **LUT** (.cube / UE 用 256×16 PNG) と **UE の Post Process の値**。汎用のルックを取り出す今までの画面 (`index.html`) とは別のページで、部品 (UE の式・当てはめ・LUT の書き出し・映画リールの帯) は同じものを使う。
+
+- **A**: 映画リールのカット (`hist/t/` の 112×63 の絵。タブの共有なしで使える)、YouTube (「このコマを A に」)、画像・映像ファイル、貼り付け。「＋足す」で同じ作品の別の場面をまとめて読む
+- **B**: 見本 (`refs/`)、画像・映像、貼り付け (UE の画面)、YouTube (Chrome / Edge 132 以降。再生したまま色が掛かる)。**LUT は B に合わせて作られる**ので、同じ LUT を使う場面は「＋足す」で何枚か入れる。B は LUT やグレードを掛ける前の画面を使う
+- **計算**: 色合わせ (`match/fit.js`、look_lut 由来) → 強さ → カーブ (Y は R・G・B に同じ曲線、そのあと R / G / B) → LUT。別の糸 (`match/worker.js`) で UE のホイールの値を当てはめる。ホイールを手で動かした分は LUT にも足す。画面の絵 = 書き出す LUT
+- **UE で出せるか**: B の画素で、LUT と「ホイールの値だけの絵」の差 (OKLab の距離 ×100) を測り、いちばん違う色と違い方を文で出す。比べ方の「LUT と UE」「差」で場所も見える
+- **保存**: Keep = A と調整 (ホイールの分も)。小さい絵は今の B に掛けて描き直す。続きから開く・元に戻す・設定のリンクもある。キー: 1〜5 比べ方、R ランダム、K Keep、F 全画面、矢印 前後の絵、Space 再生
+- **試験**: `python tests/match_check.py ui|yt|size [画面の保存先]` (playwright と Chrome が要る。3 つは同時に回せる)
+- 部品 (`match/*.js`) を足したら `match.html` の importmap にも足す (版を付けるため。`tools/bump_version.py` が確かめる)
+
 ## 機能
 
 | 分類 | 内容 |
